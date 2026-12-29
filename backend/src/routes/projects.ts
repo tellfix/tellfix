@@ -1,4 +1,11 @@
-import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
+import {
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type CapturedMetadata,
+  type IssueCounts,
+  type ProjectTeam,
+} from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -17,6 +24,7 @@ import {
 import { userHasAccess, type TeamBenefits } from "../lib/billing.ts";
 import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
 import { csvDisposition } from "../lib/csv.ts";
+import { readCursor, writeCursor } from "../lib/cursor.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
@@ -30,7 +38,7 @@ import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity
 import { defaultTeamName } from "../lib/teams.ts";
 import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
-import type { IssueCursor, ProjectRecord } from "../store/types.ts";
+import type { ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // An origin as browsers send it (exact, leftmost subdomain wildcard, or localhost port wildcard).
@@ -161,16 +169,16 @@ const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
+    .pipe(z.array(z.enum(ISSUE_STATUSES)))
     .optional(),
   priority: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .pipe(z.array(z.enum(ISSUE_PRIORITIES)))
     .optional(),
   filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
   sort: z.enum(["newest", "priority"]).optional(),
-  kind: z.enum(["bug", "feature"]).optional(),
+  kind: z.enum(ISSUE_KINDS).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
     .enum(["true", "false"])
@@ -314,28 +322,6 @@ export async function createProject(
     allowedApps: input.allowedApps ?? [],
   });
   return presentProject(row, team, await teamBenefits(c, team.id));
-}
-
-/** Where the next page starts: after the last issue of this one. */
-function writeCursor({ createdAt, id, priorityRank: rank }: IssueCursor): string {
-  const base = `${createdAt.getTime().toString(36)}.${id}`;
-  return rank !== undefined ? `p${rank}:${base}` : base;
-}
-
-function readCursor(s: string): IssueCursor | null {
-  const priorityMatch = /^p([0-4]):([0-9a-z]+)\.(.+)$/.exec(s);
-  if (priorityMatch) {
-    const [, rankStr, msStr, id] = priorityMatch;
-    if (!rankStr || !msStr || !id) return null;
-    const createdAt = new Date(Number.parseInt(msStr, 36));
-    return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id, priorityRank: Number(rankStr) };
-  }
-  const dot = s.indexOf(".");
-  const ms = Number.parseInt(s.slice(0, dot), 36);
-  const id = s.slice(dot + 1);
-  if (dot < 1 || !/^[0-9a-z]+$/.test(s.slice(0, dot)) || !id) return null;
-  const createdAt = new Date(ms);
-  return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id };
 }
 
 export const projectsRoute = new Hono<AppEnv>()
@@ -639,10 +625,14 @@ function teamOf({ team, role }: TeamAccess): ProjectTeam {
 }
 
 async function csvResponse(c: Context<AppEnv>, project: ProjectRecord, rows: ReturnType<typeof exportMatching>) {
+  const stream = await streamExport(c, project, rows);
+  if (!stream) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   const headers = {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": csvDisposition(project.name),
     "Cache-Control": "no-store",
   };
-  return untilBodyEnds(c, new Response(await streamExport(c, project, rows), { headers }));
+  return untilBodyEnds(c, new Response(stream, { headers }));
 }

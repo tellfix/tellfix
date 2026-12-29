@@ -68,7 +68,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await page.keyboard.press("j");
     expect(await focusedRow()).toContain("Chart labels overlap");
     await page.keyboard.press("x");
-    await expect(page.getByText("1 selected")).toBeVisible();
+    await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(page.getByRole("toolbar", { includeHidden: true })).toHaveAttribute("data-state", "closed");
     await page.keyboard.press("Enter");
@@ -125,7 +125,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await ada.say("ticks two reports and resolves them in one go");
     await page.getByRole("checkbox", { name: /Chart labels overlap/ }).check();
     await page.getByRole("checkbox", { name: /Typo in the onboarding/ }).check();
-    await expect(page.getByText("2 selected")).toBeVisible();
+    await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Set status" }).click();
     await page.getByRole("menuitem", { name: "Resolved" }).click();
     await expect(tab(page, "Inbox")).toHaveText("Inbox 1");
@@ -151,8 +151,8 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
   await test.step("make it urgent", async () => {
     await ada.say("sets its priority from the keyboard: P, then 1; every change is logged in Activity");
     await page.keyboard.press("p");
-    await expect(page.getByRole("menuitem", { name: /No priority/ })).toContainText("5");
-    await expect(page.getByRole("menuitem", { name: /No priority/ }).getByLabel("Current")).toBeVisible();
+    await expect(page.getByRole("menuitemradio", { name: /No priority/ })).toContainText("5");
+    await expect(page.getByRole("menuitemradio", { name: /No priority/ })).toBeChecked();
     await page.keyboard.press("1");
     await expect(page.getByRole("menu")).toBeHidden();
     await expect(page.getByRole("button", { name: "Urgent" })).toBeVisible();
@@ -162,7 +162,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
   await test.step("close it as a duplicate, then reopen it", async () => {
     await ada.say("closes it as a duplicate (closing always asks why)");
     await page.getByRole("button", { name: "Open", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    await page.getByRole("menuitemradio", { name: "Duplicate" }).click();
     await expect(page.getByRole("button", { name: "Closed" })).toBeVisible();
     await expect(page.getByText("Duplicate", { exact: true })).toBeVisible();
 

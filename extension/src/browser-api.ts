@@ -76,6 +76,7 @@ export interface ExtensionApi {
   action: {
     /** The few letters on the toolbar button, for one tab; "" takes them off. */
     setBadgeText(details: { tabId: number; text: string }): Promise<void>;
+    getBadgeText(details: { tabId: number }): Promise<string>;
   };
   permissions: {
     contains(permissions: { origins: string[] }): Promise<boolean>;

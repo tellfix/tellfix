@@ -62,6 +62,7 @@ import {
 } from "../db/schema/index.ts";
 import { cursorPriorityRank, noStatusCounts, priorityRank, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
+import { planBulkSetIssueTags, planBulkUpdateIssueTags, planSetIssueTags } from "./issue-tags.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
@@ -75,6 +76,8 @@ import {
 } from "./webhook-health.ts";
 import type {
   DestinationRecord,
+  FeatureRecipientRecord,
+  FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
   InviteLinkAcceptance,
@@ -255,6 +258,25 @@ function autoPausedColumns(autoPaused: WebhookAutoPause | null) {
 /** Record converters, also used by the test harness to read whole tables. */
 export const fromPostgres = { destination: toDestination };
 
+/** Deletes issues; activity, deliveries and the rest go with them (foreign
+ *  keys cascade). The reports merged into them lose that link, which writes
+ *  their rows too, so both are locked first, in id order: two batches deleted
+ *  at once, each with reports merged into the other's, would else deadlock. */
+async function removeIssues(db: DB, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const targets = [...ids];
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: issues.id })
+      .from(issues)
+      .where(or(inArray(issues.id, targets), inArray(issues.duplicateOf, targets)))
+      .orderBy(asc(issues.id))
+      .for("update");
+    const gone = await tx.delete(issues).where(inArray(issues.id, targets)).returning({ id: issues.id });
+    return gone.length;
+  });
+}
+
 /** The Postgres store: Drizzle over postgres.js. Foreign keys do the cascades
  *  the `Store` contract describes. */
 /** How often a rate-limit hit also deletes the windows that have ended:
@@ -267,6 +289,26 @@ const PRUNE_RATE_LIMITS_EVERY = 100;
  *  id order, as `triage.apply` does, so two bulk edits can't deadlock. */
 async function lockIssues(tx: Tx, ids: string[]): Promise<void> {
   await tx.select({ id: issues.id }).from(issues).where(inArray(issues.id, ids)).orderBy(asc(issues.id)).for("update");
+}
+
+/** Loads and groups existing tags by issue id inside a tag-write transaction. */
+async function loadIssueTagsByIssue(
+  tx: Tx,
+  issueIds: string[],
+): Promise<Map<string, Array<typeof projectTags.$inferSelect>>> {
+  const rows = await tx
+    .select({ issueId: issueTags.issueId, tag: projectTags })
+    .from(issueTags)
+    .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+    .where(inArray(issueTags.issueId, issueIds))
+    .orderBy(asc(projectTags.name), asc(projectTags.id));
+  const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
+  for (const row of rows) {
+    const list = byIssue.get(row.issueId);
+    if (list) list.push(row.tag);
+    else byIssue.set(row.issueId, [row.tag]);
+  }
+  return byIssue;
 }
 
 export function createPostgresStore(db: DB): FullStore {
@@ -671,6 +713,25 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row !== undefined;
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const normalized = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+        const result = new Set<string>();
+        if (normalized.length === 0) return result;
+        const CHUNK = 500;
+        for (let i = 0; i < normalized.length; i += CHUNK) {
+          const rows = await db
+            .select({ email: emailUnsubscribes.email })
+            .from(emailUnsubscribes)
+            .where(
+              and(
+                eq(emailUnsubscribes.projectId, projectId),
+                inArray(emailUnsubscribes.email, normalized.slice(i, i + CHUNK)),
+              ),
+            );
+          for (const row of rows) result.add(row.email);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         await db
           .insert(emailUnsubscribes)
@@ -790,6 +851,56 @@ export function createPostgresStore(db: DB): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const start = issuesAfter(projectId, after);
+        const query = db
+          .select({
+            id: issues.id,
+            createdAt: issues.createdAt,
+            importance: issues.importance,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { featureId, since }), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): FeatureRequestRecord => ({
+            id: r.id,
+            createdAt: r.createdAt,
+            importance: r.importance,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            hasAudio: r.hasAudio,
+            metadata: {
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
+            },
+          }),
+        );
+      },
+      async listFeatureRecipients(projectId, featureId): Promise<FeatureRecipientRecord[]> {
+        return db
+          .select({
+            id: issues.id,
+            email: sql<string>`${issues.metadata}->'identity'->>'email'`,
+          })
+          .from(issues)
+          .where(
+            and(
+              eq(issues.projectId, projectId),
+              eq(issues.featureId, featureId),
+              sql`${issues.metadata}->'identity'->>'email' is not null`,
+            ),
+          )
+          .orderBy(desc(issues.createdAt), desc(issues.id));
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
@@ -1124,12 +1235,7 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(issues.id, issueId));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
     },
 
@@ -1198,30 +1304,24 @@ export function createPostgresStore(db: DB): FullStore {
             .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
             .where(eq(issueTags.issueId, issueId))
             .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const beforeIds = beforeRows.map((r) => r.tag.id).sort();
-          const afterIds = [...unique].sort();
-          if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-            return beforeRows.map((r) => r.tag);
+          const beforeTags = beforeRows.map((r) => r.tag);
+          const tagsById = new Map(beforeTags.map((t) => [t.id, t]));
+          const missingIds = unique.filter((id) => !tagsById.has(id));
+          if (missingIds.length > 0) {
+            const loaded = await tx.select().from(projectTags).where(inArray(projectTags.id, missingIds));
+            for (const tag of loaded) tagsById.set(tag.id, tag);
           }
+          const plan = planSetIssueTags({ issueId, beforeTags, tagIds: unique, tagsById, actorId });
+          if (!plan.changed) return plan.afterTags;
+
           await tx.delete(issueTags).where(eq(issueTags.issueId, issueId));
-          if (unique.length > 0) {
-            await tx
-              .insert(issueTags)
-              .values(unique.map((tagId) => ({ issueId, tagId })))
-              .onConflictDoNothing();
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-          const afterRows =
-            unique.length === 0
-              ? []
-              : await tx
-                  .select()
-                  .from(projectTags)
-                  .where(inArray(projectTags.id, unique))
-                  .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const fromVal = beforeRows.length > 0 ? beforeRows.map((r) => r.tag.name).join(", ") : null;
-          const toVal = afterRows.length > 0 ? afterRows.map((r) => r.name).join(", ") : null;
-          await tx.insert(issueEvents).values({ issueId, actorId, kind: "tags", from: fromVal, to: toVal });
-          return afterRows;
+          if (plan.event) {
+            await tx.insert(issueEvents).values(plan.event);
+          }
+          return plan.afterTags;
         });
       },
       async bulkSetIssueTags(issueIds, tagIds, actorId) {
@@ -1230,18 +1330,7 @@ export function createPostgresStore(db: DB): FullStore {
         const uniqueTags = [...new Set(tagIds)];
         await db.transaction(async (tx) => {
           await lockIssues(tx, uniqueIssues);
-          const existing = await tx
-            .select({ issueId: issueTags.issueId, tag: projectTags })
-            .from(issueTags)
-            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
-            .where(inArray(issueTags.issueId, uniqueIssues))
-            .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
-          for (const row of existing) {
-            const list = byIssue.get(row.issueId);
-            if (list) list.push(row.tag);
-            else byIssue.set(row.issueId, [row.tag]);
-          }
+          const byIssue = await loadIssueTagsByIssue(tx, uniqueIssues);
           const targetTags =
             uniqueTags.length > 0
               ? await tx
@@ -1250,44 +1339,18 @@ export function createPostgresStore(db: DB): FullStore {
                   .where(inArray(projectTags.id, uniqueTags))
                   .orderBy(asc(projectTags.name), asc(projectTags.id))
               : [];
-          const afterIds = targetTags.map((t) => t.id).sort();
-          const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
-
-          const changedIssueIds: string[] = [];
-          const inserts: Array<{ issueId: string; tagId: string }> = [];
-          const events: Array<{
-            issueId: string;
-            actorId: string | null;
-            kind: "tags";
-            from: string | null;
-            to: string | null;
-          }> = [];
-
-          for (const issueId of uniqueIssues) {
-            const before = byIssue.get(issueId) ?? [];
-            const beforeIds = before.map((t) => t.id).sort();
-            if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-              continue;
-            }
-            changedIssueIds.push(issueId);
-            for (const tag of targetTags) {
-              inserts.push({ issueId, tagId: tag.id });
-            }
-            events.push({
-              issueId,
-              actorId,
-              kind: "tags",
-              from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
-              to: toVal,
-            });
+          const plan = planBulkSetIssueTags({
+            issueIds: uniqueIssues,
+            beforeByIssue: byIssue,
+            targetTags,
+            actorId,
+          });
+          if (plan.changedIssueIds.length === 0) return;
+          await tx.delete(issueTags).where(inArray(issueTags.issueId, plan.changedIssueIds));
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-
-          if (changedIssueIds.length === 0) return;
-          await tx.delete(issueTags).where(inArray(issueTags.issueId, changedIssueIds));
-          if (inserts.length > 0) {
-            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
-          }
-          await tx.insert(issueEvents).values(events);
+          await tx.insert(issueEvents).values(plan.events);
         });
       },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }, actorId) {
@@ -1297,74 +1360,30 @@ export function createPostgresStore(db: DB): FullStore {
         if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
         await db.transaction(async (tx) => {
           await lockIssues(tx, uniqueIssues);
-          const existing = await tx
-            .select({ issueId: issueTags.issueId, tag: projectTags })
-            .from(issueTags)
-            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
-            .where(inArray(issueTags.issueId, uniqueIssues))
-            .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
-          for (const row of existing) {
-            const list = byIssue.get(row.issueId);
-            if (list) list.push(row.tag);
-            else byIssue.set(row.issueId, [row.tag]);
-          }
+          const byIssue = await loadIssueTagsByIssue(tx, uniqueIssues);
           const addedTags =
             toAdd.length > 0 ? await tx.select().from(projectTags).where(inArray(projectTags.id, toAdd)) : [];
           const addedById = new Map(addedTags.map((t) => [t.id, t]));
-          const events: Array<{
-            issueId: string;
-            actorId: string | null;
-            kind: "tags";
-            from: string | null;
-            to: string | null;
-          }> = [];
-          const inserts: Array<{ issueId: string; tagId: string }> = [];
-          const removes: Array<{ issueId: string; tagId: string }> = [];
-
-          for (const issueId of uniqueIssues) {
-            const before = byIssue.get(issueId) ?? [];
-            const nextMap = new Map(before.map((t) => [t.id, t]));
-            let changed = false;
-            for (const tagId of toRemove) {
-              if (nextMap.delete(tagId)) {
-                removes.push({ issueId, tagId });
-                changed = true;
-              }
-            }
-            for (const tagId of toAdd) {
-              const tag = addedById.get(tagId);
-              if (tag && !nextMap.has(tagId)) {
-                nextMap.set(tagId, tag);
-                inserts.push({ issueId, tagId });
-                changed = true;
-              }
-            }
-            if (changed) {
-              const after = [...nextMap.values()].sort(
-                (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-              );
-              events.push({
-                issueId,
-                actorId,
-                kind: "tags",
-                from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
-                to: after.length > 0 ? after.map((t) => t.name).join(", ") : null,
-              });
-            }
-          }
-          if (removes.length > 0) {
-            const removeIssueIds = [...new Set(removes.map((r) => r.issueId))];
-            const removeTagIds = [...new Set(removes.map((r) => r.tagId))];
+          const plan = planBulkUpdateIssueTags({
+            issueIds: uniqueIssues,
+            beforeByIssue: byIssue,
+            addTagIds: toAdd,
+            removeTagIds: [...toRemove],
+            addedById,
+            actorId,
+          });
+          if (plan.removes.length > 0) {
+            const removeIssueIds = [...new Set(plan.removes.map((r) => r.issueId))];
+            const removeTagIds = [...new Set(plan.removes.map((r) => r.tagId))];
             await tx
               .delete(issueTags)
               .where(and(inArray(issueTags.issueId, removeIssueIds), inArray(issueTags.tagId, removeTagIds)));
           }
-          if (inserts.length > 0) {
-            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-          if (events.length > 0) {
-            await tx.insert(issueEvents).values(events);
+          if (plan.events.length > 0) {
+            await tx.insert(issueEvents).values(plan.events);
           }
         });
       },
@@ -1956,6 +1975,20 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalUrl, unique),
+              eq(deliveries.status, "sent"),
+            ),
+          );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
@@ -1970,6 +2003,21 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return row ?? null;
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalId, unique),
+              eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
+            ),
+          );
       },
       async claimDelivery({ issueId, destinationId, provider, retry, scheduled, now }) {
         // The WHERE of both is mayReclaimDelivery (store/delivery-rules.ts),
@@ -2333,13 +2381,7 @@ export function createPostgresStore(db: DB): FullStore {
         return db.select().from(issues).where(inArray(issues.id, ids));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        // Activity and deliveries go with them (foreign keys cascade).
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
       async countWebhookEvents(before) {
         const [row] = await db.select({ n: count() }).from(webhookEvents).where(lt(webhookEvents.receivedAt, before));

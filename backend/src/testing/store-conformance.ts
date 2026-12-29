@@ -386,6 +386,36 @@ function projectTests(get: () => Store) {
     expect(await store.projects.listForTeams([])).toEqual([]);
   });
 
+  it("batches unsubscribe lookups case-insensitively, scoped per project, and across chunks", async () => {
+    const store = get();
+    const projectA = await newProject(store);
+    const projectB = await newProject(store);
+
+    expect(await store.projects.listUnsubscribedEmails(projectA.id, [])).toEqual(new Set());
+
+    await store.projects.unsubscribeEmail(projectA.id, "  Alice@Example.com ");
+    await store.projects.unsubscribeEmail(projectA.id, "bob@example.com");
+    await store.projects.unsubscribeEmail(projectB.id, "carol@example.com");
+
+    const found = await store.projects.listUnsubscribedEmails(projectA.id, [
+      "ALICE@example.com",
+      " alice@example.com ",
+      "carol@example.com",
+      "dave@example.com",
+    ]);
+    expect(found).toEqual(new Set(["alice@example.com"]));
+
+    // Crosses the 500-address chunk boundary in Postgres and Convex stores.
+    const bulk = Array.from({ length: 520 }, (_, i) => `user${i}@example.com`);
+    await store.projects.unsubscribeEmail(projectA.id, "user515@example.com");
+    const bulkFound = await store.projects.listUnsubscribedEmails(projectA.id, [
+      "  USER515@EXAMPLE.COM  ",
+      ...bulk,
+      "BOB@EXAMPLE.COM",
+    ]);
+    expect(bulkFound).toEqual(new Set(["bob@example.com", "user515@example.com"]));
+  });
+
   it("deletes a project with its issues", async () => {
     const store = get();
     const project = await newProject(store);
@@ -972,6 +1002,327 @@ function issueTests(get: () => Store) {
     const byId = new Map(featureSummaries.map((s) => [s.id, s]));
     expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
     expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
+  });
+
+  it("projects lean feature requests with since filtering, newest-first id tie-breaking, and keyset paging", async () => {
+    const store = get();
+    if (!store.features) return;
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "CSV Export", description: null });
+    const otherFeature = await store.features.create({ projectId: project.id, title: "Other", description: null });
+
+    const oldTime = new Date("2026-01-01T00:00:00Z");
+    const tieTime = new Date("2026-01-02T00:00:00Z");
+    const newTime = new Date("2026-01-03T00:00:00Z");
+
+    const oldReq = await newIssue(store, project.id, {
+      id: "req_1_old",
+      createdAt: oldTime,
+      kind: "feature",
+      text: "Old request",
+      screenshotKey: null,
+    });
+    const tieA = await newIssue(store, project.id, {
+      id: "req_2_a",
+      createdAt: tieTime,
+      kind: "feature",
+      importance: "critical",
+      text: null,
+      screenshotKey: "p/i/screen.png",
+      audioKey: "p/i/audio.webm",
+      audioMime: "audio/webm",
+      region: { x: 1, y: 2, width: 3, height: 4, selector: "button" },
+      metadata: {
+        url: "https://app.example.com/export",
+        title: "Export",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["secret error"],
+        console: [{ at: 1, level: "log", text: "verbose log" }],
+        requests: [{ at: 1, method: "GET", url: "https://api.example.com/secret" }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    await store.issues.setTranscript(tieA.id, "audio", { status: "done", text: "Spoken request" });
+    const tieB = await newIssue(store, project.id, {
+      id: "req_2_b",
+      createdAt: tieTime,
+      kind: "feature",
+      text: "Tie B",
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(tieB.id, "video", { status: "done", text: "Video transcript" });
+    const newest = await newIssue(store, project.id, {
+      id: "req_3_new",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Newest",
+      screenshotKey: null,
+    });
+    const otherReq = await newIssue(store, project.id, {
+      id: "req_4_other",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Other feature",
+      screenshotKey: null,
+    });
+
+    await store.features.attachMany([oldReq.id, tieA.id, tieB.id, newest.id], feature.id);
+    await store.features.attach(otherReq.id, otherFeature.id);
+
+    // Full ordering (newest first, higher id first on tie) and keyset paging 2 at a time
+    const page1 = await store.issues.listFeatureRequests(project.id, { featureId: feature.id, limit: 2 });
+    expect(page1.map((r) => r.id)).toEqual([newest.id, tieB.id]);
+
+    const page2 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page1.at(-1),
+    });
+    expect(page2.map((r) => r.id)).toEqual([tieA.id, oldReq.id]);
+
+    const page3 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page2.at(-1),
+    });
+    expect(page3).toEqual([]);
+
+    // Verify lean projection fields and omission of heavy fields
+    const projected = page2[0];
+    expect(projected).toBeDefined();
+    if (!projected) throw new Error("expected projected feature request");
+    expect(projected).toEqual({
+      id: tieA.id,
+      createdAt: tieTime,
+      importance: "critical",
+      text: null,
+      audioTranscript: "Spoken request",
+      videoTranscript: null,
+      hasAudio: true,
+      metadata: {
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    expect("embedding" in projected).toBe(false);
+    expect("region" in projected).toBe(false);
+    expect("screenshotKey" in projected).toBe(false);
+    expect("consoleErrors" in projected.metadata).toBe(false);
+
+    // `since` excludes older requests
+    const recent = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      since: tieTime.getTime(),
+      limit: 10,
+    });
+    expect(recent.map((r) => r.id)).toEqual([newest.id, tieB.id, tieA.id]);
+  });
+
+  it("projects only id and reporter email for listFeatureRecipients in newest-first order", async () => {
+    const store = get();
+    if (!store.features) return;
+    const project = await newProject(store);
+    const otherProject = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark Mode", description: null });
+    const otherFeature = await store.features.create({ projectId: project.id, title: "Other", description: null });
+    const otherProjectFeature = await store.features.create({
+      projectId: otherProject.id,
+      title: "Other Project Feature",
+      description: null,
+    });
+
+    const oldTime = new Date("2026-01-01T00:00:00Z");
+    const tieTime = new Date("2026-01-02T00:00:00Z");
+    const newTime = new Date("2026-01-03T00:00:00Z");
+
+    const oldIssue = await newIssue(store, project.id, {
+      id: "recip_1_old",
+      createdAt: oldTime,
+      kind: "feature",
+      text: "Old request",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/old",
+        title: "Old",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["err"],
+        identity: { email: "old@example.com" },
+      },
+    });
+    // Mark oldIssue as already notified to ensure listFeatureRecipients still returns it
+    // so sendShippedOnce can pass all issueIds to claimResolutionEmail.
+    expect(await store.issues.claimResolutionEmail([oldIssue.id], new Date("2026-01-04T00:00:00Z"))).toBe(true);
+
+    const tieA = await newIssue(store, project.id, {
+      id: "recip_2_a",
+      createdAt: tieTime,
+      kind: "feature",
+      text: "Tie A with heavy metadata",
+      screenshotKey: "p/i/screen.png",
+      region: { x: 1, y: 2, width: 3, height: 4, selector: "button" },
+      metadata: {
+        url: "https://app.example.com/tie-a",
+        title: "Tie A",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["secret error"],
+        console: [{ at: 1, level: "log", text: "verbose log" }],
+        requests: [{ at: 1, method: "GET", url: "https://api.example.com/secret" }],
+        identity: { name: "Ada", email: "  ADA@example.com  " },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    await store.triage?.setEmbedding(tieA.id, [0.1, 0.2, 0.3]);
+
+    const tieB = await newIssue(store, project.id, {
+      id: "recip_2_b",
+      createdAt: tieTime,
+      kind: "feature",
+      text: "Tie B",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/tie-b",
+        title: "Tie B",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        identity: { email: "bob@example.com" },
+      },
+    });
+    const anonNoIdentity = await newIssue(store, project.id, {
+      id: "recip_3_anon_none",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Anonymous without identity",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/anon-none",
+        title: "Anon None",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    const anonNoEmail = await newIssue(store, project.id, {
+      id: "recip_4_anon_name_only",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Anonymous with name only",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/anon",
+        title: "Anon",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        identity: { name: "No Email" },
+      },
+    });
+    const newest = await newIssue(store, project.id, {
+      id: "recip_5_new",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Newest",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/new",
+        title: "New",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        identity: { email: "carol@example.com" },
+      },
+    });
+    const otherFeatureIssue = await newIssue(store, project.id, {
+      id: "recip_6_other_feat",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Other feature",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/other",
+        title: "Other",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        identity: { email: "other-feature@example.com" },
+      },
+    });
+    const otherProjectIssue = await newIssue(store, otherProject.id, {
+      id: "recip_7_other_proj",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Other project",
+      screenshotKey: null,
+      metadata: {
+        url: "https://app.example.com/other-proj",
+        title: "Other Proj",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        identity: { email: "other-project@example.com" },
+      },
+    });
+
+    await store.features.attachMany(
+      [oldIssue.id, tieA.id, tieB.id, anonNoIdentity.id, anonNoEmail.id, newest.id],
+      feature.id,
+    );
+    await store.features.attach(otherFeatureIssue.id, otherFeature.id);
+    await store.features.attach(otherProjectIssue.id, otherProjectFeature.id);
+
+    const recipients = await store.issues.listFeatureRecipients(project.id, feature.id);
+    expect(recipients).toEqual([
+      { id: newest.id, email: "carol@example.com" },
+      { id: tieB.id, email: "bob@example.com" },
+      { id: tieA.id, email: "  ADA@example.com  " },
+      { id: oldIssue.id, email: "old@example.com" },
+    ]);
+
+    // Verify lean projection omits heavy issue fields
+    const projected = recipients[2];
+    expect(projected).toBeDefined();
+    if (!projected) throw new Error("expected projected recipient");
+    expect(Object.keys(projected).sort()).toEqual(["email", "id"]);
+    expect("metadata" in projected).toBe(false);
+    expect("embedding" in projected).toBe(false);
+    expect("region" in projected).toBe(false);
+    expect("screenshotKey" in projected).toBe(false);
+
+    // Project isolation: querying with wrong projectId returns empty
+    expect(await store.issues.listFeatureRecipients(otherProject.id, feature.id)).toEqual([]);
   });
 
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
@@ -2841,6 +3192,73 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
+  it("finds sent deliveries in batches by external URLs with empty, partial, and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveries("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const pending = await delivering(store);
+    const urlA = `https://github.com/acme/web/issues/${unique()}`;
+    const urlB = `https://github.com/acme/web/issues/${unique()}`;
+    const urlPending = `https://github.com/acme/web/issues/${unique()}`;
+    const urlMissing = `https://github.com/acme/web/issues/${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(await store.integrations.finishDelivery(rowA, { ok: true, externalId: "1", url: urlA }));
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(await store.integrations.finishDelivery(rowB, { ok: true, externalId: "2", url: urlB }));
+    const rowPending = must(
+      await store.integrations.claimDelivery({ ...pending.claim, retry: false, now: new Date() }),
+    );
+    await store.integrations.finishDelivery(rowPending, { ok: false, error: "boom" });
+
+    // Partial match with duplicates and missing/failed URLs.
+    const found = await store.integrations.findSentDeliveries("github", [urlA, urlMissing, urlB, urlPending, urlA]);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // Provider isolation: another provider returns nothing for these URLs.
+    expect(await store.integrations.findSentDeliveries("azure-devops", [urlA, urlB])).toEqual([]);
+    expect(await store.integrations.findSentDeliveries("github", [urlMissing])).toEqual([]);
+  });
+
+  it("finds sent deliveries in batches by external IDs with destinationId filtering and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const idA = `wrike-task-${unique()}`;
+    const idB = `wrike-task-${unique()}`;
+    const idMissing = `wrike-task-${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(
+      await store.integrations.finishDelivery(rowA, { ok: true, externalId: idA, url: `https://wrike.com/${idA}` }),
+    );
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(
+      await store.integrations.finishDelivery(rowB, { ok: true, externalId: idB, url: `https://wrike.com/${idB}` }),
+    );
+
+    // Without destinationId: returns both matching deliveries, ignoring missing and duplicates.
+    const all = await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idMissing, idB, idA]);
+    expect(all).toHaveLength(2);
+    expect(all).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // With destinationId: returns only deliveries belonging to that destination.
+    expect(
+      await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], first.claim.destinationId),
+    ).toEqual([sentA]);
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], crypto.randomUUID())).toEqual(
+      [],
+    );
+
+    // Provider isolation.
+    expect(await store.integrations.findSentDeliveriesByExternalIds("azure-devops", [idA, idB])).toEqual([]);
+  });
+
   it("swaps refreshed credentials in only over the ones they replace", async () => {
     const store = get();
     const teamId = await newTeamId(store);
@@ -4142,6 +4560,43 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.listTags(project.id)).toEqual([]);
     const map3 = await store.collaboration.tagsForIssues([issue.id]);
     expect(map3.get(issue.id) ?? []).toEqual([]);
+  });
+
+  it("replaces one issue's tags, skipping repeats and ids that are not tags", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const newTag = (name: string) =>
+      store.collaboration.createTag({ projectId: project.id, name, slug: name.toLowerCase(), description: null });
+    const zebra = await newTag("Zebra");
+    const ios = await newTag("iOS");
+    const names = (tags: { name: string }[] | undefined) => (tags ?? []).map((t) => t.name).sort();
+    const attached = async () => names((await store.collaboration.tagsForIssues([issue.id])).get(issue.id));
+
+    const set = await store.collaboration.setIssueTags(issue.id, [zebra.id, ios.id, zebra.id], null);
+    expect(set.map((t) => t.name)).toEqual(["iOS", "Zebra"]);
+    expect(await attached()).toEqual(["Zebra", "iOS"]);
+
+    // the same tags in another order change nothing
+    const again = await store.collaboration.setIssueTags(issue.id, [ios.id, zebra.id], null);
+    expect(again.map((t) => t.name)).toEqual(["iOS", "Zebra"]);
+
+    // a tag deleted since the caller read it is left out
+    const kept = await store.collaboration.setIssueTags(issue.id, [ios.id, crypto.randomUUID()], null);
+    expect(kept.map((t) => t.name)).toEqual(["iOS"]);
+    expect(await attached()).toEqual(["iOS"]);
+
+    expect(await store.collaboration.setIssueTags(issue.id, [], null)).toEqual([]);
+    expect(await attached()).toEqual([]);
+
+    if (store.triage) {
+      const events = (await store.triage.listEvents(issue.id)).filter((e) => e.kind === "tags");
+      expect(events.map((e) => [e.from, e.to])).toEqual([
+        [null, "iOS, Zebra"],
+        ["iOS, Zebra", "iOS"],
+        ["iOS", null],
+      ]);
+    }
   });
 
   it("supports bulk attach/detach of tags and filters issues by assigneeId and unresolved threads", async () => {

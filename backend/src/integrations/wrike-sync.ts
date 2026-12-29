@@ -8,21 +8,17 @@ import {
   type WrikeTaskRef,
   type WrikeTaskState,
 } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
-
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
+import type { DeliveryRecord } from "../store/types.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 import { isWrikeId, wrikeGrant } from "./wrike.ts";
 
@@ -76,39 +72,21 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   );
 }
 
-export const wrikeSync: StatusSync = {
+export const wrikeSync: StatusSync = createStatusSync({
   provider: "wrike",
-  available: (deps) => deps.integrations.configured("wrike"),
-  async setter(deps, target, item) {
-    const found = await openForSetter("wrike", item, () => opened(deps, target, item));
-    if (!found) return null;
-    const { ref, spaceId, task, credentials } = found;
-    return async (status: IssueStatus) => {
-      const now = await task();
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: now.error };
-      }
-      const set = await setWrikeTaskDone(ref, now.task, isDone(status), spaceId);
-      if (!set.ok && set.status === 401)
-        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-      return set.ok ? { ok: true } : { ok: false, error: set.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  credentialsOf: (found) => found.credentials,
+  fetch: (found) => found.task(),
+  toSide: (_found, now) => ({ done: wrikeDone(now.task.status) }),
+  write: async ({ ctx, item, done, check }) => check(await setWrikeTaskDone(ctx.ref, item.task, done, ctx.spaceId)),
+  // Sending the event again won't bring back a token or a deleted task, and a
+  // 500 on a permanent 4xx would only have Wrike retry and suspend the webhook.
+  readFailure: {
+    permanent: "4xx",
+    toError: (found, now) => new Error(`could not read Wrike task ${found.where}: ${now.error}`),
   },
-  async read(deps, target, item) {
-    const found = await opened(deps, target, item);
-    if (!found) return null;
-    const now = await found.task();
-    if (now.ok) return { done: wrikeDone(now.task.status) };
-    // Sending the event again won't bring back a token or a deleted task, and a
-    // 500 on a permanent 4xx would only have Wrike retry and suspend the webhook.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: found.credentials,
-      permanent: "4xx",
-      toError: () => new Error(`could not read Wrike task ${found.where}: ${now.error}`),
-    });
-  },
-};
+});
 
 /** A task Tellfix filed changed status, as a webhook of `connectionId` on
  *  `destinationId` says: move its report to the side the task is on now,
@@ -116,13 +94,14 @@ export const wrikeSync: StatusSync = {
  *  null. Throws when the store or Wrike fails, so the route answers 500. */
 export function pullStatusFromWrike(
   deps: Deps,
-  event: { connectionId: string; destinationId: string; taskId: string },
+  event: { connectionId: string; destinationId: string } & ({ taskId: string } | { delivery: DeliveryRecord }),
 ): Promise<IssueStatusMove | null> {
   // By the task's id, which deliver() keeps, not its permalink: a task filed
   // under another address still counts.
   return pullStatus(deps, wrikeSync, {
-    externalId: event.taskId,
-    destinationId: event.destinationId,
-    from: (conn) => conn.id === event.connectionId,
+    ...("delivery" in event
+      ? { delivery: event.delivery }
+      : { externalId: event.taskId, destinationId: event.destinationId }),
+    from: (conn, dest) => conn.id === event.connectionId && dest.id === event.destinationId,
   });
 }

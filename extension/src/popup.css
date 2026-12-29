@@ -127,6 +127,41 @@ p {
   margin-top: 0;
 }
 
+.command-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--bg);
+  border: 1px solid var(--error);
+  border-left-width: 4px;
+  border-radius: 10px;
+  color: var(--error);
+}
+
+.command-error-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.command-error-title {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--error);
+}
+
+.command-error-message {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
 .code {
   font-size: 20px;
   font-weight: 700;

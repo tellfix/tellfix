@@ -1,26 +1,18 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
-import {
-  INTERCOM_INSTALL_NOTICE,
-  intercomInstallResult,
-  stopSendingConfirmationText,
-  syncsStatus,
-} from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { INTERCOM_INSTALL_NOTICE, intercomInstallResult, syncsStatus } from "../lib/integrations";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { IntercomMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type IntercomDestinationRecord = Extract<ProjectDestination, { provider: "intercom" }>;
 
 /** No team: conversations land unassigned. */
 const NO_TEAM = "";
@@ -43,6 +35,7 @@ export function IntercomDestination({
     <OAuthDestinationCard
       provider="intercom"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={intercomInstallResult}
@@ -59,80 +52,20 @@ export function IntercomDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Intercom no longer accepts Tellfix for {connection.label}: the app was uninstalled. Reports aren't being
-            sent. Connect Intercom again; the team you picked stays as it is.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <IntercomMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Intercom"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <ConversationSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Intercom no longer accepts Tellfix for ${label}: the app was uninstalled. Reports aren't being sent. Connect Intercom again; the team you picked stays as it is.`
+      }
+      reauthLabel="Reconnect Intercom"
+      renderSettings={(props) => <ConversationSettings {...props} />}
     />
   );
 }
 
-function ConversationSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: IntercomDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function ConversationSettings(props: OAuthSettingsRenderProps<"intercom">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [inboxId, setInboxId] = useState(saved?.team?.id ?? NO_TEAM);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const teams = usePick(useCallback(() => api.intercomTeams(conn), [conn]));
   usePickRejection([teams], onChanged);
@@ -141,15 +74,23 @@ function ConversationSettings({
   const draftKey = JSON.stringify([inbox, syncStatus]);
   // Until the teams load, a saved team can't be told from none.
   const ready = !!teams.data;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "intercom",
+    ready,
+    draftKey,
+    createLabel: "Send reports to Intercom",
+    testLinkText: "see the conversation in Intercom",
+  });
 
   function save() {
     if (!ready) return;
     const config: DestinationInputs["intercom"] = { ...(inbox !== NO_TEAM && { teamId: inbox }), syncStatus };
-    void run("save", async () => {
-      setSent(null);
-      await api.saveDestination(projectId, "intercom", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    saveDestination(config);
   }
 
   if (teams.error) return <StatusBanner className="text-xs">{teams.error}</StatusBanner>;
@@ -195,36 +136,7 @@ function ConversationSettings({
         </p>
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Intercom"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const conversation = await api.testDestination(projectId, "intercom");
-            setSent({ url: conversation.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "intercom" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "intercom");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the conversation in Intercom"
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

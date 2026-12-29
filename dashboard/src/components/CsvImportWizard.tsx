@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker } from "react-router";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
 import {
   chunkImportItems,
   csvRowsToImport,
@@ -20,9 +20,11 @@ import type { ImportOutcome } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./ScrollRegion";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select, type SelectOption } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
@@ -77,6 +79,8 @@ const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
 ];
 
 const SAMPLE_PREVIEW_LIMIT = 10;
+const PROGRESS_ANNOUNCE_INTERVAL_MS = 3_000;
+const PROGRESS_MILESTONE_STEP = 25;
 
 /** The reports a run has just added, and how many of them are feature requests. */
 interface CsvImported {
@@ -147,6 +151,7 @@ export function CsvImportWizard({
   onRunningChange,
   onViewReports,
 }: CsvImportWizardProps) {
+  const { announce } = useLiveAnnouncer();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<WizardStep>(1);
@@ -181,6 +186,7 @@ export function CsvImportWizard({
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
   const bodyRows = useMemo(() => (rows ? rows.slice(1) : []), [rows]);
+  const columnSamples = useMemo(() => headers.map((_, idx) => firstNonEmptyCell(bodyRows, idx)), [headers, bodyRows]);
 
   const normalizedSource = source.trim().toLowerCase();
   const sourceValid = normalizedSource !== "" && SOURCE_NAME_RE.test(normalizedSource);
@@ -207,8 +213,10 @@ export function CsvImportWizard({
     [headers, assignments],
   );
 
+  const needsParsed = step >= 3;
+
   const parsed: ParsedFile | null = useMemo(() => {
-    if (!rows || !mappingValid || !sourceValid) return null;
+    if (!needsParsed || !rows || !mappingValid || !sourceValid) return null;
     try {
       return csvRowsToImport(rows, {
         format,
@@ -218,7 +226,7 @@ export function CsvImportWizard({
     } catch {
       return null;
     }
-  }, [rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
+  }, [needsParsed, rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
 
   // Rows with an id an earlier row has: the server skips all but the first.
   const repeatedIds = useMemo(
@@ -226,10 +234,12 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  const hasMissingCreatedAt = useMemo(() => parsed?.items.some((item) => !item.createdAt) ?? false, [parsed]);
+
   // Sent one batch at a time, as the server goes by the order they reach it:
   // it keeps the first row with an id, dates rows without a date as they
   // arrive, and sends reports to the trackers batch by batch.
-  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+  const inOrder = deliver || repeatedIds > 0 || hasMissingCreatedAt;
 
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
@@ -357,7 +367,11 @@ export function CsvImportWizard({
     );
   }
 
-  async function runBatches(batches: ReturnType<typeof chunkImportItems>, batchIndices: readonly number[]) {
+  async function runBatches(
+    batches: ReturnType<typeof chunkImportItems>,
+    batchIndices: readonly number[],
+    initialTotals: { created: number; skipped: number; serverFailed: number },
+  ) {
     setRunning(true);
     onRunningChange?.(true);
     setRunError(null);
@@ -367,6 +381,19 @@ export function CsvImportWizard({
     const unsent = new Set(batchIndices);
     let redirected = false;
     const failures: Array<{ batchIndex: number; message: string }> = [];
+
+    const totalBatchItems = batches.reduce((sum, batch) => sum + batch.length, 0);
+    const pendingItems = batchIndices.reduce((sum, idx) => sum + (batches[idx]?.length ?? 0), 0);
+    let completed = batches.length - batchIndices.length;
+    let processed = totalBatchItems - pendingItems;
+    let runCreated = initialTotals.created;
+    let runSkipped = initialTotals.skipped;
+    let runServerFailed = initialTotals.serverFailed;
+    let lastAnnouncedAt = Date.now();
+    let lastAnnouncedMilestone =
+      totalBatchItems > 0 ? Math.floor((processed / totalBatchItems) * (100 / PROGRESS_MILESTONE_STEP)) : 0;
+
+    announce(`Importing batch ${Math.min(completed + 1, batches.length)} of ${batches.length}…`, "polite");
 
     async function sendBatch(batchIndex: number) {
       const batch = batches[batchIndex] ?? [];
@@ -384,11 +411,28 @@ export function CsvImportWizard({
       }
       added.created += created;
       const skipped = answer.results.length - created - failed.length;
+      runCreated += created;
+      runSkipped += skipped;
+      runServerFailed += failed.length;
+      completed += 1;
+      processed += batch.length;
+
       setCounts((prev) => ({ created: prev.created + created, skipped: prev.skipped + skipped }));
       // Batches finish in any order; the rows are listed in the file's.
       if (failed.length > 0) setServerFailed((prev) => [...prev, ...failed].sort((a, b) => a.index - b.index));
       setCompletedBatches((prev) => prev + 1);
       setProcessedItems((prev) => prev + batch.length);
+
+      if (!left.current && !redirected && failures.length === 0 && completed < batches.length) {
+        const now = Date.now();
+        const pct = totalBatchItems > 0 ? Math.round((processed / totalBatchItems) * 100) : 0;
+        const milestone = Math.floor(pct / PROGRESS_MILESTONE_STEP);
+        if (milestone > lastAnnouncedMilestone || now - lastAnnouncedAt >= PROGRESS_ANNOUNCE_INTERVAL_MS) {
+          lastAnnouncedAt = now;
+          lastAnnouncedMilestone = milestone;
+          announce(`Imported ${completed} of ${batches.length} batches (${pct}%).`, "polite");
+        }
+      }
     }
 
     async function worker() {
@@ -422,7 +466,9 @@ export function CsvImportWizard({
         `Batch ${failure.batchIndex + 1} of ${batches.length} failed: ${failure.message}. Click Retry remaining to continue without duplicating already imported reports.`,
       );
     } else {
+      const totalFailed = runServerFailed + (parsed?.problems.length ?? 0);
       setDone(true);
+      announce(`Import complete: ${runCreated} created, ${runSkipped} skipped, ${totalFailed} failed.`, "polite");
     }
   }
 
@@ -441,12 +487,18 @@ export function CsvImportWizard({
     setPendingBatchIndices(allIndices);
     setDone(false);
     setRunError(null);
-    void runBatches(batches, allIndices);
+    void runBatches(batches, allIndices, { created: 0, skipped: 0, serverFailed: 0 });
   }
 
   function retryRemaining() {
     if (running || activeBatches.length === 0 || pendingBatchIndices.length === 0) return;
-    void runBatches(activeBatches, pendingBatchIndices);
+    // The button goes away with the error: keep the keyboard here.
+    panelRef.current?.focus();
+    void runBatches(activeBatches, pendingBatchIndices, {
+      created: counts.created,
+      skipped: counts.skipped,
+      serverFailed: serverFailed.length,
+    });
   }
 
   const createdCount = counts.created;
@@ -567,7 +619,7 @@ export function CsvImportWizard({
                   </div>
                   {detectedFormat ? (
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-2.5 py-1 text-xs font-bold text-emphasis">
-                      <CheckCircle2 aria-hidden className="size-3.5" />
+                      <CircleCheck aria-hidden className="size-3.5" />
                       Detected {FORMAT_LABELS[detectedFormat]} export
                     </span>
                   ) : (
@@ -664,7 +716,7 @@ export function CsvImportWizard({
                 <tbody>
                   {headers.map((header, idx) => {
                     const displayHeader = header.trim() || `Column ${idx + 1}`;
-                    const sample = firstNonEmptyCell(bodyRows, idx);
+                    const sample = columnSamples[idx] ?? "";
                     return (
                       <tr key={`${idx}-${displayHeader}`}>
                         <td className="break-words px-3 py-2 font-bold text-emphasis">
@@ -765,7 +817,7 @@ export function CsvImportWizard({
                 <p className="text-xs font-bold text-emphasis">
                   Sample rows ({Math.min(parsed.items.length, SAMPLE_PREVIEW_LIMIT)} of {parsed.items.length})
                 </p>
-                <div className="overflow-x-auto rounded-xl bg-background p-2">
+                <ScrollRegion label="Sample rows" className="overflow-x-auto rounded-xl bg-background p-2">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="text-muted">
@@ -795,7 +847,7 @@ export function CsvImportWizard({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollRegion>
               </div>
             )}
 
@@ -824,19 +876,24 @@ export function CsvImportWizard({
             {parsed.problems.length > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-error">
-                  <AlertCircle aria-hidden className="size-4 shrink-0" />
+                  <CircleAlert aria-hidden className="size-4 shrink-0" />
                   <span>
                     {parsed.problems.length} {parsed.problems.length === 1 ? "row cannot" : "rows cannot"} be imported
                     (1-based spreadsheet row numbers)
                   </span>
                 </div>
-                <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-default">
-                  {parsed.problems.map((problem) => (
-                    <li key={`${problem.row}:${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion
+                  label="Rows that cannot be imported"
+                  className="-mx-2 max-h-40 overflow-y-auto rounded-lg px-2"
+                >
+                  <ul className="space-y-1 text-xs text-default">
+                    {parsed.problems.map((problem) => (
+                      <li key={`${problem.row}:${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
@@ -944,19 +1001,21 @@ export function CsvImportWizard({
             {done && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
-                <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-default">
-                  {clientProblems.map((problem) => (
-                    <li key={`client-${problem.row}-${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                  {serverFailed.map((item) => (
-                    <li key={`server-${item.index}-${item.error}`}>
-                      <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
-                      {item.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion label="Rows not imported" className="-mx-2 max-h-48 overflow-y-auto rounded-lg px-2">
+                  <ul className="space-y-1 text-xs text-default">
+                    {clientProblems.map((problem) => (
+                      <li key={`client-${problem.row}-${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                    {serverFailed.map((item) => (
+                      <li key={`server-${item.index}-${item.error}`}>
+                        <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
+                        {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
