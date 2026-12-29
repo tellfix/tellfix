@@ -23,6 +23,8 @@ interface FormFieldProps {
   hideLabel?: boolean;
   hint?: ReactNode;
   error?: string | null;
+  invalid?: boolean;
+  describedBy?: string;
   id?: string;
   layout?: FormFieldLayout;
   className?: string;
@@ -45,6 +47,8 @@ export function FormField({
   hideLabel = false,
   hint,
   error,
+  invalid = false,
+  describedBy,
   id,
   layout = "stacked",
   className,
@@ -62,13 +66,16 @@ export function FormField({
 
   const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== "";
   const hasError = Boolean(error);
+  const isInvalid = hasError || invalid;
+  const externalDescribedBy = describedBy?.trim() || null;
 
-  const describedBy = [hasHint ? hintId : null, hasError ? errorId : null].filter(Boolean).join(" ") || undefined;
+  const ariaDescribedBy =
+    [hasHint ? hintId : null, hasError ? errorId : null, externalDescribedBy].filter(Boolean).join(" ") || undefined;
 
   const control: FormFieldControlProps = {
     id: controlId,
-    ...(describedBy ? { "aria-describedby": describedBy } : {}),
-    ...(hasError ? { "aria-invalid": true } : {}),
+    ...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {}),
+    ...(isInvalid ? { "aria-invalid": true } : {}),
   };
 
   const ids: FormFieldIds = { controlId, labelId, hintId, errorId };

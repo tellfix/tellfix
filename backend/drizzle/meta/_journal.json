@@ -327,8 +327,15 @@
     {
       "idx": 46,
       "version": "7",
+      "when": 1798026000000,
+      "tag": "0046_widget_visual_branding",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
       "when": 1798259089838,
-      "tag": "0046_triage_rules",
+      "tag": "0047_triage_rules",
       "breakpoints": true
     }
   ]

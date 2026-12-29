@@ -65,6 +65,7 @@ export function messagesOptions(
   return {
     channel: config.channel.id,
     ...(config.featureChannel && { featureChannel: config.featureChannel.id }),
+    ...(config.interactiveActions !== undefined && { interactiveActions: config.interactiveActions }),
     token,
     apiUrl: `${settings.url ?? SLACK_URL}/api`,
   };
@@ -101,6 +102,8 @@ export async function prepareSlackDestination(
       config: {
         channel: { id: channel.id, name: channel.name },
         ...(feature && { featureChannel: { id: feature.id, name: feature.name } }),
+        ...(input.interactiveActions !== undefined && { interactiveActions: input.interactiveActions }),
+        ...(input.threadUpdates !== undefined && { threadUpdates: input.threadUpdates }),
       },
     };
   } catch (err) {

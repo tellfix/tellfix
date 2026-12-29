@@ -21,6 +21,10 @@
       "types": "./src/ui.ts",
       "default": "./src/ui.ts"
     },
+    "./branding": {
+      "types": "./src/lib/branding.ts",
+      "default": "./src/lib/branding.ts"
+    },
     "./markup": {
       "types": "./src/markup.ts",
       "default": "./src/markup.ts"

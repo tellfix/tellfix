@@ -1,6 +1,7 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
   ApiTokenKind,
+  AppInfo,
   BillingPeriod,
   CapturedMetadata,
   CommentVisibility,
@@ -13,6 +14,7 @@ import type {
   EmailCaptureMode,
   FeatureRequestMetadata,
   FeatureStatus,
+  Identity,
   Importance,
   InstallSignalOutcome,
   IntegrationProvider,
@@ -27,12 +29,14 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  ReportPlatform,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
   TriageRuleActions,
   TriageRuleCondition,
   TriageRuleDelivery,
+  WidgetLauncherStyle,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -149,6 +153,14 @@ export interface ProjectRecord {
   nameCapture: boolean;
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** 6-digit #RRGGBB accent color; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape; default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (max 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Storage key for the uploaded chooser logo; null when unset. */
+  widgetLogoKey?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -200,6 +212,10 @@ type NewProject = Omit<
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetColor"
+  | "widgetLauncherStyle"
+  | "widgetLauncherLabel"
+  | "widgetLogoKey"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -306,6 +322,37 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Lean metadata projected for CSV export (`IssueStore.listExportRows`, `IssueStore.getExportRowsByIds`).
+ *  Omits heavy diagnostic arrays (`console`, `requests`, `actions`, `slowInteractions`, `sentry`, `consoleErrors`)
+ *  and environment fields not written to CSV. */
+export interface IssueExportMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  app?: AppInfo;
+  userAgent?: string;
+  viewport?: CapturedMetadata["viewport"];
+}
+
+/** Projected row returned by `IssueStore.listExportRows` and `IssueStore.getExportRowsByIds`.
+ *  Contains only the fields read by CSV export and `issueTitle`, omitting embeddings,
+ *  transcripts, region, and full diagnostic metadata blobs. */
+export interface IssueExportRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueExportMetadata;
 }
 
 /** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
@@ -656,6 +703,10 @@ interface ProjectStore {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
+      widgetLogoKey?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */
@@ -773,6 +824,9 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean fields needed for CSV export. */
+  listExportRows(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueExportRecord[]>;
   /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
    *  projecting only the lean columns and JSONB subfields shown on a feature
    *  detail page. */
@@ -802,6 +856,9 @@ export interface IssueStore {
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
+  /** Same lookup semantics as `getMany`, but projects only the lean fields
+   *  needed for CSV export. */
+  getExportRowsByIds(ids: readonly string[]): Promise<IssueExportRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
   /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,

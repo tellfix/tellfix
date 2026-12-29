@@ -12,6 +12,7 @@ import type {
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
+  IssueExportRecord,
   IssueFilter,
   IssuePage,
   IssueRecord,
@@ -22,6 +23,31 @@ import type {
   SimilarityCandidate,
   Store,
 } from "./types.ts";
+
+function toIssueExportRecord(i: IssueRecord): IssueExportRecord {
+  return {
+    id: i.id,
+    projectId: i.projectId,
+    createdAt: new Date(i.createdAt),
+    status: i.status,
+    priority: i.priority,
+    statusChangedAt: i.statusChangedAt ? new Date(i.statusChangedAt) : null,
+    assigneeId: i.assigneeId,
+    kind: i.kind,
+    text: i.text,
+    crash: i.crash ? structuredClone(i.crash) : null,
+    consoleErrorCount: Array.isArray(i.metadata.consoleErrors) ? i.metadata.consoleErrors.length : 0,
+    metadata: {
+      url: i.metadata.url,
+      title: i.metadata.title,
+      ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+      ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+      ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
+      ...(i.metadata.userAgent !== undefined && { userAgent: i.metadata.userAgent }),
+      ...(i.metadata.viewport !== undefined && { viewport: structuredClone(i.metadata.viewport) }),
+    },
+  };
+}
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -118,6 +144,10 @@ export function createMemoryStore(): Store {
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
           nameCapture: input.nameCapture ?? false,
+          widgetColor: null,
+          widgetLauncherStyle: "circle",
+          widgetLauncherLabel: null,
+          widgetLogoKey: null,
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
           replyToEmail: input.replyToEmail ?? null,
@@ -168,6 +198,10 @@ export function createMemoryStore(): Store {
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.widgetBrand !== undefined) row.widgetBrand = patch.widgetBrand;
+        if (patch.widgetColor !== undefined) row.widgetColor = patch.widgetColor;
+        if (patch.widgetLauncherStyle !== undefined) row.widgetLauncherStyle = patch.widgetLauncherStyle;
+        if (patch.widgetLauncherLabel !== undefined) row.widgetLauncherLabel = patch.widgetLauncherLabel;
+        if (patch.widgetLogoKey !== undefined) row.widgetLogoKey = patch.widgetLogoKey;
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
@@ -263,6 +297,9 @@ export function createMemoryStore(): Store {
           }),
         );
       },
+      async listExportRows(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(toIssueExportRecord);
+      },
       async listFeatureRequests(projectId, { featureId, since, limit, after }) {
         return pageIssues(projectId, { featureId, since, limit, after }).map(
           (i): FeatureRequestRecord => ({
@@ -346,6 +383,11 @@ export function createMemoryStore(): Store {
         if (ids.length === 0) return [];
         const wanted = new Set(ids);
         return issues.filter((i) => wanted.has(i.id)).map(copyIssue);
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        const wanted = new Set(ids);
+        return issues.filter((i) => wanted.has(i.id)).map(toIssueExportRecord);
       },
       async findByIdempotencyKey(projectId, once) {
         return earlier(projectId, once);
