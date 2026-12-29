@@ -7,20 +7,19 @@ import {
   type ClickupTaskNow,
   type ClickupTaskRef,
 } from "@tellfix/integrations";
-import type { ClickupDestinationConfig, IssueStatus } from "@tellfix/shared";
+import type { ClickupDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { apiUrlOf, clickupCatalogFor } from "./clickup.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected, openToken } from "./tokens.ts";
+import { openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with ClickUp, on the rules in status-sync.ts. A task
@@ -64,46 +63,24 @@ async function statusFor(deps: Deps, o: Opened, task: ClickupTaskNow, done: bool
   return (statuses.find((s) => s.type === "open") ?? statuses.find((s) => !isClickupDoneStatus(s.type)))?.name ?? null;
 }
 
-export const clickupSync: StatusSync = {
+export const clickupSync: StatusSync = createStatusSync({
   provider: "clickup",
-  available: (deps) => deps.integrations.configured("clickup"),
-  async setter(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    return async (status: IssueStatus) => {
-      const now = await getClickupTask(o.ref);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(status);
-      if (now.task.done === done) return { ok: true };
-      let next: string | null;
-      try {
-        next = await statusFor(deps, o, now.task, done);
-      } catch (err) {
-        if (err instanceof ClickupApiError && err.status === 401)
-          await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-      if (next === null) return { ok: false, error: `task ${o.ref.taskId}'s list has no status to move it to` };
-      const moved = await setClickupTaskStatus(o.ref, next);
-      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-      return moved.ok ? { ok: true } : { ok: false, error: moved.error };
-    };
+  open: opened,
+  fetch: (o) => getClickupTask(o.ref),
+  toSide: (_o, now) => ({ done: now.task.done }),
+  isRejectedError: (err) => err instanceof ClickupApiError && err.status === 401,
+  write: async ({ deps, ctx, item, done, check }) => {
+    if (item.task.done === done) return { ok: true };
+    const next = await statusFor(deps, ctx, item.task, done);
+    if (next === null) return { ok: false, error: `task ${ctx.ref.taskId}'s list has no status to move it to` };
+    return check(await setClickupTaskStatus(ctx.ref, next));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const now = await getClickupTask(o.ref);
-    if (now.ok) return { done: now.task.done };
-    // Sending the event again won't bring back a token or a deleted task.
-    return handleReadFailure(deps, target.connection, now, {
-      permanent: "404",
-      toError: () => new Error(`could not read task ${o.ref.taskId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted task.
+  readFailure: {
+    permanent: "404",
+    toError: (o, now) => new Error(`could not read task ${o.ref.taskId}: ${now.error}`),
   },
-};
+});
 
 /** A task Tellfix filed changed status, as the webhook of `connectionId`
  *  says: move its report to the side the task is on now (`pullStatus`).

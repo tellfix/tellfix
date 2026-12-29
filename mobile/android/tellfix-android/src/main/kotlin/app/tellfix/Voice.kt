@@ -1,10 +1,7 @@
-@file:Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-
 package app.tellfix
 
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
-import android.app.Fragment
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
@@ -15,8 +12,10 @@ import java.io.File
 // A framework Fragment receives the result without requiring FragmentActivity
 // or taking over the host's onRequestPermissionsResult.
 /** Framework entry point for restoring a pending permission request. */
-class MicPermission : Fragment() {
+@Suppress("DEPRECATION")
+class MicPermission : android.app.Fragment() {
     internal var complete: ((Boolean) -> Unit)? = null
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         complete?.invoke(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         complete = null
@@ -25,7 +24,7 @@ class MicPermission : Fragment() {
 }
 
 internal fun Activity.declaresMicrophone() =
-    packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+    packageManager.packageInfoCompat(packageName, PackageManager.GET_PERMISSIONS)
         .requestedPermissions?.contains(RECORD_AUDIO) == true
 
 internal class Voice(private val host: Activity, private val draft: Draft, private val update: (String?) -> Unit) {
@@ -62,12 +61,14 @@ internal class Voice(private val host: Activity, private val draft: Draft, priva
             host.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> start()
             else -> {
                 val fragment = MicPermission()
+                @Suppress("DEPRECATION")
                 host.fragmentManager.beginTransaction().add(fragment, "app.tellfix.mic").commitNow()
                 permission = fragment
                 fragment.complete = {
                     permission = null
                     if (it) start() else update("Allow microphone access to record a voice note.")
                 }
+                @Suppress("DEPRECATION")
                 fragment.requestPermissions(arrayOf(RECORD_AUDIO), 1)
                 update(null)
             }
@@ -78,7 +79,12 @@ internal class Voice(private val host: Activity, private val draft: Draft, priva
         try {
             val target = File.createTempFile("tellfix-", ".m4a", host.cacheDir)
             file = target
-            val mic = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(host) else MediaRecorder()
+            val mic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(host)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
             recorder = mic
             mic.setAudioSource(MediaRecorder.AudioSource.MIC)
             mic.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
