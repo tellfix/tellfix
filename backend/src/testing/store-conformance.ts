@@ -443,6 +443,7 @@ function issueTests(get: () => Store) {
     expect(await store.issues.listForProject(project.id, { since, after: current })).toEqual([]);
     expect(await store.issues.listForProject(project.id, { since, after: old })).toEqual([]);
     expect((await store.issues.listSummariesForProject(project.id, { since })).map((i) => i.id)).toEqual([current.id]);
+    expect((await store.issues.listExportRows(project.id, { since })).map((i) => i.id)).toEqual([current.id]);
     expect((await store.issues.listSimilarityCandidates(project.id, { since })).map((i) => i.id)).toEqual([current.id]);
     expect(await store.issues.countForProject(project.id, filter)).toBe(1);
     expect((await store.issues.countByStatus(project.id, { since })).new).toBe(1);
@@ -459,6 +460,29 @@ function issueTests(get: () => Store) {
       await store.projects.update(project.id, { widgetBrand });
       expect((await store.projects.getByKey(project.key))?.widgetBrand).toBe(widgetBrand);
     }
+  });
+
+  it("keeps the widget's visual branding, and clears it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const unset = {
+      widgetColor: null,
+      widgetLauncherStyle: "circle",
+      widgetLauncherLabel: null,
+      widgetLogoKey: null,
+    } as const;
+    expect(await store.projects.getByKey(project.key)).toMatchObject(unset);
+    const branding = {
+      widgetColor: "#4F46E5",
+      widgetLauncherStyle: "pill",
+      widgetLauncherLabel: "Report a bug",
+      widgetLogoKey: `${project.id}/brand/logo.png`,
+    } as const;
+    await store.projects.update(project.id, branding);
+    await store.projects.update(project.id, { name: "Renamed" });
+    expect(await store.projects.getByKey(project.key)).toMatchObject(branding);
+    await store.projects.update(project.id, unset);
+    expect(await store.projects.getByKey(project.key)).toMatchObject(unset);
   });
 
   it("reserves a reporter's resolution emails together and only releases the winning claim", async () => {
@@ -857,9 +881,11 @@ function issueTests(get: () => Store) {
     const check = async (filter: Parameters<Store["issues"]["listForProject"]>[1], expectedIds: string[]) => {
       const full = await store.issues.listForProject(project.id, filter);
       const summaries = await store.issues.listSummariesForProject(project.id, filter);
+      const exportRows = await store.issues.listExportRows(project.id, filter);
       const count = await store.issues.countForProject(project.id, filter);
       expect(full.map((r) => r.id)).toEqual(expectedIds);
       expect(summaries.map((r) => r.id)).toEqual(expectedIds);
+      expect(exportRows.map((r) => r.id)).toEqual(expectedIds);
       expect(count).toBe(expectedIds.length);
     };
 
@@ -915,6 +941,15 @@ function issueTests(get: () => Store) {
         : [];
     }
     expect(pagedSummaries).toEqual(expectedOrder);
+
+    const pagedExport: string[] = [];
+    let ePage = await store.issues.listExportRows(project.id, { sort: "priority", limit: 2 });
+    while (ePage.length > 0) {
+      pagedExport.push(...ePage.map((r) => r.id));
+      const last = ePage.at(-1);
+      ePage = last ? await store.issues.listExportRows(project.id, { sort: "priority", limit: 2, after: last }) : [];
+    }
+    expect(pagedExport).toEqual(expectedOrder);
   });
 
   it("projects lean summaries with consoleErrorCount and attachment flags", async () => {
@@ -1002,6 +1037,100 @@ function issueTests(get: () => Store) {
     const byId = new Map(featureSummaries.map((s) => [s.id, s]));
     expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
     expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
+  });
+
+  it("projects lean export rows for listExportRows and getExportRowsByIds", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const full = await newIssue(store, project.id, {
+      text: "Checkout fails on submit",
+      status: "open",
+      priority: "high",
+      crash: {
+        kind: "crash",
+        at: 1_700_000_000_000,
+        exception: "NSInvalidArgumentException",
+        reason: "Bad payload",
+        appVersion: "1.2.3",
+        build: "45",
+        stackHead: "0 App 0x001",
+        stackLines: 8,
+      },
+      region: { x: 1, y: 2, width: 30, height: 40, selector: "button.pay" },
+      metadata: {
+        url: "https://app.example.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0 TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["TypeError: boom", "ReferenceError: nope"],
+        console: [{ at: 1, level: "error", text: "huge console log" }],
+        requests: [{ at: 1, method: "POST", url: "https://api.example.com/pay", status: 500 }],
+        actions: [{ at: 1, type: "click", target: "button.pay" }],
+        slowInteractions: [{ at: 1, type: "click", target: "button.pay", ms: 400 }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        platform: "ios",
+        app: { id: "com.acme.app", name: "Acme", version: "1.2.3", build: "45" },
+        device: { model: "iPhone16,2", osName: "iOS", osVersion: "18.0" },
+        fields: [{ label: "Plan", value: "Pro" }],
+      },
+    });
+    const second = await newIssue(store, project.id, {
+      text: "Second report",
+      createdAt: new Date(full.createdAt.getTime() - 1000),
+    });
+    await store.issues.setTranscript(full.id, "audio", { status: "done", text: "voice transcript" });
+    await store.issues.setTranscript(full.id, "video", { status: "done", text: "video transcript" });
+
+    const assertLeanExportRow = (row: Awaited<ReturnType<Store["issues"]["listExportRows"]>>[number] | undefined) => {
+      expect(row).toBeDefined();
+      expect(Object.keys(row as object).sort()).toEqual([
+        "assigneeId",
+        "consoleErrorCount",
+        "crash",
+        "createdAt",
+        "id",
+        "kind",
+        "metadata",
+        "priority",
+        "projectId",
+        "status",
+        "statusChangedAt",
+        "text",
+      ]);
+      expect(row?.id).toBe(full.id);
+      expect(row?.projectId).toBe(project.id);
+      expect(row?.status).toBe("open");
+      expect(row?.priority).toBe("high");
+      expect(row?.kind).toBe("bug");
+      expect(row?.text).toBe("Checkout fails on submit");
+      expect(row?.crash?.exception).toBe("NSInvalidArgumentException");
+      expect(row?.consoleErrorCount).toBe(2);
+      expect(row?.metadata).toEqual({
+        url: "https://app.example.com/checkout",
+        title: "Checkout",
+        platform: "ios",
+        identity: { name: "Ada", email: "ada@example.com" },
+        app: { id: "com.acme.app", name: "Acme", version: "1.2.3", build: "45" },
+        userAgent: "Mozilla/5.0 TestAgent",
+        viewport: { width: 1440, height: 900 },
+      });
+      expect("embedding" in (row as object)).toBe(false);
+      expect("audioTranscript" in (row as object)).toBe(false);
+      expect("videoTranscript" in (row as object)).toBe(false);
+      expect("region" in (row as object)).toBe(false);
+    };
+
+    const listed = await store.issues.listExportRows(project.id, { limit: 10 });
+    expect(listed.map((r) => r.id)).toEqual([full.id, second.id]);
+    assertLeanExportRow(listed[0]);
+
+    expect(await store.issues.getExportRowsByIds([])).toEqual([]);
+    const byIds = await store.issues.getExportRowsByIds([full.id, "missing", full.id, second.id]);
+    expect(byIds.map((r) => r.id).sort()).toEqual([full.id, second.id].sort());
+    assertLeanExportRow(byIds.find((r) => r.id === full.id));
   });
 
   it("projects lean feature requests with since filtering, newest-first id tie-breaking, and keyset paging", async () => {
@@ -2438,15 +2567,29 @@ function featureTests(get: () => StoreWith<"features">) {
     const second = await newProject(store);
     const slug = `acme-${unique()}`;
 
-    expect(first).toMatchObject({ portalEnabled: false, portalSlug: null, portalShowDeclined: false });
+    expect(first).toMatchObject({
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+    });
     expect(await store.projects.getByPortalSlug(slug)).toBeNull();
 
     const updated = await store.projects.update(first.id, {
       portalEnabled: true,
       portalSlug: slug,
       portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
     });
-    expect(updated).toMatchObject({ portalEnabled: true, portalSlug: slug, portalShowDeclined: true });
+    expect(updated).toMatchObject({
+      portalEnabled: true,
+      portalSlug: slug,
+      portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
+    });
     expect((await store.projects.getByPortalSlug(slug))?.id).toBe(first.id);
 
     // Updating the same project with its own slug succeeds
@@ -2456,6 +2599,62 @@ function featureTests(get: () => StoreWith<"features">) {
     await expect(store.projects.update(second.id, { portalSlug: slug })).rejects.toMatchObject({
       name: "PortalSlugConflictError",
     });
+  });
+
+  it("stores, counts, migrates on merge, and deletes public feature comments", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const source = await store.features.create({
+      projectId: project.id,
+      title: "Source feature",
+      description: null,
+      isPublic: true,
+    });
+    const target = await store.features.create({
+      projectId: project.id,
+      title: "Target feature",
+      description: null,
+      isPublic: true,
+    });
+
+    const guest = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: "Maya",
+      guestEmail: "maya@example.com",
+      parentCommentId: null,
+      body: "Would love this!",
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    const reply = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: null,
+      guestEmail: null,
+      parentCommentId: guest.id,
+      body: "Planned for Q2!",
+    });
+
+    expect((await store.features.getComment(guest.id))?.body).toBe("Would love this!");
+    expect((await store.features.listComments(source.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedBefore = await store.features.listPublicForProject(project.id);
+    expect(listedBefore.find((f) => f.id === source.id)?.commentCount).toBe(2);
+    expect(listedBefore.find((f) => f.id === target.id)?.commentCount).toBe(0);
+
+    // Merging migrates comments to the target feature
+    await store.features.merge(source.id, target.id);
+    expect((await store.features.listComments(target.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedAfter = await store.features.listPublicForProject(project.id);
+    expect(listedAfter.find((f) => f.id === target.id)?.commentCount).toBe(2);
+
+    // Deleting a parent comment cascades to its replies
+    await store.features.deleteComment(guest.id);
+    expect(await store.features.listComments(target.id)).toEqual([]);
+    const listedLast = await store.features.listPublicForProject(project.id);
+    expect(listedLast.find((f) => f.id === target.id)?.commentCount).toBe(0);
+    expect(await store.features.deleteComment(guest.id)).toBe(false);
   });
 
   it("lists only published features to the public, and starts every feature private", async () => {
