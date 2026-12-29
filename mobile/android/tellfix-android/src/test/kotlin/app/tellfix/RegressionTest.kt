@@ -203,6 +203,15 @@ class RegressionTest {
         }
     }
 
+    // An exception other than IOException from the retry at launch would crash the host app.
+    @Test fun aMalformedEndpointQueuesInsteadOfCrashing() {
+        for (endpoint in listOf("feedback.example.com/ingest", "https://bad host.invalid/ingest", "")) {
+            val queue = Outbox(temp.newFolder(), "pk", endpoint, scope)
+            assertEquals(endpoint, Delivery.Queued, queue.submit(report()))
+            queue.retry()
+        }
+    }
+
     @Test fun newReportDoesNotWaitForOldOnes() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

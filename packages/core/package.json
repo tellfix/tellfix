@@ -16,6 +16,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./bindings": {
+      "types": "./src/bindings.ts",
+      "default": "./src/bindings.ts"
     }
   },
   "main": "./src/index.ts",

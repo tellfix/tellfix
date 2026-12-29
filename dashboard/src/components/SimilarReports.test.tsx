@@ -58,6 +58,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "t1", name: "Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -647,5 +649,54 @@ describe("IssueDetailPane duplicate grouping", () => {
       expect(banner()).toBeNull();
       expect(host.querySelector("header")?.textContent).toContain("Network down");
     });
+  });
+
+  it("renders similar reports and Merged here labels as h2 headings even when similar is empty", async () => {
+    const parent = makeIssue({ id: "parent", text: "Checkout button stays disabled" });
+    const lookalike = makeIssue({ id: "sim-1", text: "Coupon apply button stops responding", status: "new" });
+    const child = makeIssue({
+      id: "child-1",
+      text: "Submit does nothing on checkout",
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "parent",
+    });
+
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: lookalike, score: 0.78, reasons: ["same_page"] }]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SimilarReports issue={parent} canMerge busy={false} onMergeInto={vi.fn()} onActivityChange={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual([
+      "1 similar report",
+      "Merged here · 1",
+    ]);
+
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SimilarReports
+            issue={makeIssue({ id: "parent-2", text: "Another issue" })}
+            canMerge
+            busy={false}
+            onMergeInto={vi.fn()}
+            onActivityChange={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual(["Merged here · 1"]);
   });
 });

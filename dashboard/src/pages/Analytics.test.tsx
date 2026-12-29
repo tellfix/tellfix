@@ -30,6 +30,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   issueCount: 184,
   featureRequestCount: 28,
   team: { id: "t1", name: "Acme", role: "owner" },

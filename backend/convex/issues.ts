@@ -14,6 +14,7 @@ import {
   searchTermsForIssue,
 } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { adjustUsageBucket, isCountedByUsageIndex } from "./lib/usageBuckets.ts";
 import {
   type IssueDoc,
   issueCloseReason,
@@ -277,6 +278,30 @@ export const relatedCounts = serverQuery({
   },
 });
 
+export const featureRecipientPage = serverQuery({
+  args: {
+    projectId: v.string(),
+    featureId: v.string(),
+    after: nullable(position),
+  },
+  handler: async (ctx, { projectId, featureId, after }) => {
+    const rows: { id: string; email: string }[] = [];
+    let bytes = 0;
+    let read = 0;
+    for await (const row of ordered(ctx, { projectId, featureId }, after ?? undefined)) {
+      const email = row.metadata.identity?.email;
+      if (typeof email === "string") {
+        rows.push({ id: row.id, email });
+      }
+      bytes += getDocumentSize(row);
+      if (++read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return { rows, after: { createdAt: row.createdAt, id: row.id } };
+      }
+    }
+    return { rows, after: null };
+  },
+});
+
 export const get = serverQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
@@ -445,6 +470,9 @@ export const create = serverMutation({
     const issue = await ctx.db.insert("issues", row);
     const { issueIndex } = project;
     if (issueIndex) await indexIssue(ctx.db, issueIndex, issue, row);
+    if (row.importSource == null && isCountedByUsageIndex(project.usageIndex, row.createdAt, row.id)) {
+      await adjustUsageBucket(ctx.db, row.projectId, row.createdAt, 1);
+    }
     await ctx.db.patch("projects", project._id, {
       issueIndex,
       issueCount: project.issueCount + 1,
@@ -831,6 +859,9 @@ export const removeMany = serverMutation({
       if (project) {
         const { issueIndex } = project;
         if (indexed && issueIndex) changeCount(issueIndex, issue, -1);
+        if (issue.importSource == null && isCountedByUsageIndex(project.usageIndex, issue.createdAt, issue.id)) {
+          await adjustUsageBucket(ctx.db, issue.projectId, issue.createdAt, -1);
+        }
         await ctx.db.patch("projects", project._id, {
           issueIndex,
           issueCount: Math.max(0, project.issueCount - 1),
