@@ -128,7 +128,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 text-xs leading-none",
+        "inline-flex shrink-0 items-center gap-1 text-xs leading-none tabular-nums",
         error ? "text-error" : "text-muted",
       )}
     >
@@ -2229,7 +2229,7 @@ export function Reports() {
                 >
                   {tabCounts ? (
                     <>
-                      {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                      {t.label} <span className="text-xs tabular-nums">{tabCounts[t.key]}</span>
                     </>
                   ) : (
                     t.label
@@ -2411,7 +2411,7 @@ export function Reports() {
                 </p>
               ) : (
                 <>
-                  <p className="text-xs text-muted" role="status">
+                  <p className="text-xs tabular-nums text-muted" role="status">
                     Showing {visible.length}
                     {totalCount !== null ? ` of ${totalCount}` : ""} reports
                   </p>
