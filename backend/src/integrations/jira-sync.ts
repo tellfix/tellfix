@@ -1,12 +1,10 @@
 import { getJiraIssueState, JiraApiError, parseJiraIssueUrl, transitionJiraIssue } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import { closeReasonForResolution, jiraAccess, openJira, type JiraSettings } from "./jira.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
@@ -14,7 +12,6 @@ import {
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Jira, on the rules in status-sync.ts. Jira's
@@ -64,49 +61,30 @@ async function callFor(deps: Deps, target: SyncTarget, { externalUrl }: SentItem
   );
 }
 
-export const jiraSync: StatusSync = {
+export const jiraSync: StatusSync = createStatusSync({
   provider: "jira",
-  available: (deps) => deps.integrations.configured("jira"),
-  async setter(deps, target, item) {
-    const found = await callFor(deps, target, item);
-    if (!found) return null;
-    const { call, credentials, url } = found;
-    return async (status: IssueStatus) => {
-      // Already on that side (moved there in Jira, or by an earlier push): no transition.
-      const now = await getJiraIssueState(call);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: now.error };
-      }
-      if ((now.issue.category === "done") === isDone(status)) return { ok: true };
-      const moved = await transitionJiraIssue({ ...call, to: isDone(status) ? "done" : "open" });
-      if (!moved.ok) {
-        if (moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: moved.error };
-      }
-      if (!moved.moved) {
-        // Not something trying again would change: the account can't
-        // transition issues, or the workflow has no way there from here.
-        console.warn(
-          `[integrations] no Jira transition takes ${url} to ${isDone(status) ? "done" : "to do"}; left as it is`,
-        );
-      }
-      return { ok: true };
-    };
+  open: callFor,
+  credentialsOf: (found) => found.credentials,
+  fetch: (found) => getJiraIssueState(found.call),
+  toSide: (_found, now) => jiraSide(now.issue),
+  write: async ({ ctx, item, done, check }) => {
+    // Already on that side (moved there in Jira, or by an earlier push): no transition.
+    if ((item.issue.category === "done") === done) return { ok: true };
+    const moved = await transitionJiraIssue({ ...ctx.call, to: done ? "done" : "open" });
+    if (!moved.ok) return check(moved);
+    if (!moved.moved) {
+      // Not something trying again would change: the account can't
+      // transition issues, or the workflow has no way there from here.
+      console.warn(`[integrations] no Jira transition takes ${ctx.url} to ${done ? "done" : "to do"}; left as it is`);
+    }
+    return { ok: true };
   },
-  async read(deps, target, item) {
-    const found = await callFor(deps, target, item);
-    if (!found) return null;
-    const now = await getJiraIssueState(found.call);
-    if (now.ok) return jiraSide(now.issue);
-    // Sending the event again won't bring back a grant or a deleted issue.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: found.credentials,
-      permanent: "403-404",
-      toError: () => new JiraApiError(now.status ?? 502, null, `could not read ${found.url}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a grant or a deleted issue.
+  readFailure: {
+    permanent: "403-404",
+    toError: (found, now) => new JiraApiError(now.status ?? 502, null, `could not read ${found.url}: ${now.error}`),
   },
-};
+});
 
 /** What a webhook delivery says about the issue: its key, and where it
  *  came from (`issue.self`). */
