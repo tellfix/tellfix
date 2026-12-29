@@ -65,6 +65,8 @@ export function WidgetBrandingEditor({
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [error, setError] = useState<string>();
+  /** Its own, so it shows by the logo and never as the brand name's error. */
+  const [logoError, setLogoError] = useState<string>();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const colorFieldId = useId();
   const labelFieldId = useId();
@@ -123,6 +125,7 @@ export function WidgetBrandingEditor({
   async function resetToDefault() {
     setSaving(true);
     setError(undefined);
+    setLogoError(undefined);
     try {
       if (logoUrl) {
         const afterDelete = await api.deleteProjectLogo(project.id);
@@ -155,13 +158,13 @@ export function WidgetBrandingEditor({
 
   async function handleLogoFile(file: File | undefined) {
     if (!file) return;
-    setError(undefined);
+    setLogoError(undefined);
     if (file.size > MAX_LOGO_BYTES) {
-      setError("Logo must be 256 KB or smaller.");
+      setLogoError("Logo must be 256 KB or smaller.");
       return;
     }
     if (!ACCEPTED_LOGO_TYPES.has(file.type) && !ACCEPTED_LOGO_EXT.test(file.name)) {
-      setError("Logo must be a PNG, WebP, or SVG image.");
+      setLogoError("Logo must be a PNG, WebP, or SVG image.");
       return;
     }
     setUploadingLogo(true);
@@ -172,7 +175,7 @@ export function WidgetBrandingEditor({
       setLogoFailedUrl(null);
       onChange(savedFields(updated, { widgetLogoUrl: updated.widgetLogoUrl ?? null }));
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setLogoError((err as Error).message);
     } finally {
       setUploadingLogo(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -181,7 +184,7 @@ export function WidgetBrandingEditor({
 
   async function removeLogo() {
     setUploadingLogo(true);
-    setError(undefined);
+    setLogoError(undefined);
     try {
       const updated = await api.deleteProjectLogo(project.id);
       setLogoUrl(updated.widgetLogoUrl ?? null);
@@ -189,7 +192,7 @@ export function WidgetBrandingEditor({
       setLogoFailedUrl(null);
       onChange(savedFields(updated, { widgetLogoUrl: null }));
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setLogoError((err as Error).message);
     } finally {
       setUploadingLogo(false);
     }
@@ -415,6 +418,7 @@ export function WidgetBrandingEditor({
                   </Button>
                 </div>
               )}
+              {logoError && <StatusBanner className="text-xs">{logoError}</StatusBanner>}
             </div>
 
             {/* Footer attribution */}

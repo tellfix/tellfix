@@ -172,6 +172,23 @@ describe("WidgetBrandingEditor visual branding", () => {
     expect(host.querySelector('img[src="https://api.example/f/logo-token"]')).toBeNull();
   });
 
+  it("shows a logo error by the logo, not as the brand name's", async () => {
+    const host = mount(
+      <WidgetBrandingEditor project={makeProject({ widgetBrand: "Acme" })} admin onChange={vi.fn()} />,
+    );
+    uploadProjectLogoMock.mockRejectedValue(new Error("Logo must be a valid PNG, WebP, or SVG image."));
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, "files", {
+      value: [new File(["nope"], "mark.svg", { type: "image/svg+xml" })],
+      configurable: true,
+    });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("Logo must be a valid PNG, WebP, or SVG image.");
+    expect(host.querySelector('input[maxlength="60"]')!.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
   it("resets visual branding to default and deletes any uploaded logo", async () => {
     const project = makeProject({
       widgetColor: "#2563EB",

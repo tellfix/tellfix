@@ -73,4 +73,46 @@ describe("validateAndSanitizeLogo", () => {
     const html = new TextEncoder().encode("<html><body><script>alert(1)</script></body></html>");
     expect(validateAndSanitizeLogo(html, "image/svg+xml").ok).toBe(false);
   });
+
+  const sanitize = (body: string, rootAttrs = "") => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"${rootAttrs}>${body}</svg>`;
+    const result = validateAndSanitizeLogo(new TextEncoder().encode(svg), "image/svg+xml");
+    return result.ok ? new TextDecoder().decode(result.logo.bytes) : null;
+  };
+
+  it("keeps gradients and other references inside the same SVG", () => {
+    expect(sanitize('<style>.a{fill:url(#g)}</style><rect class="a"/>')).toContain(".a{fill:url(#g)}");
+    expect(sanitize('<rect style="fill:url(#g)"/>')).toContain('style="fill:url(#g)"');
+    expect(sanitize('<rect style="fill:url(&quot;#g&quot;)"/>')).toContain("url(&quot;#g&quot;)");
+    expect(sanitize('<rect fill="url(#g)"/>')).toContain('fill="url(#g)"');
+    expect(sanitize("<style>.a{fill:url(//evil.example/#g)}</style><rect/>")).not.toContain("evil.example");
+  });
+
+  it("keeps drawing between a self-closing blocked element and a later one", () => {
+    const svg = sanitize('<image href="a.png"/><rect id="kept"/><image href="b.png"></image>');
+    expect(svg).toContain('<rect id="kept"/>');
+    expect(svg).not.toContain("image");
+  });
+
+  it("accepts attributes that only contain an event handler's name", () => {
+    expect(sanitize("<rect/>", ' contentStyleType="text/css"')).toContain("contentStyleType");
+    expect(sanitize('<rect title=">" onload="alert(1)"/>')).toBeNull();
+  });
+
+  it("rejects an SVG no browser would draw, and survives bad character references", () => {
+    const noNamespace = new TextEncoder().encode('<svg viewBox="0 0 9 9"><rect/></svg>');
+    expect(validateAndSanitizeLogo(noNamespace, "image/svg+xml").ok).toBe(false);
+    expect(sanitize("<title>&ns_svg;</title>")).toBeNull();
+    expect(sanitize('<rect id="&#x110000;"/><rect id="&#99999999999;"/>')).toContain("<rect");
+  });
+
+  it.each(["<set", "<script>", "<!--", "<?", "<style>", "<!DOCTYPE[", "<style>url("])(
+    "stays fast on 250 KB of unclosed %s",
+    (token) => {
+      const started = performance.now();
+      sanitize(token.repeat(Math.floor((250 * 1024) / token.length)));
+      // Quadratic matching took seconds here, and blocked every other request.
+      expect(performance.now() - started).toBeLessThan(1000);
+    },
+  );
 });

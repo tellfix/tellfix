@@ -105,29 +105,23 @@ export function sanitizeSvgBytes(bytes: Uint8Array): Uint8Array | null {
     return null;
   }
 
-  // Strip BOM and leading whitespace, XML declarations, DOCTYPE, and comments.
-  let svg = text
-    .replace(/^\uFEFF/, "")
-    .replace(/<\?[\s\S]*?\?>/g, "")
-    .replace(/<!DOCTYPE[\s\S]*?(?:\[[\s\S]*?\]\s*)?>/gi, "")
-    .replace(/<!ENTITY[\s\S]*?>/gi, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .trim();
+  // Strip BOM, XML declarations, comments and the DOCTYPE. An upload is up to
+  // 256 KB of someone else's text, so every step here is linear in its length.
+  let svg = stripBetween(text.replace(/^\uFEFF/, ""), "<?", "?>");
+  svg = stripBetween(svg, "<!--", "-->").trim();
+  svg = svg.replace(/^<!DOCTYPE[^>[]*(?:\[[^\]]*\]\s*)?>/i, "").trim();
 
-  // Must start with <svg and end with </svg> (or self-closing <svg .../>).
-  if (!/^<svg(?:\s|>|\/)/i.test(svg) || !/(?:<\/svg>|\/>)$/i.test(svg)) {
-    return null;
-  }
+  // Must be one <svg> document in the SVG namespace, or browsers draw nothing
+  // for it in an <img>.
+  if (!/^<svg\s[^>]*\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) return null;
+  if (!/(?:<\/svg>|\/>)$/i.test(svg)) return null;
+  // Leftover declarations, or entities the DOCTYPE defined, no longer parse.
+  if (/<!(?!\[CDATA\[)|&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/i.test(svg)) return null;
 
-  // Remove dangerous elements (paired tags and self-closing tags).
-  for (const tag of DANGEROUS_ELEMENTS) {
-    const paired = new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}\\s*>`, "gi");
-    const selfClosing = new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi");
-    svg = svg.replace(paired, "").replace(selfClosing, "");
-  }
+  for (const tag of DANGEROUS_ELEMENTS) svg = replaceElements(svg, tag, () => "");
 
-  // Sanitize inline <style> blocks: remove @import, url(...), expression(...), behavior:.
-  svg = svg.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_match, attrs: string, css: string) => {
+  // Sanitize inline <style> blocks: remove @import, external url(...), expression(...), behavior:.
+  svg = replaceElements(svg, "style", (attrs, css) => {
     const safeCss = sanitizeCss(css);
     return safeCss ? `<style${sanitizeAttributes(attrs)}>${safeCss}</style>` : "";
   });
@@ -138,8 +132,9 @@ export function sanitizeSvgBytes(bytes: Uint8Array): Uint8Array | null {
     return `<${tag}${cleanAttrs}${slash}>`;
   });
 
-  // Reject if a dangerous protocol or script tag somehow survived.
-  if (/<script\b|javascript\s*:|vbscript\s*:|on[a-z]+\s*=/i.test(svg)) {
+  // Reject if a dangerous protocol, script tag or event handler somehow
+  // survived. A handler is a whole name: contentStyleType is not one.
+  if (/<script\b|javascript\s*:|vbscript\s*:|(?<![\w:.-])on[a-z]+\s*=/i.test(svg)) {
     return null;
   }
 
@@ -148,11 +143,54 @@ export function sanitizeSvgBytes(bytes: Uint8Array): Uint8Array | null {
   return out;
 }
 
+/** Removes every `open`…`close` span; an unclosed one is left as it is. */
+function stripBetween(text: string, open: string, close: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf(open, at);
+    const end = start < 0 ? -1 : text.indexOf(close, start + open.length);
+    if (end < 0) return out + text.slice(at);
+    out += text.slice(at, start);
+    at = end + close.length;
+  }
+}
+
+/** Replaces each `<tag …>…</tag>`, `<tag …/>` or unclosed `<tag …>`. */
+function replaceElements(svg: string, tag: string, replace: (attrs: string, body: string) => string): string {
+  const open = new RegExp(`<${tag}(?![\\w:.-])([^>]*)>`, "gi");
+  const close = new RegExp(`</${tag}\\s*>`, "gi");
+  let out = "";
+  let at = 0;
+  let closes = true;
+  for (let match = open.exec(svg); match; match = open.exec(svg)) {
+    const attrs = match[1] ?? "";
+    out += svg.slice(at, match.index);
+    at = open.lastIndex;
+    let body = "";
+    if (closes && !attrs.endsWith("/")) {
+      close.lastIndex = at;
+      const end = close.exec(svg);
+      // With no closing tag after this one there is none after a later one.
+      if (end) {
+        body = svg.slice(at, end.index);
+        at = close.lastIndex;
+      } else closes = false;
+    }
+    out += replace(attrs.replace(/\/$/, ""), body);
+    open.lastIndex = at;
+  }
+  return out + svg.slice(at);
+}
+
+/** `url(#gradient)`, quoted or not: a reference inside the same document. */
+const LOCAL_URL = /^\s*(?:["']|&quot;|&apos;)?#[\w.:-]+(?:["']|&quot;|&apos;)?\s*$/;
+
 function sanitizeCss(css: string): string {
   return css
     .replace(/@import\b[^;]*;?/gi, "")
-    .replace(/url\s*\([^)]*\)/gi, "none")
-    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/url\s*\(([^()]*)\)/gi, (match, target: string) => (LOCAL_URL.test(target) ? match : "none"))
+    .replace(/expression\s*\([^()]*\)/gi, "")
     .replace(/behavior\s*:[^;"]*;?/gi, "")
     .replace(/-moz-binding\s*:[^;"]*;?/gi, "")
     .trim();
@@ -172,8 +210,8 @@ function sanitizeAttributes(rawAttrs: string): string {
 
     const rawValue = match[2] ?? match[3] ?? match[4] ?? "";
     const decoded = rawValue
-      .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => String.fromCodePoint(Number.parseInt(h, 16)))
-      .replace(/&#(\d+);?/g, (_, d: string) => String.fromCodePoint(Math.trunc(Number(d))))
+      .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => fromCharRef(Number.parseInt(h, 16)))
+      .replace(/&#(\d+);?/g, (_, d: string) => fromCharRef(Number(d)))
       .trim();
 
     // Block external or active URLs in href, xlink:href, src, action, formaction, etc.
@@ -201,6 +239,10 @@ function sanitizeAttributes(rawAttrs: string): string {
     }
   }
   return kept.length > 0 ? ` ${kept.join(" ")}` : "";
+}
+
+function fromCharRef(code: number): string {
+  return code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
 }
 
 function escapeAttr(value: string): string {
