@@ -843,10 +843,12 @@ The app is one you create, once:
 
 1. At <https://api.slack.com/apps> choose **Create New App → From a
    manifest**, pick any workspace of yours to own it, and paste
-   [`slack-app-manifest.yaml`](slack-app-manifest.yaml) with both URLs changed
-   to your `PUBLIC_API_URL`: the redirect URL is
-   `<PUBLIC_API_URL>/api/integrations/slack/callback` and the events URL is
-   `<PUBLIC_API_URL>/webhooks/slack`. Slack only redirects to HTTPS.
+   [`slack-app-manifest.yaml`](slack-app-manifest.yaml) with all three URLs
+   changed to your `PUBLIC_API_URL`: the redirect URL is
+   `<PUBLIC_API_URL>/api/integrations/slack/callback`, the events URL is
+   `<PUBLIC_API_URL>/webhooks/slack` and the interactivity URL is
+   `<PUBLIC_API_URL>/webhooks/slack/interactions`. Slack only redirects to
+   HTTPS.
 2. From **Basic Information → App Credentials**, set `SLACK_CLIENT_ID`,
    `SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET` on the backend, and deploy
    or restart it.
@@ -868,6 +870,21 @@ public channel without being invited to it), and `channels:read` and
 `groups:read` (list channels to pick from). It can't read messages. A private
 channel shows up in the picker once the app is invited to it
 (`/invite @Tellfix`).
+
+A project can add **triage controls** to its Slack messages (off until you tick
+them): menus that set a report's status and priority from Slack. They need
+**Interactivity & Shortcuts** on in the Slack app, with
+`<PUBLIC_API_URL>/webhooks/slack/interactions` as its Request URL. An app made
+from an older manifest has it off, and Slack shows an error on the menus until
+it is turned on; no one has to connect Slack again. Anyone in the channel who
+belongs to the connected workspace can use them, with or without a Tellfix
+account. People from another workspace, in a channel shared through Slack
+Connect or across an Enterprise Grid, can't.
+
+A triage change in Tellfix or from those menus updates the message in Slack
+and, with **thread updates** on (the default), is noted in its thread. Public
+replies to the reporter are posted there too; internal comments stay in
+Tellfix. A change that comes from a tracker's sync doesn't update the message.
 
 When someone removes the app from their workspace, Slack tells
 `/webhooks/slack` and the connection and its destinations are removed.

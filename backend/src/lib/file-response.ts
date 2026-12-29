@@ -210,7 +210,7 @@ export async function protectedFile(
     "X-Content-Type-Options": "nosniff",
     ...(disposition && { "Content-Disposition": disposition }),
   });
-  headers.set("Content-Type", mimeForKey(key));
+  if (!headers.has("Content-Type")) headers.set("Content-Type", mimeForKey(key));
   for (const name of ["content-length", "content-range"]) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);

@@ -370,7 +370,7 @@ export function toPublicFeature(
 
 /** `team` is the project's Team as the caller sees it. Whether it has an AI
  *  key, never the key. */
-export function toProject(row: ProjectRow, team: ProjectTeam): Project {
+export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string | null): Project {
   return {
     id: row.id,
     name: row.name,
@@ -380,6 +380,10 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
+    widgetColor: row.widgetColor ?? null,
+    widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
+    widgetLauncherLabel: row.widgetLauncherLabel ?? null,
+    widgetLogoUrl: logoUrl ?? null,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
     replyToEmail: row.replyToEmail,
@@ -520,6 +524,8 @@ interface TicketLinkOptions {
   loadFile?: (key: string) => Promise<Uint8Array>;
   /** The steps the user took, read from the app's `events.json`. */
   steps?: TicketStep[];
+  /** Display name of the current assignee (never an email). */
+  assigneeName?: string;
 }
 
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
@@ -535,6 +541,10 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
     createdAt: row.createdAt.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
+    status: row.status,
+    closeReason: row.closeReason,
+    priority: row.priority,
+    ...(links.assigneeName && { assigneeName: links.assigneeName }),
     text: row.text ?? undefined,
     transcript: row.audioTranscript ?? row.videoTranscript ?? undefined,
     metadata: row.metadata,
