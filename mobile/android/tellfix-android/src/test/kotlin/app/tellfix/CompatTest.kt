@@ -102,7 +102,7 @@ class CompatTest {
 
     @Test
     @Config(sdk = [34])
-    fun sendUploadsViaUriToUrl() {
+    fun sendUploadsTheFile() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var receivedIdempotencyKey: String? = null
         server.createContext("/ingest") { exchange ->

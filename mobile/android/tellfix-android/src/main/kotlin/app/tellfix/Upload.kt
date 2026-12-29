@@ -9,7 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
-import java.net.URI
+import java.net.URL
 import java.util.Timer
 import java.util.UUID
 import kotlin.concurrent.schedule
@@ -51,7 +51,9 @@ internal class Busy(val status: Int) : IOException("HTTP $status")
 
 /** [limit] ends a stalled upload, which the read timeout does not cover. */
 internal fun send(endpoint: String, file: File, limit: Long = 300000): String {
-    val connection = URI.create(endpoint).toURL().openConnection() as HttpURLConnection
+    // A malformed URI throws IllegalArgumentException, which the outbox does not catch.
+    @Suppress("DEPRECATION")
+    val connection = URL(endpoint).openConnection() as HttpURLConnection
     val id = file.nameWithoutExtension
     val deadline = Timer(true)
     deadline.schedule(limit) { connection.disconnect() }
