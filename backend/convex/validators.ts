@@ -7,6 +7,8 @@ import { v, type Infer, type Validator } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+export const widgetLauncherStyle = v.union(v.literal("circle"), v.literal("pill"), v.literal("tab"));
+
 export const componentInfo = v.object({
   stack: v.array(v.string()),
   source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),
@@ -278,7 +280,12 @@ export const jiraConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   syncComments: v.optional(v.boolean()),
 });
-export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
+export const slackConfig = v.object({
+  channel: named,
+  featureChannel: v.optional(named),
+  interactiveActions: v.optional(v.boolean()),
+  threadUpdates: v.optional(v.boolean()),
+});
 const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
 export const linearConfig = v.object({
   team: v.object({ id: v.string(), name: v.string(), key: v.string() }),
