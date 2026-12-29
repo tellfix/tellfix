@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import type { IssueListItem, IssueStatus, SimilarIssue } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
@@ -69,8 +69,12 @@ function CandidateRowItem({
           active && "bg-interactive-hover",
         )}
       >
-        <span className="block w-full truncate text-sm text-emphasis" title={title}>
-          {title}
+        <span className="flex w-full items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-sm text-emphasis" title={title}>
+            {title}
+          </span>
+          {/* the tint alone is also what a hovered row has */}
+          {active && <Check aria-hidden className="size-4 shrink-0 text-emphasis" />}
         </span>
         <span className="flex flex-wrap items-center gap-3 text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">
@@ -124,14 +128,6 @@ function MergeReportDialogContent({
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     searchRef.current?.focus();
-    // Radix DropdownMenu may attempt to return focus to its trigger on close;
-    // re-assert focus inside the dialog on the next frame if it escaped.
-    const raf = window.requestAnimationFrame(() => {
-      const dialog = dialogRef.current;
-      if (dialog && !dialog.contains(document.activeElement)) {
-        searchRef.current?.focus();
-      }
-    });
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -168,7 +164,6 @@ function MergeReportDialogContent({
     window.addEventListener("keydown", onKey, true);
     document.body.style.overflow = "hidden";
     return () => {
-      window.cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = "";
       if (previous && previous.isConnected && !previous.closest("[inert]")) previous.focus();

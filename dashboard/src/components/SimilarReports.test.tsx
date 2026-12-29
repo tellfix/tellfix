@@ -620,7 +620,8 @@ describe("IssueDetailPane duplicate grouping", () => {
       [...document.querySelectorAll('[role^="menuitem"]')]
         .find((item) => item.textContent?.includes("Duplicate"))
         ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      await Promise.resolve();
+      // the dialog opens once the menu has closed, a timer later
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await flush();
 

@@ -87,6 +87,7 @@ function TriageMenu({
   disabled,
   triggerContent,
   className,
+  onCloseAutoFocus,
   children,
 }: {
   tip: string;
@@ -94,6 +95,8 @@ function TriageMenu({
   disabled?: boolean;
   triggerContent: ReactNode;
   className: string;
+  /** The menu has closed; focus goes back to the trigger right after. */
+  onCloseAutoFocus?: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -137,7 +140,12 @@ function TriageMenu({
           <ChevronDown className="size-3 text-muted" />
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent align="start" className={className} onKeyDown={pickByNumber}>
+      <DropdownMenuContent
+        align="start"
+        className={className}
+        onKeyDown={pickByNumber}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -176,9 +184,13 @@ export function StatusMenu({
 }) {
   const open = STATUSES.filter((s) => s.value !== "closed");
   const radioValue = status === "closed" ? (closeReason ? `closed:${closeReason}` : "") : status;
+  // The picker opens once the menu has closed: opened sooner, the menu's
+  // closing would take the focus back off it, and the picker couldn't return
+  // it to the trigger when it closes.
+  const duplicatePicked = useRef(false);
   function selectCloseReason(reason: IssueCloseReason) {
     if (reason === "duplicate" && onPickDuplicate) {
-      onPickDuplicate();
+      duplicatePicked.current = true;
     } else {
       onChange({ status: "closed", closeReason: reason });
     }
@@ -189,6 +201,11 @@ export function StatusMenu({
       shortcut={shortcut}
       disabled={disabled}
       className="min-w-52"
+      onCloseAutoFocus={() => {
+        if (!duplicatePicked.current) return;
+        duplicatePicked.current = false;
+        onPickDuplicate?.();
+      }}
       triggerContent={
         <>
           {status && <StatusDot status={status} />}
