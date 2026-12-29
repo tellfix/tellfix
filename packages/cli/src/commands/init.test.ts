@@ -31,6 +31,8 @@ function project(id: string, name: string, key: Project["key"]): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
   };
 }
 

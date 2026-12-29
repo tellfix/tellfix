@@ -49,6 +49,8 @@ export const create = serverMutation({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -65,6 +67,8 @@ export const create = serverMutation({
       portalEnabled,
       portalSlug,
       portalShowDeclined,
+      portalAllowSubmissions,
+      portalAllowComments,
       ...input
     },
   ) => {
@@ -95,6 +99,8 @@ export const create = serverMutation({
       portalEnabled: portalEnabled ?? false,
       portalSlug: normalizedSlug,
       portalShowDeclined: portalShowDeclined ?? false,
+      portalAllowSubmissions: portalAllowSubmissions ?? false,
+      portalAllowComments: portalAllowComments ?? false,
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
@@ -165,6 +171,8 @@ export const update = serverMutation({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -191,6 +199,8 @@ export const update = serverMutation({
       portalEnabled,
       portalSlug,
       portalShowDeclined,
+      portalAllowSubmissions,
+      portalAllowComments,
     },
   ) => {
     const row = await ctx.db
@@ -230,6 +240,8 @@ export const update = serverMutation({
       ...(portalEnabled !== undefined && { portalEnabled }),
       ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
       ...(portalShowDeclined !== undefined && { portalShowDeclined }),
+      ...(portalAllowSubmissions !== undefined && { portalAllowSubmissions }),
+      ...(portalAllowComments !== undefined && { portalAllowComments }),
     });
     const updated = await ctx.db.get("projects", row._id);
     return updated && strip(updated);
@@ -421,6 +433,14 @@ export const remove = serverMutation({
     for await (const vote of ctx.db.query("featureVotes").withIndex("by_project", (q) => q.eq("projectId", id))) {
       budget.read(vote);
       await ctx.db.delete("featureVotes", vote._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
+    for await (const comment of ctx.db.query("featureComments").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(comment);
+      await ctx.db.delete("featureComments", comment._id);
       budget.write();
       if (budget.exhausted()) return { done: false };
     }

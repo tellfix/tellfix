@@ -5,6 +5,7 @@ import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
+  FeatureCommentRecord,
   FeatureRecord,
   FeatureRecipientRecord,
   FeatureRequestRecord,
@@ -75,6 +76,7 @@ export function createMemoryStore(): Store {
   const savedViews: SavedViewRecord[] = [];
   const features: FeatureRecord[] = [];
   const featureVotes: FeatureVoteRecord[] = [];
+  const featureComments: FeatureCommentRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
@@ -159,6 +161,8 @@ export function createMemoryStore(): Store {
           portalEnabled: input.portalEnabled ?? false,
           portalSlug: normalizedSlug,
           portalShowDeclined: input.portalShowDeclined ?? false,
+          portalAllowSubmissions: input.portalAllowSubmissions ?? false,
+          portalAllowComments: input.portalAllowComments ?? false,
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -214,6 +218,8 @@ export function createMemoryStore(): Store {
         if (patch.portalEnabled !== undefined) row.portalEnabled = patch.portalEnabled;
         if (normalizedSlug !== undefined) row.portalSlug = normalizedSlug;
         if (patch.portalShowDeclined !== undefined) row.portalShowDeclined = patch.portalShowDeclined;
+        if (patch.portalAllowSubmissions !== undefined) row.portalAllowSubmissions = patch.portalAllowSubmissions;
+        if (patch.portalAllowComments !== undefined) row.portalAllowComments = patch.portalAllowComments;
         return copyProject(row);
       },
       async isEmailUnsubscribed(projectId, email) {
@@ -253,6 +259,7 @@ export function createMemoryStore(): Store {
         remove(savedViews, (v) => v.projectId === id);
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         remove(featureVotes, (v) => v.projectId === id);
+        remove(featureComments, (c) => c.projectId === id);
         remove(features, (f) => f.projectId === id);
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
         for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
@@ -900,6 +907,7 @@ export function createMemoryStore(): Store {
               ...copyFeature(f),
               requestCount: matchingIssues(projectId, { featureId: f.id, since }).length,
               voteCount: votes.length,
+              commentCount: featureComments.filter((c) => c.featureId === f.id).length,
               voted: Boolean(voterHash && votes.some((v) => v.voterHash === voterHash)),
             };
           });
@@ -990,6 +998,7 @@ export function createMemoryStore(): Store {
       async delete(id) {
         remove(features, (f) => f.id === id);
         remove(featureVotes, (v) => v.featureId === id);
+        remove(featureComments, (c) => c.featureId === id);
         for (const issue of issues) {
           if (issue.featureId === id) issue.featureId = null;
         }
@@ -1003,6 +1012,7 @@ export function createMemoryStore(): Store {
         const voters = new Set(featureVotes.filter((v) => v.featureId === intoId).map((v) => v.voterHash));
         remove(featureVotes, (v) => v.featureId === fromId && voters.has(v.voterHash));
         for (const vote of featureVotes) if (vote.featureId === fromId) vote.featureId = intoId;
+        for (const comment of featureComments) if (comment.featureId === fromId) comment.featureId = intoId;
         remove(features, (f) => f.id === fromId);
         into.updatedAt = new Date();
       },
@@ -1022,6 +1032,42 @@ export function createMemoryStore(): Store {
         for (const issue of issues) {
           if (wanted.has(issue.id)) issue.featureId = featureId;
         }
+      },
+      async listComments(featureId) {
+        return featureComments
+          .filter((c) => c.featureId === featureId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map(copyFeatureComment);
+      },
+      async getComment(id) {
+        return maybe(
+          featureComments.find((c) => c.id === id),
+          copyFeatureComment,
+        );
+      },
+      async createComment(input) {
+        const now = new Date();
+        const row: FeatureCommentRecord = {
+          id: crypto.randomUUID(),
+          featureId: input.featureId,
+          projectId: input.projectId,
+          authorId: input.authorId,
+          guestName: input.guestName ?? null,
+          guestEmail: input.guestEmail ?? null,
+          parentCommentId: input.parentCommentId,
+          body: input.body,
+          createdAt: now,
+          updatedAt: now,
+        };
+        featureComments.push(row);
+        return copyFeatureComment(row);
+      },
+      async deleteComment(id) {
+        const idx = featureComments.findIndex((c) => c.id === id);
+        if (idx === -1) return false;
+        featureComments.splice(idx, 1);
+        remove(featureComments, (c) => c.parentCommentId === id);
+        return true;
       },
     },
   };
@@ -1102,6 +1148,14 @@ function copyFeatureVote(row: FeatureVoteRecord): FeatureVoteRecord {
     ...row,
     shippedEmailSentAt: row.shippedEmailSentAt ? new Date(row.shippedEmailSentAt) : null,
     createdAt: new Date(row.createdAt),
+  };
+}
+
+function copyFeatureComment(row: FeatureCommentRecord): FeatureCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

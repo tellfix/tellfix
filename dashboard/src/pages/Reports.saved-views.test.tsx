@@ -43,6 +43,8 @@ function makeProject(id = "p1", name = "Acme App"): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Core Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
   };
