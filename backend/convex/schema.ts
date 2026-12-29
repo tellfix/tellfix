@@ -578,4 +578,23 @@ export default defineSchema({
     email: v.string(),
     createdAt: v.number(),
   }).index("by_project_email", ["projectId", "email"]),
+
+  // Named personal and team saved report filter views.
+  savedViews: defineTable({
+    id: v.string(),
+    projectId: nullable(v.string()),
+    teamId: nullable(v.string()),
+    createdBy: v.string(),
+    name: v.string(),
+    visibility: v.union(v.literal("personal"), v.literal("team")),
+    pinned: v.boolean(),
+    filters: v.any(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    // projectId is null for every All-projects view of the deployment, so those
+    // are always read by their creator or team too.
+    .index("by_project_creator", ["projectId", "createdBy"])
+    .index("by_project_team", ["projectId", "teamId"]),
 });

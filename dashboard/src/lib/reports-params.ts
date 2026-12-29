@@ -1,4 +1,4 @@
-import type { IssuePriority } from "@tellfix/shared";
+import type { IssuePriority, SavedViewFilters } from "@tellfix/shared";
 
 import { REPORT_FILTERS, type ReportFilterKey } from "./issue";
 import { PRIORITIES, priorityLabel, TRIAGE_TABS, type TriageTabKey } from "./triage";
@@ -141,4 +141,128 @@ export function priorityFilterLabel(priorities: ReadonlySet<IssuePriority>): str
     return `Priority: ${ordered.map(priorityLabel).join(", ")}`;
   }
   return `Priority: ${ordered.length} selected`;
+}
+
+/** Serializes the active Reports filter state into a clean SavedViewFilters payload. */
+export function savedViewFiltersFromState(
+  state: Pick<
+    ReportsQueryState,
+    "tab" | "filter" | "priorities" | "sort" | "q" | "hide" | "assignee" | "tag" | "unresolved"
+  >,
+): SavedViewFilters {
+  const out: SavedViewFilters = {};
+  if (state.tab !== null) out.tab = state.tab;
+  if (state.filter !== "all") out.filter = state.filter;
+  const orderedPriorities = PRIORITY_ORDER.filter((p) => state.priorities.has(p));
+  if (orderedPriorities.length > 0) out.priorities = orderedPriorities;
+  if (state.sort === "priority") out.sort = "priority";
+  const trimmedQ = state.q.trim();
+  if (trimmedQ !== "") out.q = trimmedQ;
+  const sortedHide = [...state.hide].filter(Boolean).sort();
+  if (sortedHide.length > 0) out.hide = sortedHide;
+  if (state.assignee && state.assignee !== "all") out.assignee = state.assignee;
+  if (state.tag && state.tag !== "all") out.tag = state.tag;
+  if (state.unresolved) out.unresolved = true;
+  return out;
+}
+
+/** Converts a SavedViewFilters payload into URLSearchParams, routing through
+ *  parseReportsParams so invalid or legacy values fall back to safe defaults. */
+export function savedViewFiltersToSearchParams(filters: SavedViewFilters, viewId?: string): URLSearchParams {
+  const raw = new URLSearchParams();
+  if (filters.tab) raw.set("tab", filters.tab);
+  if (filters.filter) raw.set("filter", filters.filter);
+  if (filters.priorities && filters.priorities.length > 0) raw.set("priority", filters.priorities.join(","));
+  if (filters.sort) raw.set("sort", filters.sort);
+  if (filters.q) raw.set("q", filters.q);
+  if (filters.hide && filters.hide.length > 0) raw.set("hide", filters.hide.join(","));
+  if (filters.assignee) raw.set("assignee", filters.assignee);
+  if (filters.tag) raw.set("tag", filters.tag);
+  if (filters.unresolved) raw.set("unresolved", "1");
+
+  const parsed = parseReportsParams(raw);
+  const next = updateReportsParams(new URLSearchParams(), parsed);
+  if (viewId) next.set("view", viewId);
+  return next;
+}
+
+/** Parses a SavedViewFilters payload into a validated ReportsQueryState via parseReportsParams. */
+export function parseSavedViewFilters(filters: SavedViewFilters): ReportsQueryState {
+  return parseReportsParams(savedViewFiltersToSearchParams(filters));
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true when the current effective Reports state matches a saved view's
+ * stored filters. Deleted tags, removed assignees, hidden/deleted projects, or
+ * disabled modules are normalized the same way on both sides so opening a view
+ * with stale references never shows a spurious "Modified" badge.
+ */
+export function reportsStateMatchesFilters(
+  current: ReportsQueryState,
+  filters: SavedViewFilters,
+  opts: {
+    isAllProjects?: boolean;
+    validProjectIds?: ReadonlySet<string>;
+    validMemberIds?: ReadonlySet<string> | null;
+    validTagIds?: ReadonlySet<string> | null;
+    triageOn?: boolean;
+    collaborationOn?: boolean;
+  } = {},
+): boolean {
+  const {
+    isAllProjects = false,
+    validProjectIds,
+    validMemberIds,
+    validTagIds,
+    triageOn = true,
+    collaborationOn = true,
+  } = opts;
+  const saved = parseSavedViewFilters(filters);
+
+  if (triageOn) {
+    const savedTab = saved.tab ?? "inbox";
+    const currentTab = current.tab ?? "inbox";
+    if (currentTab !== savedTab) return false;
+    if (!sameStringSet(current.priorities, saved.priorities)) return false;
+    if (current.sort !== saved.sort) return false;
+  }
+
+  if (current.filter !== saved.filter) return false;
+  if (current.q.trim() !== saved.q.trim()) return false;
+
+  if (isAllProjects) {
+    const savedHide = validProjectIds ? new Set([...saved.hide].filter((id) => validProjectIds.has(id))) : saved.hide;
+    const currentHide = validProjectIds
+      ? new Set([...current.hide].filter((id) => validProjectIds.has(id)))
+      : current.hide;
+    if (!sameStringSet(currentHide, savedHide)) return false;
+  }
+
+  if (triageOn && collaborationOn) {
+    if (!isAllProjects) {
+      const normalizeAssignee = (val: string) => {
+        if (val === "all" || val === "unassigned") return val;
+        if (validMemberIds && !validMemberIds.has(val)) return "all";
+        return val;
+      };
+      const normalizeTag = (val: string) => {
+        if (val === "all") return "all";
+        if (validTagIds && !validTagIds.has(val)) return "all";
+        return val;
+      };
+      if (normalizeAssignee(current.assignee) !== normalizeAssignee(saved.assignee)) return false;
+      if (normalizeTag(current.tag) !== normalizeTag(saved.tag)) return false;
+    }
+    if (current.unresolved !== saved.unresolved) return false;
+  }
+
+  return true;
 }
