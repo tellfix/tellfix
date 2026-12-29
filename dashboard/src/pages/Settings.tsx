@@ -389,7 +389,10 @@ export function Settings() {
           )}
 
           {project.widgetBranding && (
-            <SettingsSection label="Widget branding" hint="Choose what visitors see below the feedback options.">
+            <SettingsSection
+              label="Widget branding"
+              hint="Match the embedded widget to your brand colors, button text, and logo."
+            >
               <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
@@ -420,7 +423,7 @@ export function Settings() {
               }
             >
               <PortalSettingsEditor
-                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                key={`portal:${project.id}`}
                 project={project}
                 admin={admin}
                 onChange={setProject}

@@ -55,7 +55,7 @@ export const listPublicForProject = serverQuery({
                 .unique()
             : Promise.resolve(null),
         ]);
-        return { ...strip(row), voteCount, voted: mine !== null };
+        return { ...strip(row), voteCount, commentCount: row.commentCount ?? 0, voted: mine !== null };
       }),
     );
   },
@@ -213,6 +213,7 @@ export const create = serverMutation({
       status: status ?? "under_review",
       isPublic: isPublic ?? false,
       voteCount: 0,
+      commentCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -264,6 +265,11 @@ export const remove = serverMutation({
       .withIndex("by_feature", (q) => q.eq("featureId", id))
       .collect();
     for (const vote of votes) await ctx.db.delete("featureVotes", vote._id);
+    const comments = await ctx.db
+      .query("featureComments")
+      .withIndex("by_feature", (q) => q.eq("featureId", id))
+      .collect();
+    for (const comment of comments) await ctx.db.delete("featureComments", comment._id);
     await ctx.db.delete("features", row._id);
   },
 });
@@ -302,7 +308,94 @@ export const merge = serverMutation({
         added++;
       }
     }
+    const fromComments = await ctx.db
+      .query("featureComments")
+      .withIndex("by_feature", (q) => q.eq("featureId", fromId))
+      .collect();
+    for (const comment of fromComments) await ctx.db.patch("featureComments", comment._id, { featureId: intoId });
     await ctx.db.delete("features", from._id);
-    await ctx.db.patch("features", into._id, { voteCount: intoVotes.length + added, updatedAt: Date.now() });
+    await ctx.db.patch("features", into._id, {
+      voteCount: intoVotes.length + added,
+      commentCount: (into.commentCount ?? 0) + fromComments.length,
+      updatedAt: Date.now(),
+    });
+  },
+});
+
+export const listComments = serverQuery({
+  args: { featureId: v.string() },
+  handler: async (ctx, { featureId }) => {
+    const rows = await ctx.db
+      .query("featureComments")
+      .withIndex("by_feature", (q) => q.eq("featureId", featureId))
+      .collect();
+    return rows.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)).map(strip);
+  },
+});
+
+export const getComment = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("featureComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    return row && strip(row);
+  },
+});
+
+export const createComment = serverMutation({
+  args: {
+    featureId: v.string(),
+    projectId: v.string(),
+    authorId: nullable(v.string()),
+    guestName: nullable(v.string()),
+    guestEmail: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+  },
+  handler: async (ctx, input) => {
+    const feature = await ctx.db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", input.featureId))
+      .unique();
+    // As Postgres's foreign key refuses it: the feature went in the meantime.
+    if (!feature) throw new Error("the comment's feature no longer exists");
+    const now = Date.now();
+    const record = {
+      id: crypto.randomUUID(),
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await ctx.db.insert("featureComments", record);
+    await ctx.db.patch("features", feature._id, { commentCount: (feature.commentCount ?? 0) + 1 });
+    return record;
+  },
+});
+
+export const deleteComment = serverMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("featureComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return false;
+    const replies = await ctx.db
+      .query("featureComments")
+      .withIndex("by_parent", (q) => q.eq("parentCommentId", id))
+      .collect();
+    for (const reply of replies) await ctx.db.delete("featureComments", reply._id);
+    await ctx.db.delete("featureComments", row._id);
+    const feature = await ctx.db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", row.featureId))
+      .unique();
+    if (feature) {
+      const commentCount = Math.max(0, (feature.commentCount ?? 0) - 1 - replies.length);
+      await ctx.db.patch("features", feature._id, { commentCount });
+    }
+    return true;
   },
 });

@@ -9,7 +9,9 @@
 // SLACK_CLIENT_ID=fake-client-id, SLACK_CLIENT_SECRET=fake-client-secret and
 // SLACK_SIGNING_SECRET=fake-signing-secret. To have "Remove app" tell the
 // backend, set FAKE_SLACK_EVENTS_URL to its /webhooks/slack. Everything is in
-// memory and gone on restart. Dev only.
+// memory and gone on restart. A message's menus work too: picking from one
+// sends the signed interaction Slack would, to FAKE_SLACK_EVENTS_URL's
+// /interactions. Dev only.
 
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -40,6 +42,8 @@ interface Message {
   ts: string;
   text: string;
   blocks: Block[];
+  /** The message this one answers in its thread. */
+  threadTs?: string;
 }
 
 type Block = Record<string, unknown>;
@@ -93,6 +97,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && url.pathname === "/apps/remove") {
     await removeApp();
     return redirect(res, "/apps");
+  }
+  if (method === "POST" && url.pathname === "/actions") {
+    const form = new URLSearchParams((await body(req)).toString("utf8"));
+    const [channelId, ts] = [form.get("channel") ?? "", form.get("ts") ?? ""];
+    await sendAction(channelId, ts, form.get("action_id") ?? "", form.get("value") ?? "");
+    return redirect(res, `/archives/${encodeURIComponent(channelId)}/p${encodeURIComponent(ts.replace(".", ""))}`);
   }
   if (method === "GET" && url.pathname === "/apps") return page(res, appsPage());
   // Where a delivery's link goes when Slack gave no permalink.
@@ -165,10 +175,18 @@ async function api(method: string, req: IncomingMessage): Promise<Record<string,
     if (found.is_private && !found.is_member) return { ok: false, error: "not_in_channel" };
     const blocks = Array.isArray(args.blocks) ? (args.blocks as Block[]) : [];
     if (blocks.length > 50) return { ok: false, error: "invalid_blocks" };
+    const threadTs = typeof args.thread_ts === "string" ? args.thread_ts : undefined;
     posted += 1;
     const ts = `${Math.floor(Date.now() / 1000)}.${String(posted).padStart(6, "0")}`;
-    messages.push({ channel: found.id, ts, text: String(args.text ?? ""), blocks });
+    messages.push({ channel: found.id, ts, text: String(args.text ?? ""), blocks, ...(threadTs && { threadTs }) });
     return { ok: true, channel: found.id, ts, message: { ts, bot_id: "B0TELLFIX1", app_id: APP_ID } };
+  }
+  if (method === "chat.update") {
+    const found = messages.find((m) => m.channel === args.channel && m.ts === args.ts);
+    if (!found) return { ok: false, error: "message_not_found" };
+    found.text = String(args.text ?? "");
+    found.blocks = Array.isArray(args.blocks) ? (args.blocks as Block[]) : [];
+    return { ok: true, channel: found.channel, ts: found.ts, text: found.text };
   }
   if (method === "chat.getPermalink") {
     const found = messages.find((m) => m.channel === args.channel && m.ts === args.message_ts);
@@ -195,21 +213,42 @@ async function removeApp() {
     event_id: `Ev${randomBytes(6).toString("hex").toUpperCase()}`,
     event_time: Math.floor(Date.now() / 1000),
   });
+  await sendSigned("app_uninstalled", EVENTS_URL, "application/json", raw);
+}
+
+/** Someone in the workspace picked an option from a message's menu. */
+async function sendAction(channelId: string, ts: string, actionId: string, value: string) {
+  if (!EVENTS_URL) return;
+  const payload = JSON.stringify({
+    type: "block_actions",
+    team: { id: TEAM.id, domain: "acme" },
+    user: { id: "U0MAYA0001", username: "maya", name: "maya", team_id: TEAM.id },
+    api_app_id: APP_ID,
+    container: { type: "message", message_ts: ts, channel_id: channelId, is_ephemeral: false },
+    channel: { id: channelId },
+    message: { type: "message", ts },
+    actions: [{ type: "static_select", action_id: actionId, selected_option: { value } }],
+  });
+  const raw = new URLSearchParams({ payload }).toString();
+  await sendSigned("block_actions", `${EVENTS_URL}/interactions`, "application/x-www-form-urlencoded", raw);
+}
+
+async function sendSigned(what: string, to: string, contentType: string, raw: string) {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = `v0=${createHmac("sha256", SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest("hex")}`;
   try {
-    const res = await fetch(EVENTS_URL, {
+    const res = await fetch(to, {
       method: "POST",
       headers: {
-        "content-type": "application/json",
+        "content-type": contentType,
         "x-slack-request-timestamp": timestamp,
         "x-slack-signature": signature,
       },
       body: raw,
     });
-    console.log(`[fake-slack] app_uninstalled sent to ${EVENTS_URL}: ${res.status}`);
+    console.log(`[fake-slack] ${what} sent to ${to}: ${res.status}`);
   } catch (err) {
-    console.error(`[fake-slack] could not send app_uninstalled to ${EVENTS_URL}:`, err);
+    console.error(`[fake-slack] could not send ${what} to ${to}:`, err);
   }
 }
 
@@ -269,12 +308,14 @@ function channelPage(c: Channel, permalinkTs: string | undefined): string {
     )
     .join("");
   const rows = messages
-    .filter((m) => m.channel === c.id)
+    .filter((m) => m.channel === c.id && !m.threadTs)
     .map((m) => {
+      const replies = messages.filter((r) => r.channel === c.id && r.threadTs === m.ts);
       const linked = m.ts.replace(".", "") === permalinkTs;
       return `<article class="${linked ? "linked" : ""}" id="p${m.ts.replace(".", "")}">
         <div class="who"><b>Tellfix</b> <span class="app">APP</span> <time>${new Date(Number(m.ts.split(".")[0]) * 1000).toLocaleTimeString()}</time></div>
-        ${m.blocks.length > 0 ? m.blocks.map(block).join("") : `<p>${mrkdwn(m.text)}</p>`}
+        ${m.blocks.length > 0 ? m.blocks.map((b) => (b.type === "actions" ? actions(b, m) : block(b))).join("") : `<p>${mrkdwn(m.text)}</p>`}
+        ${replies.map((r) => `<div class="reply">${mrkdwn(r.text)}</div>`).join("")}
       </article>`;
     })
     .join("");
@@ -287,6 +328,26 @@ function channelPage(c: Channel, permalinkTs: string | undefined): string {
     </div>
     ${permalinkTs ? "" : `<script>setTimeout(() => location.reload(), 4000)</script>`}`,
   );
+}
+
+/** A message's menus, each a form that sends the pick, and its link buttons. */
+function actions(b: Block, m: Message): string {
+  const label = (v: unknown) => esc(String((v as { text?: unknown } | undefined)?.text ?? ""));
+  const elements = (Array.isArray(b.elements) ? b.elements : []) as Block[];
+  const shown = elements.map((e) => {
+    if (e.type !== "static_select") {
+      return `<a class="button" href="${esc(String(e.url ?? ""))}">${label(e.text)}</a>`;
+    }
+    const current = (e.initial_option as { value?: unknown } | undefined)?.value;
+    const options = ((e.options ?? []) as Array<{ text: unknown; value: string }>).map(
+      (o) => `<option value="${esc(o.value)}"${o.value === current ? " selected" : ""}>${label(o.text)}</option>`,
+    );
+    const hidden = Object.entries({ channel: m.channel, ts: m.ts, action_id: String(e.action_id) })
+      .map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`)
+      .join("");
+    return `<form method="post" action="/actions">${hidden}<select name="value" aria-label="${label(e.placeholder)}" onchange="this.form.submit()">${options.join("")}</select></form>`;
+  });
+  return `<div class="controls">${shown.join("")}</div>`;
 }
 
 function block(b: Block): string {
@@ -368,6 +429,8 @@ function shell(title: string, content: string): string {
     a{color:#1264a3}.empty{color:#616061}mark.mention{background:#f8d7da}
     .consent{max-width:520px;margin:60px auto;border:1px solid #ddd;border-radius:12px;padding:24px 32px}.consent h1{font-size:20px}
     .actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+    .controls{display:flex;gap:8px;align-items:center;margin:8px 0}.controls select{font:inherit;padding:6px}
+    .reply{border-left:2px solid #ddd;margin:6px 0 6px 12px;padding-left:10px}
     .button{background:#007a5a;color:#fff;border:0;border-radius:4px;padding:8px 16px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
     .button.plain{background:#fff;color:#1d1c1d;border:1px solid #bbb}.button.danger{background:#e01e5a}
   </style></head><body><header>Slack <small>local fake for Tellfix development</small></header>${content}</body></html>`;
