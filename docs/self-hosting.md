@@ -1282,6 +1282,21 @@ indexed candidates against the full text. Short or common search terms and
 other filters can still require multiple reads across the project. Each page
 runs in its own transaction, so ongoing edits can be visible between pages.
 
+**Ticket usage on existing Convex projects.** Billing usage is now summed from
+a daily count per project. New projects keep those counts from creation.
+Upgrade the API and Convex functions together, because the usage query's
+result changed. Usage stays exact for existing projects, but is counted from
+their reports, a bounded page at a time, until you run this from `backend/`
+for each one:
+
+```sh
+npx convex run --prod migrations:usageBuckets '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call counts up to 64 reports
+and saves its progress. It is safe to interrupt, to run again, and to keep
+accepting and deleting reports meanwhile.
+
 **Feature vote counts on existing Convex deployments.** Each feature now
 stores its number of votes. Features from before the upgrade keep working:
 their votes are counted on every read until someone next votes on them. To

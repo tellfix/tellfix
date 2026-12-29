@@ -542,6 +542,188 @@ it("batches listUnsubscribedEmails into one RPC per 500 unique addresses and ski
   expect(query).toHaveBeenCalledTimes(2);
 });
 
+it("counts >16 MiB of multi-day reports with daily usage buckets, bounded boundary scans, and backfill", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { teams, projects, issues, billing, retention } = createConvexStore(client);
+
+  const ownerId = "usage-owner";
+  const otherId = "usage-other";
+  const team = await teams.create({ name: "Usage Team", ownerId });
+  const { id: projectId } = await projects.create({
+    teamId: team.id,
+    name: "Heavy Usage",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+
+  // Simulate a legacy project predating usageBuckets.
+  await t.run(async ({ db }) => {
+    const project = await db.query("projects").unique();
+    await db.patch(project!._id, { usageIndex: undefined, issueIndex: undefined, issueCount: 1200 });
+  });
+
+  const DAY_MS = 86_400_000;
+  const day0 = Date.UTC(2026, 0, 1);
+  const transcript = "something on this page is broken ".repeat(500); // ~16.5 KiB each -> >19 MiB total
+  const template = issueInput(projectId);
+  const totalSeeded = 1200; // 6 days * 200 reports/day
+  let expectedBillable = 0;
+  let expectedPartialWindow = 0; // [day0 + 12h, day5 + 12h)
+  const partialSince = day0 + 12 * 3_600_000;
+  const partialUntil = day0 + 5 * DAY_MS + 12 * 3_600_000;
+
+  const allDocs = Array.from({ length: totalSeeded }, (_, i) => {
+    const dayOffset = Math.floor(i / 200);
+    const withinDay = i % 200;
+    // Exercise exact midnight, mid-day ties (10 identical timestamps per day), and end-of-day timestamps.
+    const offsetMs =
+      withinDay === 0 ? 0 : withinDay <= 10 ? 12 * 3_600_000 : withinDay === 199 ? DAY_MS - 1 : withinDay * 60_000;
+    const createdAt = day0 + dayOffset * DAY_MS + offsetMs;
+    // Every 20th report is imported (excluded); every 3rd non-imported has legacy importSource: undefined (included).
+    const isImported = i % 20 === 0;
+    const importSource = isImported ? "bugherd" : i % 3 === 0 ? undefined : null;
+    const importId = isImported ? `bh-${i}` : null;
+    if (!isImported) {
+      expectedBillable++;
+      if (createdAt >= partialSince && createdAt < partialUntil) expectedPartialWindow++;
+    }
+    return {
+      ...template,
+      id: String(i).padStart(4, "0"),
+      createdAt,
+      importSource,
+      importId,
+      audioTranscript: transcript,
+      videoTranscript: null,
+    };
+  });
+  for (let start = 0; start < allDocs.length; start += 100) {
+    const batch = allDocs.slice(start, start + 100);
+    await t.run(async ({ db }) => {
+      for (const doc of batch) await db.insert("issues", doc);
+    });
+  }
+
+  // Before backfill: bounded scans succeed under Convex's 16 MiB transaction limit.
+  query.mockClear();
+  expect(await billing.countUsageForUser(ownerId, new Date(day0), new Date(day0 + 6 * DAY_MS))).toBe(expectedBillable);
+  expect(query.mock.calls.length).toBeGreaterThan(1);
+
+  expect(await billing.countUsageForUser(ownerId, new Date(partialSince), new Date(partialUntil))).toBe(
+    expectedPartialWindow,
+  );
+  // Empty window short-circuits without querying.
+  query.mockClear();
+  expect(await billing.countUsageForUser(ownerId, new Date(day0), new Date(day0))).toBe(0);
+  expect(query).toHaveBeenCalledTimes(0);
+
+  // Start resumable backfill, then interleave concurrent creates and retention deletes.
+  const migrate = () => client.mutation(api.migrations.usageBuckets, { projectId });
+  const firstBatch = await migrate();
+  expect(firstBatch.done).toBe(false);
+  expect(firstBatch.added).toBeGreaterThan(0);
+
+  // Mid-backfill reads still fall back to bounded scans and remain exact.
+  expect(await billing.countUsageForUser(ownerId, new Date(day0), new Date(day0 + 6 * DAY_MS))).toBe(expectedBillable);
+
+  // Delete one already-scanned billable issue (0001, at partialSince), one not-yet-scanned
+  // billable issue (1199, after partialUntil), and one imported issue (0020).
+  await retention.deleteIssues(["0001", "1199", "0020"]);
+  expectedBillable -= 2;
+  expectedPartialWindow -= 1;
+
+  // Create a new billable report after cutoff (day 6) and an imported report on day 6.
+  const day6 = day0 + 6 * DAY_MS;
+  await issues.create(issueInput(projectId, { id: "new-billable", createdAt: new Date(day6 + 1000) }));
+  await issues.create(
+    issueInput(projectId, {
+      id: "new-imported",
+      createdAt: new Date(day6 + 2000),
+      importSource: "github",
+      importId: "gh-1",
+    }),
+  );
+
+  // Finish backfill.
+  for (let i = 0; i < 40; i++) {
+    if ((await migrate()).done) break;
+  }
+  expect(await migrate()).toEqual({ done: true, added: 0 });
+
+  // After backfill: full UTC-day windows read only O(days) bucket rows in a single query.
+  query.mockClear();
+  expect(await billing.countUsageForUser(ownerId, new Date(day0), new Date(day6))).toBe(expectedBillable);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  query.mockClear();
+  expect(await billing.countUsageForUser(ownerId, new Date(day0))).toBe(expectedBillable + 1);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // Partial boundary-day window combines interior buckets with bounded boundary scans.
+  query.mockClear();
+  expect(await billing.countUsageForUser(ownerId, new Date(partialSince), new Date(partialUntil))).toBe(
+    expectedPartialWindow,
+  );
+  const partialQueries = query.mock.calls.length;
+  expect(partialQueries).toBeGreaterThanOrEqual(1);
+  expect(partialQueries).toBeLessThanOrEqual(3);
+
+  // Retention delete after backfill decrements/deletes the corresponding day bucket.
+  await retention.deleteIssues(["new-billable", "new-imported"]);
+  expect(await billing.countUsageForUser(ownerId, new Date(day0))).toBe(expectedBillable);
+  const day6Bucket = await t.run(({ db }) =>
+    db
+      .query("usageBuckets")
+      .withIndex("by_project_day", (q) => q.eq("projectId", projectId).eq("dayStart", day6))
+      .unique(),
+  );
+  expect(day6Bucket).toBeNull();
+
+  // Team ownership changes reflect immediately without touching buckets.
+  const invite = await teams.createInvite({
+    teamId: team.id,
+    email: "other@example.com",
+    role: "member",
+    invitedBy: ownerId,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  await teams.acceptInvite(invite.id, otherId, new Date());
+  expect(await billing.countUsageForUser(otherId, new Date(day0), new Date(day6))).toBe(0);
+  await teams.setRole(team.id, otherId, "owner");
+  expect(await billing.countUsageForUser(otherId, new Date(day0), new Date(day6))).toBe(expectedBillable);
+  await teams.removeMember(team.id, otherId);
+  expect(await billing.countUsageForUser(otherId, new Date(day0), new Date(day6))).toBe(0);
+
+  // Project deletion cleans up all usageBuckets rows for the deleted project.
+  const { id: smallProjectId } = await projects.create({
+    teamId: team.id,
+    name: "Cleanup Project",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  await issues.create(issueInput(smallProjectId, { createdAt: new Date(day0 + 1000) }));
+  await issues.create(issueInput(smallProjectId, { createdAt: new Date(day0 + DAY_MS + 1000) }));
+  expect(
+    await t.run(({ db }) =>
+      db
+        .query("usageBuckets")
+        .withIndex("by_project_day", (q) => q.eq("projectId", smallProjectId))
+        .collect(),
+    ),
+  ).toHaveLength(2);
+  await projects.delete(smallProjectId);
+  expect(
+    await t.run(({ db }) =>
+      db
+        .query("usageBuckets")
+        .withIndex("by_project_day", (q) => q.eq("projectId", smallProjectId))
+        .collect(),
+    ),
+  ).toEqual([]);
+}, 30000);
+
 it("counts unresolved root threads across 100 issues without scanning large replies or resolved comments", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true });
   const client = caller(t);
@@ -678,3 +860,332 @@ it("loads tagsForIssues across 100 issues with deduplication, shared tags, orpha
   expect(mapped.get("issue-002")?.map((tag) => tag.id)).toEqual(["tag-a1", "tag-a2", "tag-m", "tag-z"]);
   expect(mapped.get("issue-003")?.map((tag) => tag.id)).toEqual(["tag-a1", "tag-a2", "tag-z"]);
 });
+
+it("pages listFeatureRecipients across Convex transaction limits and projects only id and email", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { projects, features, issues } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Recipients page",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const feature = await features.create({ projectId, title: "Big feature", description: null });
+  const template = issueInput(projectId);
+  const at = new Date("2026-01-01").getTime();
+  const total = 300;
+  for (let start = 0; start < total; start += 100) {
+    await t.run(async ({ db }) => {
+      for (let i = start; i < start + 100; i++) {
+        const id = String(i).padStart(4, "0");
+        await db.insert("issues", {
+          ...template,
+          id,
+          createdAt: at,
+          featureId: feature.id,
+          audioTranscript: null,
+          videoTranscript: null,
+          metadata: {
+            ...template.metadata,
+            identity: i % 2 === 0 ? { email: `user${id}@example.com` } : undefined,
+          },
+        });
+      }
+    });
+  }
+
+  query.mockClear();
+  const recipients = await issues.listFeatureRecipients(projectId, feature.id);
+  expect(query.mock.calls.length).toBeGreaterThan(1);
+  expect(recipients).toHaveLength(total / 2);
+  expect(recipients[0]).toEqual({ id: "0298", email: "user0298@example.com" });
+  expect(recipients.at(-1)).toEqual({ id: "0000", email: "user0000@example.com" });
+  expect(Object.keys(recipients[0] ?? {}).sort()).toEqual(["email", "id"]);
+});
+
+it("deletes a project larger than one transaction across bounded mutations without leaving orphans", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const mutation = vi.spyOn(client, "mutation");
+  const { projects, features } = createConvexStore(client);
+
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Huge project",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const { id: otherProjectId } = await projects.create({
+    teamId: "t",
+    name: "Other project",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+
+  const template = issueInput(projectId);
+  const otherTemplate = issueInput(otherProjectId);
+  const feature = await features.create({ projectId, title: "Feature", description: null });
+  const otherFeature = await features.create({ projectId: otherProjectId, title: "Other", description: null });
+
+  // Seed 35 large issues (~21 MiB total) to exceed Convex's 16 MiB per-transaction read limit,
+  // plus rows across every dependent table and a single issue with >256 comments/events to test mid-issue resume.
+  const payload = "x".repeat(600_000);
+  for (let batch = 0; batch < 7; batch++) {
+    await t.run(async ({ db }) => {
+      for (let i = 0; i < 5; i++) {
+        const index = batch * 5 + i;
+        const issueId = `big-${index}`;
+        const docId = await db.insert("issues", {
+          ...template,
+          id: issueId,
+          createdAt: 1000 + index,
+          featureId: feature.id,
+          duplicateOf: index > 0 && index <= 5 ? "big-0" : null,
+          videoTranscript: null,
+          audioTranscript: payload,
+        });
+        await db.insert("issueSearch", {
+          issue: docId,
+          projectId,
+          createdAt: 1000 + index,
+          id: issueId,
+          terms: "abc",
+        });
+      }
+    });
+  }
+
+  await t.run(async ({ db }) => {
+    const destId = "dest-1";
+    await db.insert("destinations", {
+      id: destId,
+      projectId,
+      connectionId: "conn-1",
+      provider: "github",
+      config: { owner: "o", repo: "r", labels: [] },
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await db.insert("projectTags", {
+      id: "tag-1",
+      projectId,
+      name: "Bug",
+      slug: "bug",
+      description: null,
+      createdAt: 1,
+    });
+    await db.insert("projectTags", {
+      id: "tag-orphan-link",
+      projectId,
+      name: "Orphan",
+      slug: "orphan",
+      description: null,
+      createdAt: 1,
+    });
+    await db.insert("issueTags", { issueId: "big-0", tagId: "tag-1", createdAt: 1 });
+    await db.insert("issueTags", { issueId: "non-existent-issue", tagId: "tag-orphan-link", createdAt: 1 });
+
+    await db.insert("deliveries", {
+      id: "del-issue",
+      issueId: "big-0",
+      destinationId: destId,
+      provider: "github",
+      status: "sent",
+      externalId: "1",
+      externalUrl: "https://example.com/1",
+      error: null,
+      attempts: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    // Delivery referencing this project's destination from an issue in another project:
+    // destination deletion must clear destinationId to null while keeping the delivery.
+    await db.insert("deliveries", {
+      id: "del-other-issue",
+      issueId: "other-issue",
+      destinationId: destId,
+      provider: "github",
+      status: "sent",
+      externalId: "2",
+      externalUrl: "https://example.com/2",
+      error: null,
+      attempts: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await db.insert("issueCommentLinks", {
+      commentId: null,
+      provider: "github",
+      destinationId: destId,
+      externalCommentId: "ext-dest-only",
+      createdAt: 1,
+    });
+
+    await db.insert("issueShares", {
+      id: "share-1",
+      issueId: "big-0",
+      tokenHash: "hash-1",
+      includeReporter: false,
+      createdBy: null,
+      createdAt: 1,
+      expiresAt: null,
+      revokedAt: null,
+    });
+    await db.insert("featureVotes", {
+      id: "vote-1",
+      featureId: feature.id,
+      projectId,
+      voterHash: "v1",
+      voterEmail: null,
+      createdAt: 1,
+    });
+    await db.insert("ingestKeys", {
+      projectId,
+      key: "idem-1",
+      issueId: "big-0",
+      createdAt: 1,
+    });
+    await db.insert("shopifyShops", {
+      shop: "store.myshopify.com",
+      credentials: null,
+      scopes: "read_products",
+      tokenHash: null,
+      projectId,
+      installedAt: 1,
+      uninstalledAt: null,
+    });
+    await db.insert("reviewLinks", {
+      id: "rl-1",
+      projectId,
+      name: "Review",
+      email: null,
+      tokenHash: "rl-hash-1",
+      createdBy: null,
+      createdAt: 1,
+      expiresAt: null,
+      revokedAt: null,
+      lastUsedAt: null,
+    });
+    await db.insert("emailUnsubscribes", {
+      projectId,
+      email: "unsub@example.com",
+      createdAt: 1,
+    });
+    await db.insert("usageBuckets", {
+      projectId,
+      dayStart: 86_400_000,
+      count: 35,
+    });
+    await db.insert("usageBuckets", {
+      projectId: otherProjectId,
+      dayStart: 86_400_000,
+      count: 1,
+    });
+
+    // Seed an unaffected project's issue & children to verify deletion stays scoped.
+    const otherDocId = await db.insert("issues", {
+      ...otherTemplate,
+      id: "other-issue",
+      createdAt: 2000,
+      featureId: otherFeature.id,
+      duplicateOf: "big-0",
+      videoTranscript: null,
+      audioTranscript: null,
+    });
+    await db.insert("issueSearch", {
+      issue: otherDocId,
+      projectId: otherProjectId,
+      createdAt: 2000,
+      id: "other-issue",
+      terms: "xyz",
+    });
+  });
+
+  // Seed 300 events and 300 comments (with mentions and links) on big-0 so a single issue spans multiple batches.
+  await t.run(async ({ db }) => {
+    for (let i = 0; i < 300; i++) {
+      await db.insert("issueEvents", {
+        id: `ev-${i}`,
+        issueId: "big-0",
+        actorId: null,
+        kind: "status",
+        from: "new",
+        to: "open",
+        createdAt: i,
+      });
+      const commentId = `c-${i}`;
+      await db.insert("issueComments", {
+        id: commentId,
+        projectId,
+        issueId: "big-0",
+        authorId: null,
+        parentCommentId: null,
+        body: `comment ${i}`,
+        resolvedAt: null,
+        resolvedBy: null,
+        createdAt: i,
+        updatedAt: i,
+      });
+      if (i < 5) {
+        await db.insert("commentMentions", {
+          commentId,
+          mentionedUserId: "u1",
+          createdAt: i,
+        });
+        await db.insert("issueCommentLinks", {
+          commentId,
+          provider: "github",
+          destinationId: "dest-1",
+          externalCommentId: `ext-c-${i}`,
+          createdAt: i,
+        });
+      }
+    }
+  });
+
+  mutation.mockClear();
+  await projects.delete(projectId);
+
+  expect(mutation.mock.calls.length).toBeGreaterThan(1);
+  expect(await projects.get(projectId)).toBeNull();
+  expect(await projects.get(otherProjectId)).not.toBeNull();
+
+  // Verify zero orphaned rows remain for the deleted project and unaffected records stay intact.
+  await t.run(async ({ db }) => {
+    expect(
+      await db
+        .query("issues")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+    ).toEqual([]);
+    expect(await db.query("issueSearch").collect()).toMatchObject([{ projectId: otherProjectId, id: "other-issue" }]);
+    expect(await db.query("issueEvents").collect()).toEqual([]);
+    expect(await db.query("issueShares").collect()).toEqual([]);
+    expect(await db.query("issueTags").collect()).toEqual([]);
+    expect(await db.query("issueComments").collect()).toEqual([]);
+    expect(await db.query("commentMentions").collect()).toEqual([]);
+    expect(await db.query("issueCommentLinks").collect()).toEqual([]);
+    expect(await db.query("projectTags").collect()).toEqual([]);
+    expect(await db.query("featureVotes").collect()).toEqual([]);
+    expect(await db.query("features").collect()).toMatchObject([{ projectId: otherProjectId }]);
+    expect(await db.query("destinations").collect()).toEqual([]);
+    expect(await db.query("ingestKeys").collect()).toEqual([]);
+    expect(await db.query("reviewLinks").collect()).toEqual([]);
+    expect(await db.query("emailUnsubscribes").collect()).toEqual([]);
+    expect(await db.query("usageBuckets").collect()).toMatchObject([{ projectId: otherProjectId, count: 1 }]);
+    expect(await db.query("shopifyShops").collect()).toMatchObject([{ shop: "store.myshopify.com", projectId: null }]);
+    expect(await db.query("deliveries").collect()).toMatchObject([{ id: "del-other-issue", destinationId: null }]);
+    // Cross-project duplicateOf reference cleared to null while the other project's issue survives.
+    const otherIssue = await db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", "other-issue"))
+      .unique();
+    expect(otherIssue?.duplicateOf).toBeNull();
+  });
+
+  // Deleting a missing project is a fast no-op returning { done: true }.
+  expect(await client.mutation(api.projects.remove, { id: "missing-project" })).toEqual({ done: true });
+}, 30000);

@@ -39,6 +39,7 @@ const TABLES: TableNames[] = [
   "trials",
   "billingSettings",
   "usageAlerts",
+  "usageBuckets",
   "webhookEvents",
   "waitlistSignups",
   "apiTokens",

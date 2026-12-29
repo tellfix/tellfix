@@ -5,13 +5,9 @@ import {
   teamworkTaskIdOf,
   type TeamworkTaskRef,
 } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
-
 import type { Deps } from "../deps.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
@@ -19,7 +15,6 @@ import {
   type SyncTarget,
 } from "./status-sync.ts";
 import { isTeamworkId, teamworkGrant } from "./teamwork.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Teamwork, on the rules in status-sync.ts. A
@@ -61,37 +56,20 @@ async function opened(
   );
 }
 
-export const teamworkSync: StatusSync = {
+export const teamworkSync: StatusSync = createStatusSync({
   provider: "teamwork",
-  available: (deps) => deps.integrations.configured("teamwork"),
-  async setter(deps, target, item) {
-    const found = await openForSetter("teamwork", item, () => opened(deps, target, item));
-    if (!found) return null;
-    const { ref, taskId } = found;
-    return async (status: IssueStatus) => {
-      const now = await getTeamworkTask(ref, taskId);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const set = await setTeamworkTaskDone(ref, now.task, isDone(status));
-      if (!set.ok && set.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-      return set.ok ? { ok: true } : { ok: false, error: set.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  fetch: (found) => getTeamworkTask(found.ref, found.taskId),
+  toSide: (_found, now) => (now.task.done ? { done: true, at: now.task.completedAt } : { done: false }),
+  write: async ({ ctx, item, done, check }) => check(await setTeamworkTaskDone(ctx.ref, item.task, done)),
+  // Sending the event again won't bring back a token or a deleted task, and a
+  // 500 on a permanent 4xx would only have Teamwork retry and turn off the webhook.
+  readFailure: {
+    permanent: "4xx",
+    toError: (found, now) => new Error(`could not read Teamwork task ${found.taskId}: ${now.error}`),
   },
-  async read(deps, target, item) {
-    const found = await opened(deps, target, item);
-    if (!found) return null;
-    const now = await getTeamworkTask(found.ref, found.taskId);
-    if (now.ok) return now.task.done ? { done: true, at: now.task.completedAt } : { done: false };
-    // Sending the event again won't bring back a token or a deleted task, and a
-    // 500 on a permanent 4xx would only have Teamwork retry and turn off the webhook.
-    return handleReadFailure(deps, target.connection, now, {
-      permanent: "4xx",
-      toError: () => new Error(`could not read Teamwork task ${found.taskId}: ${now.error}`),
-    });
-  },
-};
+});
 
 /** A task Tellfix filed was completed or reopened, as a webhook of
  *  `connectionId` on `destinationId` says: move its report to the side the
