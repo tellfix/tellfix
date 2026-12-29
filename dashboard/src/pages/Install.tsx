@@ -62,8 +62,9 @@ function useInstallContext(): ResolvedInstallContext {
     void api
       .listProjects({ redirects: false })
       .then((projects) => {
-        setCachedProjects(projects);
+        // Left already: the cache may have been cleared or updated since.
         if (cancelled) return;
+        setCachedProjects(projects);
         const match = projects.find((p) => p.id === projectId);
         if (match) setLoaded({ projectId, project: match });
       })
@@ -106,10 +107,16 @@ function useInstallContext(): ResolvedInstallContext {
   };
 }
 
+/** The page scrolls here, not a box: a guide opens at its top, not wherever
+ *  Settings or the last guide was scrolled to. */
+const toTop = (shell: HTMLDivElement | null) => {
+  if (shell) window.scrollTo(0, 0);
+};
+
 function InstallShell({ context, children }: { context: ResolvedInstallContext; children: ReactNode }) {
   const { pathname } = useLocation();
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div ref={toTop} className="flex min-h-dvh flex-col bg-background">
       <SkipLink />
       <header>
         <div className="mx-auto flex min-h-14 w-full max-w-2xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">

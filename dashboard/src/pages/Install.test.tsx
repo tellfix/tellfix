@@ -18,7 +18,7 @@ vi.mock("@hono/auth-js/react", () => ({
 
 import { LiveAnnouncerProvider } from "../components/ui/live-announcer";
 import { api } from "../lib/api";
-import { clearBootCache, setCachedProjects } from "../lib/boot-cache";
+import { cachedProjects, clearBootCache, setCachedProjects } from "../lib/boot-cache";
 import { Install, InstallAndroid, InstallExpo, InstallFlutter, InstallIOS, InstallReactNative } from "./Install";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,6 +43,8 @@ const ACME_IOS: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   issueCount: 0,
   featureRequestCount: 0,
   team: { id: "t1", name: "Acme", role: "owner" },
@@ -223,6 +225,32 @@ describe("Install pages", () => {
     expect(listProjects).toHaveBeenCalledWith({ redirects: false });
     expect(second.host.querySelector("pre")?.textContent).toContain("pk_live_9f4a2c8e1b");
     expect(second.host.querySelector("header")?.textContent).toContain("Acme iOS");
+  });
+
+  it("opens each guide at the top of the page", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    const { host } = mountInstall("/install/ios");
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+
+    scrollTo.mockClear();
+    act(() => {
+      host
+        .querySelector('nav[aria-label="Install guide platforms"] a[href="/install/android"]')
+        ?.dispatchEvent(new MouseEvent("click", { button: 0, bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector("h1")?.textContent).toBe("Tellfix for Android");
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+  });
+
+  it("leaves the shared project cache alone when the list answers after leaving", async () => {
+    sessionState.status = "authenticated";
+    let answer: (projects: Project[]) => void = () => undefined;
+    vi.spyOn(api, "listProjects").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { router } = mountInstall("/install/ios?project=p-ios");
+    await act(() => router.navigate("/"));
+    answer([ACME_IOS]);
+    await flush();
+    expect(cachedProjects()).toBeNull();
   });
 
   it("copies code snippets via CopyButton", async () => {
