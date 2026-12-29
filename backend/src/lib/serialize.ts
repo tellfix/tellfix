@@ -70,7 +70,7 @@ interface ToIssuesOptions {
 }
 
 /** One-line label for a report, as the dashboard titles it. */
-export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+export function issueTitle(row: Parameters<typeof sharedIssueTitle>[0]): string {
   return sharedIssueTitle(row);
 }
 
@@ -612,6 +612,7 @@ export function toSharedIssue(
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
   allowGuestComments = false,
+  whiteLabel = false,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -634,6 +635,7 @@ export function toSharedIssue(
     id: row.id,
     projectName: project.name,
     allowGuestComments,
+    whiteLabel,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

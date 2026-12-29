@@ -6,21 +6,19 @@ import {
   type ShortcutStoryNow,
   type ShortcutStoryRef,
 } from "@tellfix/integrations";
-import type { IssueStatus, ShortcutDestinationConfig } from "@tellfix/shared";
+import type { ShortcutDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { DeliveryRecord } from "../store/types.ts";
 import { apiUrlOf, openShortcut, shortcutCatalogFor, type ShortcutCredentials } from "./shortcut.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Shortcut, on the rules in status-sync.ts. A story
@@ -63,46 +61,24 @@ async function stateFor(deps: Deps, o: Opened, story: ShortcutStoryNow, done: bo
   return (fallback ?? workflow.states.find((s) => s.type === "unstarted"))?.id ?? null;
 }
 
-export const shortcutSync: StatusSync = {
+export const shortcutSync: StatusSync = createStatusSync({
   provider: "shortcut",
-  available: (deps) => deps.integrations.configured("shortcut"),
-  async setter(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    return async (status: IssueStatus) => {
-      const now = await getShortcutStory(o.ref);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(status);
-      if (now.story.completed === done) return { ok: true };
-      let stateId: number | null;
-      try {
-        stateId = await stateFor(deps, o, now.story, done);
-      } catch (err) {
-        if (err instanceof ShortcutApiError && err.status === 401)
-          await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-      if (stateId === null) return { ok: false, error: `story ${o.ref.storyId}'s workflow has no state to move it to` };
-      const moved = await setShortcutStoryState(o.ref, stateId);
-      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-      return moved.ok ? { ok: true } : { ok: false, error: moved.error };
-    };
+  open: opened,
+  fetch: (o) => getShortcutStory(o.ref),
+  toSide: (_o, now) => ({ done: now.story.completed }),
+  isRejectedError: (err) => err instanceof ShortcutApiError && err.status === 401,
+  write: async ({ deps, ctx, item, done, check }) => {
+    if (item.story.completed === done) return { ok: true };
+    const stateId = await stateFor(deps, ctx, item.story, done);
+    if (stateId === null) return { ok: false, error: `story ${ctx.ref.storyId}'s workflow has no state to move it to` };
+    return check(await setShortcutStoryState(ctx.ref, stateId));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const now = await getShortcutStory(o.ref);
-    if (now.ok) return { done: now.story.completed };
-    // Sending the event again won't bring back a token or a deleted story.
-    return handleReadFailure(deps, target.connection, now, {
-      permanent: "404",
-      toError: () => new Error(`could not read story ${o.ref.storyId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted story.
+  readFailure: {
+    permanent: "404",
+    toError: (o, now) => new Error(`could not read story ${o.ref.storyId}: ${now.error}`),
   },
-};
+});
 
 /** A story Tellfix filed moved, as the workspace of `connectionId` says:
  *  move its report to the side the story is on now (`pullStatus`).
