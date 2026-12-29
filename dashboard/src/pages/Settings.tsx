@@ -454,6 +454,7 @@ export function Settings() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <button
