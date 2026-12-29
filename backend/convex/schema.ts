@@ -593,7 +593,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("with_id", ["id"])
-    .index("by_project", ["projectId"])
-    .index("by_team", ["teamId"])
-    .index("by_created_by", ["createdBy"]),
+    // projectId is null for every All-projects view of the deployment, so those
+    // are always read by their creator or team too.
+    .index("by_project_creator", ["projectId", "createdBy"])
+    .index("by_project_team", ["projectId", "teamId"]),
 });

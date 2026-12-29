@@ -143,7 +143,12 @@ function setupCommonMocks(initialViews: SavedView[] = []) {
   vi.spyOn(api, "listSavedViews").mockResolvedValue(initialViews);
 }
 
-function mountReports(opts: { initialEntry: string; initialViews?: SavedView[]; project?: Project | null }) {
+function mountReports(opts: {
+  initialEntry: string;
+  initialViews?: SavedView[];
+  project?: Project | null;
+  saveViewRequested?: boolean;
+}) {
   const project = opts.project === undefined ? makeProject() : opts.project;
   const projects = project ? [project] : [makeProject("p1", "Acme App"), makeProject("p2", "Beta App")];
   let latestSearch = "";
@@ -151,6 +156,7 @@ function mountReports(opts: { initialEntry: string; initialViews?: SavedView[]; 
   function Harness() {
     const location = useLocation();
     const [savedViews, setSavedViews] = useState<SavedView[]>(opts.initialViews ?? []);
+    const [saveViewRequested, setSaveViewRequested] = useState(opts.saveViewRequested ?? false);
     useEffect(() => {
       latestSearch = location.search;
     }, [location.search]);
@@ -166,6 +172,8 @@ function mountReports(opts: { initialEntry: string; initialViews?: SavedView[]; 
       addSavedView: (view) => setSavedViews((prev) => [view, ...prev.filter((v) => v.id !== view.id)]),
       updateSavedView: (view) => setSavedViews((prev) => prev.map((v) => (v.id === view.id ? view : v))),
       removeSavedView: (viewId) => setSavedViews((prev) => prev.filter((v) => v.id !== viewId)),
+      saveViewRequested,
+      clearSaveViewRequest: () => setSaveViewRequested(false),
     };
     return <Outlet context={ctx} />;
   }
@@ -272,6 +280,20 @@ describe("Reports saved views", () => {
     });
     expect(new URLSearchParams(getSearch()).get("view")).toBe("v_new");
     expect(host.querySelector('[data-testid="active-view-bar"]')?.textContent).toContain("Critical checkout");
+  });
+
+  it("opens the Save view popover for a request made before Reports mounted, once", async () => {
+    setupCommonMocks([]);
+    mountReports({ initialEntry: "/projects/p1", saveViewRequested: true });
+    await flush();
+
+    const nameInput = () => document.body.querySelector('input[placeholder="e.g. Critical crashes"]');
+    expect(nameInput()).toBeTruthy();
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Close save view popover"]')!.click();
+    });
+    await flush();
+    expect(nameInput()).toBeNull();
   });
 
   it("shows Modified and updates an active view when filters diverge", async () => {

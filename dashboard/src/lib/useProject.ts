@@ -33,8 +33,10 @@ export interface ProjectOutletContext {
   updateSavedView?: (next: SavedView) => void;
   /** Remove a deleted saved view from the layout's sidebar list. */
   removeSavedView?: (id: string) => void;
-  /** Incrementing signal triggered when the user clicks "+" in the sidebar Views header. */
-  saveViewRequestId?: number;
+  /** The sidebar's "New view" was clicked, maybe on another page: Reports opens
+   *  its Save view popover once it can, then calls `clearSaveViewRequest`. */
+  saveViewRequested?: boolean;
+  clearSaveViewRequest?: () => void;
 }
 
 /** Some of a project's fields, and whose they are. */

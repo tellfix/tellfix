@@ -672,6 +672,39 @@ export const unresolvedThreadCounts = serverQuery({
 
 const savedViewVisibility = v.union(v.literal("personal"), v.literal("team"));
 
+/** The saved views `userId` sees in a project, or across All projects (null):
+ *  their own personal ones, and the team ones of the project or of `teamIds`. */
+async function visibleSavedViews(
+  db: DatabaseReader,
+  projectId: string | null,
+  userId: string,
+  teamIds: readonly string[],
+): Promise<Doc<"savedViews">[]> {
+  if (projectId !== null) {
+    const rows = await db
+      .query("savedViews")
+      .withIndex("by_project_creator", (q) => q.eq("projectId", projectId))
+      .collect();
+    return rows.filter((view) => view.visibility === "team" || view.createdBy === userId);
+  }
+  const [own, ...shared] = await Promise.all([
+    db
+      .query("savedViews")
+      .withIndex("by_project_creator", (q) => q.eq("projectId", null).eq("createdBy", userId))
+      .collect(),
+    ...[...new Set(teamIds)].map((teamId) =>
+      db
+        .query("savedViews")
+        .withIndex("by_project_team", (q) => q.eq("projectId", null).eq("teamId", teamId))
+        .collect(),
+    ),
+  ]);
+  return [
+    ...own.filter((view) => view.visibility === "personal"),
+    ...shared.flat().filter((view) => view.visibility === "team"),
+  ];
+}
+
 export const listSavedViews = serverQuery({
   args: {
     projectId: nullable(v.string()),
@@ -679,19 +712,8 @@ export const listSavedViews = serverQuery({
     teamIds: v.optional(v.array(v.string())),
   },
   handler: async (ctx, { projectId, userId, teamIds }) => {
-    const allowedTeams = new Set(teamIds ?? []);
-    const rows = await ctx.db
-      .query("savedViews")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
-      .collect();
+    const rows = await visibleSavedViews(ctx.db, projectId, userId, teamIds ?? []);
     return rows
-      .filter((v) => {
-        if (projectId !== null) {
-          return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
-        }
-        if (v.visibility === "personal") return v.createdBy === userId;
-        return v.teamId !== null && allowedTeams.has(v.teamId);
-      })
       .sort(
         (a, b) =>
           Number(b.pinned) - Number(a.pinned) ||
@@ -720,19 +742,8 @@ export const countSavedViews = serverQuery({
     userId: v.string(),
     teamId: nullable(v.string()),
   },
-  handler: async (ctx, { projectId, userId, teamId }) => {
-    const rows = await ctx.db
-      .query("savedViews")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
-      .collect();
-    return rows.filter((v) => {
-      if (projectId !== null) {
-        return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
-      }
-      if (v.visibility === "personal") return v.createdBy === userId;
-      return teamId !== null && v.teamId === teamId;
-    }).length;
-  },
+  handler: async (ctx, { projectId, userId, teamId }) =>
+    (await visibleSavedViews(ctx.db, projectId, userId, teamId === null ? [] : [teamId])).length,
 });
 
 export const createSavedView = serverMutation({

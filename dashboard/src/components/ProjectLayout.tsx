@@ -102,7 +102,8 @@ export function ProjectLayout() {
   const [billing, setBilling] = useState<BillingState | null>(null);
   const [viewsState, setViewsState] = useState<{ scope: string; items: SavedView[] } | null>(null);
   const [viewsOpen, setViewsOpen] = useState(true);
-  const [saveViewRequestId, setSaveViewRequestId] = useState(0);
+  const [saveViewScope, setSaveViewScope] = useState<string | null>(null);
+  const clearSaveViewRequest = useCallback(() => setSaveViewScope(null), []);
   const [lastReportsSearch, setLastReportsSearch] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -306,7 +307,7 @@ export function ProjectLayout() {
     if (!isReportsList) {
       void navigate(`${base}${rememberedSearch}`);
     }
-    setSaveViewRequestId((n) => n + 1);
+    setSaveViewScope(scope);
   };
   // Feature requests count under Features, not Reports, when there is one.
   const bugCount = (p: Project) => (p.issueCount ?? 0) - (has("features") ? (p.featureRequestCount ?? 0) : 0);
@@ -328,7 +329,8 @@ export function ProjectLayout() {
     addSavedView,
     updateSavedView,
     removeSavedView,
-    saveViewRequestId,
+    saveViewRequested: saveViewScope === scope,
+    clearSaveViewRequest,
   };
 
   return (
@@ -350,7 +352,7 @@ export function ProjectLayout() {
             count={reportCount}
             preload="Reports"
           />
-          {collaborationOn && (
+          {collaborationOn && (reportCount > 0 || pinnedViews.length > 0) && (
             <div className="mb-1 mt-2">
               <div className="flex items-center justify-between py-1 pl-2 pr-1">
                 <button

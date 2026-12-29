@@ -760,7 +760,8 @@ export function Reports() {
     addSavedView: layoutAddSavedView,
     updateSavedView: layoutUpdateSavedView,
     removeSavedView: layoutRemoveSavedView,
-    saveViewRequestId = 0,
+    saveViewRequested = false,
+    clearSaveViewRequest,
   } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
@@ -775,10 +776,13 @@ export function Reports() {
   const [saveViewDefaultName, setSaveViewDefaultName] = useState("");
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  // Rename was picked: its popover opens once the menu has closed, or the menu
+  // giving focus back to its button would dismiss it.
+  const renamePicked = useRef(false);
+  const viewActions = useRef<HTMLButtonElement>(null);
   const [viewBusy, setViewBusy] = useState(false);
   const [confirmDeleteView, setConfirmDeleteView] = useState(false);
   const [deleteViewError, setDeleteViewError] = useState<string | null>(null);
-  const lastSaveRequestId = useRef(saveViewRequestId);
   // null for a list that couldn't be read: a filter naming one of its ids stays.
   const [collabData, setCollabData] = useState<{
     scope: string;
@@ -1296,14 +1300,6 @@ export function Reports() {
     };
   }, [collaborationOn, layoutSavedViews, scope]);
 
-  // Open Save view popover when user clicks "+" in the sidebar Views header
-  useEffect(() => {
-    if (saveViewRequestId === lastSaveRequestId.current) return;
-    lastSaveRequestId.current = saveViewRequestId;
-    setSaveViewDefaultName("");
-    setSaveViewOpen(true);
-  }, [saveViewRequestId]);
-
   const savedViews = useMemo(
     () => layoutSavedViews ?? (localViewsState?.scope === scope ? localViewsState.items : []),
     [layoutSavedViews, localViewsState, scope],
@@ -1644,6 +1640,9 @@ export function Reports() {
     if (counts.failed) return true;
     return Object.values(counts.byProject).some((byStatus) => Object.values(byStatus).some((n) => n > 0));
   }, [counts, scope]);
+  // Its own button opens it, or the sidebar's "New view", perhaps clicked on
+  // another page: the popover hangs off the filter row, which waits for counts.
+  const saveViewShown = saveViewOpen || (saveViewRequested && hasReports);
   // What each filter would list, known only once the unfiltered list has been
   // read to its end: a count of the first pages would be too low.
   const countable = useMemo(() => {
@@ -2507,10 +2506,11 @@ export function Reports() {
               )}
               {collaborationOn && (
                 <SaveViewPopover
-                  open={saveViewOpen}
+                  open={saveViewShown}
                   onOpenChange={(nextOpen) => {
-                    if (nextOpen) setSaveViewDefaultName("");
+                    setSaveViewDefaultName("");
                     setSaveViewOpen(nextOpen);
+                    if (!nextOpen) clearSaveViewRequest?.();
                   }}
                   onSave={handleSaveView}
                   defaultName={saveViewDefaultName}
@@ -2626,7 +2626,14 @@ export function Reports() {
                   <PopoverTrigger asChild>
                     <span className="sr-only" aria-hidden />
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-64 p-3">
+                  <PopoverContent
+                    align="end"
+                    className="w-64 p-3"
+                    onCloseAutoFocus={(e) => {
+                      e.preventDefault();
+                      viewActions.current?.focus();
+                    }}
+                  >
                     <form onSubmit={(e) => void handleRenameActiveView(e)} className="flex flex-col gap-2.5">
                       <label className="text-xs text-muted">
                         Rename view
@@ -2652,17 +2659,26 @@ export function Reports() {
               )}
               <DropdownMenu>
                 <DropdownMenuTrigger
+                  ref={viewActions}
                   aria-label="View actions"
                   className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
                 >
                   <MoreHorizontal className="size-3.5" aria-hidden />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent
+                  align="end"
+                  onCloseAutoFocus={(e) => {
+                    if (!renamePicked.current) return;
+                    renamePicked.current = false;
+                    e.preventDefault();
+                    setRenameValue(activeView.name);
+                    setRenameOpen(true);
+                  }}
+                >
                   {activeView.canEdit && (
                     <DropdownMenuItem
                       onSelect={() => {
-                        setRenameValue(activeView.name);
-                        setRenameOpen(true);
+                        renamePicked.current = true;
                       }}
                     >
                       <Pencil className="size-3.5" aria-hidden />
