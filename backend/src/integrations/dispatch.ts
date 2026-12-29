@@ -79,6 +79,13 @@ export async function deliverIssue(
     const steps = eventsKey ? await eventSteps(() => readStored(storage, eventsKey), issue.crash) : null;
     const found = await store.projects.get(issue.projectId);
     project = found ?? null;
+    let assigneeName: string | undefined;
+    if (issue.assigneeId && found && store.teams) {
+      const members = await store.teams.members(found.teamId);
+      const assignee = members.find((m) => m.userId === issue.assigneeId);
+      const name = assignee?.name?.trim();
+      if (name) assigneeName = name;
+    }
     ticket = toTicket(
       issue,
       {
@@ -86,6 +93,7 @@ export async function deliverIssue(
         fileUrl: (key) => publicFileUrl(options, key),
         loadFile: (key) => readStored(storage, key),
         ...(steps && { steps }),
+        ...(assigneeName && { assigneeName }),
       },
       found?.sentryOrg,
     );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { IssueRecord } from "../store/types.ts";
+import type { IssueExportRecord, IssueRecord } from "../store/types.ts";
 import { CSV_BOM, CSV_HEADERS, csvDisposition, escapeCsvCell, formatCsvRow, issueToCsvRow } from "./csv.ts";
 
 function sampleIssue(overrides: Partial<IssueRecord> = {}): IssueRecord {
@@ -156,5 +156,81 @@ describe("issueToCsvRow", () => {
         "2026-06-15T13:30:00.000Z",
       ].join(",") + "\r\n",
     );
+  });
+
+  it("produces byte-identical CSV rows for lean IssueExportRecord and full IssueRecord", () => {
+    const ctx = {
+      projectName: "Acme",
+      reportUrl: "https://app.example.com/projects/proj_1/issues/iss_1",
+    };
+
+    const cases: IssueRecord[] = [
+      sampleIssue(),
+      sampleIssue({
+        text: null,
+        crash: {
+          kind: "crash",
+          at: 1_700_000_000_000,
+          exception: "NSRangeException",
+          reason: "Index out of bounds",
+          appVersion: "2.0.0",
+          build: "10",
+          stackHead: "0 App 0x001",
+          stackLines: 5,
+        },
+        metadata: {
+          ...sampleIssue().metadata,
+          platform: "ios",
+          consoleErrors: [],
+        },
+      }),
+      sampleIssue({
+        text: null,
+        crash: null,
+        metadata: {
+          ...sampleIssue().metadata,
+          title: "",
+          url: "https://app.example.com/settings/billing",
+          consoleErrors: ["Only one error"],
+        },
+      }),
+      sampleIssue({
+        text: null,
+        crash: null,
+        metadata: {
+          ...sampleIssue().metadata,
+          title: "",
+          url: "",
+          app: { id: "com.acme.ios", name: "Acme Mobile", version: "1.0.0", build: "1" },
+          consoleErrors: [],
+        },
+      }),
+    ];
+
+    for (const full of cases) {
+      const lean: IssueExportRecord = {
+        id: full.id,
+        projectId: full.projectId,
+        createdAt: full.createdAt,
+        status: full.status,
+        priority: full.priority,
+        statusChangedAt: full.statusChangedAt,
+        assigneeId: full.assigneeId,
+        kind: full.kind,
+        text: full.text,
+        crash: full.crash,
+        consoleErrorCount: full.metadata.consoleErrors.length,
+        metadata: {
+          url: full.metadata.url,
+          title: full.metadata.title,
+          ...(full.metadata.platform !== undefined && { platform: full.metadata.platform }),
+          ...(full.metadata.identity !== undefined && { identity: full.metadata.identity }),
+          ...(full.metadata.app !== undefined && { app: full.metadata.app }),
+          userAgent: full.metadata.userAgent,
+          viewport: full.metadata.viewport,
+        },
+      };
+      expect(issueToCsvRow(lean, ctx)).toBe(issueToCsvRow(full, ctx));
+    }
   });
 });

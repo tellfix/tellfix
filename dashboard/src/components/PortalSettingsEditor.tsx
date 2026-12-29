@@ -81,8 +81,15 @@ export function PortalSettingsEditor({
   const enabledFeedback = useSaveFeedback();
   const slugFeedback = useSaveFeedback();
   const declinedFeedback = useSaveFeedback();
+  const submissionsFeedback = useSaveFeedback();
+  const commentsFeedback = useSaveFeedback();
 
-  const anyPending = enabledFeedback.pending || slugFeedback.pending || declinedFeedback.pending;
+  const anyPending =
+    enabledFeedback.pending ||
+    slugFeedback.pending ||
+    declinedFeedback.pending ||
+    submissionsFeedback.pending ||
+    commentsFeedback.pending;
   const normalizedDraft = slug.trim().toLowerCase();
   const slugDirty = normalizedDraft !== (project.portalSlug ?? "");
   const activeUrl = project.portalEnabled && project.portalSlug ? portalUrlFor(project.portalSlug) : null;
@@ -104,13 +111,21 @@ export function PortalSettingsEditor({
 
   async function patch(
     feedback: SaveFeedback,
-    body: { portalEnabled?: boolean; portalSlug?: string | null; portalShowDeclined?: boolean },
+    body: {
+      portalEnabled?: boolean;
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
+    },
     onSuccess?: (updated: Project) => void,
   ): Promise<boolean> {
     if (anyPending) return false;
     if (feedback !== enabledFeedback) enabledFeedback.clear();
     if (feedback !== slugFeedback) slugFeedback.clear();
     if (feedback !== declinedFeedback) declinedFeedback.clear();
+    if (feedback !== submissionsFeedback) submissionsFeedback.clear();
+    if (feedback !== commentsFeedback) commentsFeedback.clear();
     let routedToSlug = false;
     const updated = await feedback.run(async () => {
       try {
@@ -140,6 +155,8 @@ export function PortalSettingsEditor({
     setConfirmSlug(null);
     slugFeedback.clear();
     declinedFeedback.clear();
+    submissionsFeedback.clear();
+    commentsFeedback.clear();
     if (!next) {
       void patch(enabledFeedback, { portalEnabled: false });
       return;
@@ -163,6 +180,8 @@ export function PortalSettingsEditor({
     if (anyPending || !slugDirty) return;
     enabledFeedback.clear();
     declinedFeedback.clear();
+    submissionsFeedback.clear();
+    commentsFeedback.clear();
     if (!normalizedDraft) {
       if (project.portalEnabled) {
         slugFeedback.fail("Disable the public portal before clearing its slug.");
@@ -192,7 +211,8 @@ export function PortalSettingsEditor({
   }
 
   const slugError = confirmSlug ? null : slugFeedback.error;
-  const toggleError = enabledFeedback.error ?? declinedFeedback.error;
+  const toggleError =
+    enabledFeedback.error ?? declinedFeedback.error ?? submissionsFeedback.error ?? commentsFeedback.error;
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
@@ -305,6 +325,26 @@ export function PortalSettingsEditor({
         busy={anyPending}
         status={declinedFeedback.pending ? "Saving…" : declinedFeedback.saved}
         onCheckedChange={(portalShowDeclined) => void patch(declinedFeedback, { portalShowDeclined })}
+      />
+
+      <SwitchRow
+        label="Allow guest idea submissions"
+        description="Let visitors suggest new ideas on the public portal. Submissions stay in your private triage queue until an admin publishes them."
+        checked={project.portalAllowSubmissions}
+        disabled={!admin}
+        busy={anyPending}
+        status={submissionsFeedback.pending ? "Saving…" : submissionsFeedback.saved}
+        onCheckedChange={(portalAllowSubmissions) => void patch(submissionsFeedback, { portalAllowSubmissions })}
+      />
+
+      <SwitchRow
+        label="Allow public comments"
+        description="Let visitors read and post threaded comments on public features."
+        checked={project.portalAllowComments}
+        disabled={!admin}
+        busy={anyPending}
+        status={commentsFeedback.pending ? "Saving…" : commentsFeedback.saved}
+        onCheckedChange={(portalAllowComments) => void patch(commentsFeedback, { portalAllowComments })}
       />
 
       {toggleError && <StatusBanner className="text-xs">{toggleError}</StatusBanner>}
