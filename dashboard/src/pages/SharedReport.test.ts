@@ -248,6 +248,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -838,6 +839,7 @@ describe("SharedReport replay and trail sync", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: false,
+      whiteLabel: false,
       text: "Checkout button freezes after applying promo code",
       session: { key: "session", url: "http://localhost:8787/api/shared/tfs_sync/files/session" },
       metadata: {
