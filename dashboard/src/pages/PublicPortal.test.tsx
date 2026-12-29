@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicPortal as PublicPortalData } from "@tellfix/shared";
 
@@ -374,5 +374,61 @@ describe("PublicPortal", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("writes a pending email when the page is reloaded or closed before the debounce fires", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const host = mountPortal();
+    await flush();
+
+    const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(emailInput).toBeTruthy();
+    if (!emailInput) return;
+
+    setEmailInputValue(emailInput, "reload@example.com");
+    expect(localStorage.getItem("tellfix:portal-email")).toBeNull();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(localStorage.getItem("tellfix:portal-email")).toBe("reload@example.com");
+  });
+
+  it("still shows the typed email, the one votes send, after moving to another portal", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const voteSpy = vi.spyOn(api, "votePublicFeature").mockResolvedValue({
+      featureId: "f1",
+      voted: true,
+      requestCount: 3,
+      voteCount: 6,
+      demandCount: 9,
+    });
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/p/acme-web/features"]}>
+          <Link to="/p/other-web/features">Other portal</Link>
+          <Routes>
+            <Route path="/p/:slug/features" element={<PublicPortal />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const before = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(before).toBeTruthy();
+    if (!before) return;
+    setEmailInputValue(before, "typed@example.com");
+
+    act(() => host.querySelector("a")?.click());
+    await flush();
+
+    const after = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(after).not.toBe(before);
+    expect(after?.value).toBe("typed@example.com");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click();
+    });
+    expect(voteSpy).toHaveBeenCalledWith("other-web", "f1", expect.objectContaining({ email: "typed@example.com" }));
   });
 });

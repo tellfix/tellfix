@@ -59,17 +59,18 @@ function persistStoredEmail(value: string): void {
 }
 
 const NotificationEmailSection = memo(function NotificationEmailSection({
-  initialEmail,
+  currentEmail,
   error,
   onChange,
   onBlur,
 }: {
-  initialEmail: string;
+  /** Read when this mounts, so a remount shows the address votes would send. */
+  currentEmail: () => string;
   error: string | null;
   onChange: (next: string) => void;
   onBlur: () => void;
 }) {
-  const [email, setEmail] = useState(initialEmail);
+  const [email, setEmail] = useState(currentEmail);
 
   return (
     <section className="mt-6 rounded-xl bg-elevated px-4 py-3.5">
@@ -306,7 +307,16 @@ export function PublicPortal() {
     }, EMAIL_STORAGE_DEBOUNCE_MS);
   }, []);
 
-  useEffect(() => flushEmailWrite, [flushEmailWrite]);
+  const currentEmail = useCallback(() => emailRef.current, []);
+
+  // A reload or a closed tab unmounts nothing, so it flushes on pagehide.
+  useEffect(() => {
+    window.addEventListener("pagehide", flushEmailWrite);
+    return () => {
+      window.removeEventListener("pagehide", flushEmailWrite);
+      flushEmailWrite();
+    };
+  }, [flushEmailWrite]);
 
   const handleVote = useCallback(
     async (feature: PublicFeature) => {
@@ -482,7 +492,7 @@ export function PublicPortal() {
 
         {portal.notifies && (
           <NotificationEmailSection
-            initialEmail={initialEmail}
+            currentEmail={currentEmail}
             error={emailError}
             onChange={handleEmailChange}
             onBlur={flushEmailWrite}
