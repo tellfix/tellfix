@@ -105,7 +105,7 @@ test("a report from the app is filed as a GitLab issue, and its status follows b
   await test.step("reopening the report reopens the issue", async () => {
     await ada.say("reopens the report in Tellfix");
     await page.getByRole("button", { name: "Resolved", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^Open\b/ }).click();
+    await page.getByRole("menuitemradio", { name: /^Open\b/ }).click();
     await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
     await expect(async () => {
       await page.goto(`${FAKE_GITLAB_URL}/issues`);
