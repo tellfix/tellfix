@@ -626,6 +626,7 @@ describe("dashboard form accessibility", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
