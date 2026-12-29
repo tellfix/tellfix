@@ -379,8 +379,9 @@ describe("PublicPortal", () => {
     expect(localStorage.getItem("tellfix:portal-email")).toBe("alex@acme.io");
 
     const status = host.querySelector('[role="status"]');
-    expect(status?.textContent).toContain("Notifications enabled for alex@acme.io");
-    expect(status?.textContent).toContain("Applied to your 2 upvoted features");
+    expect(status?.textContent).toContain("Saved. We'll email alex@acme.io");
+    // A vote keeps its first email: an address changed later must not be promised for it.
+    expect(status?.textContent).toContain("Upvotes that already had an email keep it.");
 
     const clearBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Clear");
     expect(clearBtn).toBeTruthy();
@@ -390,6 +391,85 @@ describe("PublicPortal", () => {
     expect(localStorage.getItem("tellfix:portal-email")).toBeNull();
     expect(host.querySelector<HTMLInputElement>("#portal-voter-email")?.value).toBe("");
     expect(host.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("does not say a remembered email covers earlier upvotes until it is saved", async () => {
+    localStorage.setItem("tellfix:portal-email", "alex@acme.io");
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    vi.spyOn(api, "votePublicFeature").mockResolvedValue({
+      featureId: "f1",
+      voted: true,
+      requestCount: 5,
+      voteCount: 4,
+      demandCount: 9,
+    });
+
+    const host = mountPortal();
+    await flush();
+    const notSaved = "New upvotes will use alex@acme.io. Save to add it to earlier ones too.";
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(notSaved);
+
+    // Upvoting with it covers that feature, not the one upvoted before.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label$="upvote Dark mode"]')?.click();
+    });
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(notSaved);
+  });
+
+  it("holds votes while an email is being saved, and keeps the field focused", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    let finish = () => {};
+    const voteSpy = vi.spyOn(api, "votePublicFeature").mockImplementation(
+      (_slug, featureId) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ featureId, voted: true, requestCount: 1, voteCount: 1, demandCount: 2 });
+        }),
+    );
+
+    const host = mountPortal();
+    await flush();
+    const input = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    const removeBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label$="remove vote for CSV export"]');
+    input?.focus();
+    setEmailInputValue(input, "alex@acme.io");
+    await act(async () => {
+      input?.form?.requestSubmit();
+    });
+
+    // A vote removed now would be put back by the save.
+    expect(removeBtn()?.disabled).toBe(true);
+    expect(document.activeElement).toBe(input);
+    await act(async () => finish());
+    await flush();
+    expect(removeBtn()?.disabled).toBe(false);
+
+    // Nor may a save start while a vote is on its way.
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    const saveBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save");
+    expect(saveBtn?.disabled).toBe(true);
+    await act(async () => finish());
+    expect(voteSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the typed email when saving it fails", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    vi.spyOn(api, "votePublicFeature").mockRejectedValue(new ApiError("Too many requests", 429, {}));
+
+    const host = mountPortal();
+    await flush();
+    const input = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    setEmailInputValue(input, "alex@acme.io");
+    await act(async () => {
+      input?.form?.requestSubmit();
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("You are voting too quickly");
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(localStorage.getItem("tellfix:portal-email")).toBe("alex@acme.io");
   });
 
   it("syncs view, status filter, and sort order with URL search params and restores them on reload", async () => {
@@ -440,7 +520,11 @@ describe("PublicPortal", () => {
     expect(reloaded.getSearch()).toBe("");
   });
 
-  it("toggles inline Show more and Show less expansion on RoadmapCard for long descriptions", async () => {
+  it("toggles inline Show more and Show less expansion on RoadmapCard for cut-off descriptions", async () => {
+    // Only the text that doesn't fit its three lines is cut off, whatever its length.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this.textContent === longDescription ? 120 : 0;
+    });
     const longDescription =
       "Allow enterprise workspaces to authenticate via Okta, Azure AD, and Google Workspace using standard SAML 2.0 metadata. Includes just-in-time user provisioning and role mapping.";
     vi.spyOn(api, "getPublicPortal").mockResolvedValue({

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { CheckCircle2, ChevronUp, Lightbulb, MessageSquare, X } from "lucide-react";
 import type {
@@ -37,7 +37,6 @@ const EMAIL_STORAGE_KEY = "tellfix:portal-email";
 const NAME_STORAGE_KEY = "tellfix:portal-name";
 const EMAIL_STORAGE_DEBOUNCE_MS = 300;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const ROADMAP_DESCRIPTION_CLAMP_LENGTH = 75;
 const EMPTY_FEATURES: PublicFeature[] = [];
 /** Where the voting list has room for a feature's comments beside it (Tailwind's `lg`). */
 const WIDE = "(min-width: 1024px)";
@@ -53,8 +52,11 @@ function parseSortMode(params: URLSearchParams): SortMode {
   return params.get("sort") === "recent" ? "recent" : "demand";
 }
 
-function isLongDescription(description: string): boolean {
-  return description.length > ROADMAP_DESCRIPTION_CLAMP_LENGTH || description.includes("\n");
+/** The address new upvotes carry, and the portal whose earlier upvotes Save
+ *  has offered it to as well: only there may the page say so. */
+interface SavedEmail {
+  address: string;
+  appliedTo: string | null;
 }
 
 function formatVoteError(err: unknown): string {
@@ -101,8 +103,10 @@ function writeStoredValue(key: string, value: string): void {
 const NotificationEmailSection = memo(function NotificationEmailSection({
   currentEmail,
   savedEmail,
-  votedCount,
+  applied,
+  hasVotes,
   saving,
+  voting,
   error,
   onChange,
   onBlur,
@@ -111,9 +115,13 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
 }: {
   /** Read when this mounts, so a remount shows the address votes would send. */
   currentEmail: () => string;
-  savedEmail: string;
-  votedCount: number;
+  savedEmail: SavedEmail | null;
+  /** Save has offered `savedEmail` to this portal's earlier upvotes. */
+  applied: boolean;
+  hasVotes: boolean;
   saving: boolean;
+  /** A vote is on its way: Save would send that feature's old state. */
+  voting: boolean;
   error: string | null;
   onChange: (next: string) => void;
   onBlur: () => void;
@@ -121,7 +129,7 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
   onClear: () => void;
 }) {
   const [email, setEmail] = useState(currentEmail);
-  const hasSavedEmail = Boolean(savedEmail) && email.trim().toLowerCase() === savedEmail;
+  const inUse = savedEmail && email.trim().toLowerCase() === savedEmail.address ? savedEmail : null;
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -142,15 +150,16 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
         label="Get notified when features ship"
         labelClassName="font-bold"
         hint={
-          hasSavedEmail ? (
+          inUse ? (
+            // A vote keeps the first email it was given, and the server never
+            // says which one that is, so nothing here may claim to know.
             <span role="status" className="text-default">
-              Notifications enabled for {savedEmail} ·{" "}
-              {votedCount > 0
-                ? `Applied to your ${votedCount} upvoted ${votedCount === 1 ? "feature" : "features"}`
-                : "We will email you when features you upvote ship."}
+              {applied && hasVotes
+                ? `Saved. We'll email ${inUse.address} when features you upvote ship. Upvotes that already had an email keep it.`
+                : `New upvotes will use ${inUse.address}.${hasVotes ? " Save to add it to earlier ones too." : ""}`}
             </span>
           ) : (
-            "Optional. Add your email before upvoting or save to receive a one-time update when upvoted features ship."
+            "Optional. Add your email to hear once when a feature you upvote ships. Removing an upvote removes its email."
           )
         }
         error={error}
@@ -166,7 +175,8 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
               type="email"
               autoComplete="email"
               value={email}
-              disabled={saving}
+              // Not disabled: that would drop the focus of whoever pressed Enter.
+              readOnly={saving}
               onChange={(e) => {
                 const next = e.target.value;
                 setEmail(next);
@@ -176,10 +186,10 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
               placeholder="you@example.com"
               className="w-full sm:w-64 bg-background"
             />
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || voting}>
               Save
             </Button>
-            {(email.length > 0 || savedEmail.length > 0) && (
+            {(email.length > 0 || savedEmail !== null) && (
               <Button type="button" variant="ghost" disabled={saving} onClick={handleClear}>
                 Clear
               </Button>
@@ -190,6 +200,7 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
     </section>
   );
 });
+
 /** Keeps search engines out, as on a shared report. React hoists it into
  *  <head> while the page is shown. */
 function PortalHead() {
@@ -329,7 +340,22 @@ const RoadmapCard = memo(function RoadmapCard({
   onSelect: (feature: PublicFeature) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const collapsible = Boolean(feature.description && isLongDescription(feature.description));
+  const [clamped, setClamped] = useState(false);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  // Line breaks only show once it is expanded, so they count as cut off too.
+  const collapsible = expanded || clamped || Boolean(feature.description?.includes("\n"));
+
+  // What fits in three lines depends on the column, so it is measured.
+  useLayoutEffect(() => {
+    const el = descriptionRef.current;
+    if (!el || expanded) return;
+    const measure = () => setClamped(el.scrollHeight > el.clientHeight);
+    measure();
+    const size = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    size?.observe(el);
+    return () => size?.disconnect();
+  }, [expanded, feature.description]);
+
   const commentLabel = `${feature.commentCount} ${feature.commentCount === 1 ? "comment" : "comments"}`;
   return (
     <div className={cn("flex items-start gap-3 rounded-xl p-3.5", selected ? "bg-interactive-hover" : "bg-elevated")}>
@@ -349,6 +375,7 @@ const RoadmapCard = memo(function RoadmapCard({
         )}
         {feature.description && (
           <p
+            ref={descriptionRef}
             className={cn(
               "mt-1 wrap-anywhere text-xs leading-relaxed text-default",
               expanded ? "whitespace-pre-wrap" : "line-clamp-3",
@@ -941,9 +968,9 @@ export function PublicPortal() {
   const emailRef = useRef(initialEmail);
   const emailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingEmailWriteRef = useRef(false);
-  const [savedEmail, setSavedEmail] = useState(() => {
+  const [savedEmail, setSavedEmail] = useState<SavedEmail | null>(() => {
     const initial = initialEmail.trim().toLowerCase();
-    return EMAIL_PATTERN.test(initial) ? initial : "";
+    return EMAIL_PATTERN.test(initial) ? { address: initial, appliedTo: null } : null;
   });
   const [savingEmail, setSavingEmail] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -1090,7 +1117,7 @@ export function PublicPortal() {
         });
         applyVoteUpdates(slug, new Map([[feature.id, updated]]));
         if (action === "vote" && trimmedEmail) {
-          setSavedEmail(trimmedEmail);
+          setSavedEmail((prev) => (prev?.address === trimmedEmail ? prev : { address: trimmedEmail, appliedTo: null }));
         }
       } catch (err) {
         setVoteError(formatVoteError(err));
@@ -1125,7 +1152,7 @@ export function PublicPortal() {
     return counts;
   }, [features, view]);
 
-  const votedCount = useMemo(() => features.reduce((count, f) => count + (f.voted ? 1 : 0), 0), [features]);
+  const hasVotes = useMemo(() => features.some((f) => f.voted), [features]);
 
   const sortedFeatures = useMemo(() => {
     if (view !== "voting") return EMPTY_FEATURES;
@@ -1160,7 +1187,7 @@ export function PublicPortal() {
 
   const handleSaveEmail = useCallback(async (): Promise<string | null> => {
     if (!slug || !hasPortal || !portalNotifies) return null;
-    cancelPendingEmailWrite();
+    flushEmailWrite();
     const trimmed = emailRef.current.trim().toLowerCase();
     if (!trimmed || !EMAIL_PATTERN.test(trimmed)) {
       setEmailError("Enter a valid email address.");
@@ -1184,7 +1211,7 @@ export function PublicPortal() {
       if (updates.size > 0) applyVoteUpdates(slug, updates);
       emailRef.current = trimmed;
       writeStoredValue(EMAIL_STORAGE_KEY, trimmed);
-      setSavedEmail(trimmed);
+      setSavedEmail({ address: trimmed, appliedTo: slug });
       return trimmed;
     } catch (err) {
       setVoteError(formatVoteError(err));
@@ -1192,13 +1219,13 @@ export function PublicPortal() {
     } finally {
       setSavingEmail(false);
     }
-  }, [slug, hasPortal, portalNotifies, features, voterId, cancelPendingEmailWrite, applyVoteUpdates]);
+  }, [slug, hasPortal, portalNotifies, features, voterId, flushEmailWrite, applyVoteUpdates]);
 
   const handleClearEmail = useCallback(() => {
     cancelPendingEmailWrite();
     emailRef.current = "";
     writeStoredValue(EMAIL_STORAGE_KEY, "");
-    setSavedEmail("");
+    setSavedEmail(null);
     setEmailError(null);
     setVoteError(null);
   }, [cancelPendingEmailWrite]);
@@ -1314,8 +1341,10 @@ export function PublicPortal() {
           <NotificationEmailSection
             currentEmail={currentEmail}
             savedEmail={savedEmail}
-            votedCount={votedCount}
+            applied={savedEmail?.appliedTo === slug}
+            hasVotes={hasVotes}
             saving={savingEmail}
+            voting={pendingId !== null}
             error={emailError}
             onChange={handleEmailChange}
             onBlur={flushEmailWrite}
@@ -1381,7 +1410,7 @@ export function PublicPortal() {
                     <li key={feature.id}>
                       <VotingRow
                         feature={feature}
-                        pending={pendingId === feature.id}
+                        pending={savingEmail || pendingId === feature.id}
                         allowComments={portal.allowComments}
                         selected={selectedFeature?.id === feature.id}
                         onVote={handleVote}
@@ -1395,7 +1424,7 @@ export function PublicPortal() {
                     key={selectedFeature.id}
                     slug={slug}
                     feature={selectedFeature}
-                    pendingVote={pendingId === selectedFeature.id}
+                    pendingVote={savingEmail || pendingId === selectedFeature.id}
                     onVote={handleVote}
                     onClose={() => setSelectedFeatureId(null)}
                     onCommentAdded={handleCommentAdded}
@@ -1425,7 +1454,7 @@ export function PublicPortal() {
                         <li key={feature.id}>
                           <RoadmapCard
                             feature={feature}
-                            pending={pendingId === feature.id}
+                            pending={savingEmail || pendingId === feature.id}
                             allowComments={portal.allowComments}
                             selected={selectedFeature?.id === feature.id}
                             onVote={handleVote}
@@ -1447,7 +1476,7 @@ export function PublicPortal() {
                 key={selectedFeature.id}
                 slug={slug}
                 feature={selectedFeature}
-                pendingVote={pendingId === selectedFeature.id}
+                pendingVote={savingEmail || pendingId === selectedFeature.id}
                 onVote={handleVote}
                 onClose={() => setSelectedFeatureId(null)}
                 onCommentAdded={handleCommentAdded}

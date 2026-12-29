@@ -580,7 +580,7 @@ describe("dashboard form accessibility", () => {
     const restDescribedBy = (emailInput.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
     expect(restDescribedBy).toHaveLength(1);
     const hintEl = document.getElementById(restDescribedBy[0] ?? "");
-    expect(hintEl?.textContent).toContain("Optional. Add your email before upvoting");
+    expect(hintEl?.textContent).toContain("Optional. Add your email");
 
     // Enter invalid email and click upvote: should mark field invalid and link both hint + error
     await act(async () => {
