@@ -586,7 +586,7 @@ describe("dashboard form accessibility", () => {
     await act(async () => {
       setInputValue(emailInput, "not-an-email");
     });
-    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]');
     expect(upvoteBtn).not.toBeNull();
     await act(async () => {
       upvoteBtn?.click();

@@ -31,6 +31,7 @@ import { projectsRoute } from "./routes/projects.ts";
 import { publicFiles } from "./routes/public-files.ts";
 import { createShopifyRoute, SHOPIFY_PATH } from "./routes/shopify.ts";
 import { reviewLinksRoute } from "./routes/review-links.ts";
+import { savedViewsRoute } from "./routes/saved-views.ts";
 import { issueShareRoute, sharedRoute } from "./routes/shares.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
@@ -205,6 +206,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     if (store.triage) app.route("/api/issues", triageRoute);
     if (store.collaboration) {
       app.route("/api/projects", projectTagsRoute);
+      app.route("/api/projects", savedViewsRoute);
       app.route("/api/issues", issueCommentsRoute);
     }
     if (store.features) {
