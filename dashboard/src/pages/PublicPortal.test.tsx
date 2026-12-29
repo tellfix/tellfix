@@ -149,8 +149,10 @@ describe("PublicPortal", () => {
       emailInput?.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]');
     expect(upvoteBtn).toBeTruthy();
+    expect(upvoteBtn?.textContent?.trim()).toBe("8");
+    expect(upvoteBtn?.getAttribute("aria-label")?.startsWith(upvoteBtn.textContent?.trim() ?? "")).toBe(true);
     await act(async () => {
       upvoteBtn?.click();
     });
@@ -161,9 +163,10 @@ describe("PublicPortal", () => {
       "f1",
       expect.objectContaining({ email: "guest@example.com", action: "toggle" }),
     );
-    const updatedBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Remove vote for Dark mode"]');
+    const updatedBtn = host.querySelector<HTMLButtonElement>('button[aria-label="9 votes, remove vote for Dark mode"]');
     expect(updatedBtn?.getAttribute("aria-pressed")).toBe("true");
-    expect(updatedBtn?.textContent).toContain("9");
+    expect(updatedBtn?.textContent?.trim()).toBe("9");
+    expect(updatedBtn?.getAttribute("aria-label")?.startsWith(updatedBtn.textContent?.trim() ?? "")).toBe(true);
 
     // Switch to Roadmap view and verify stages
     const roadmapTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Roadmap");
@@ -231,7 +234,9 @@ describe("PublicPortal", () => {
     const host = mountPortal();
     await flush();
     expect(host.querySelector("#portal-voter-email")).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]')?.click(),
+    );
     expect(vote.mock.calls[0]?.[2]).not.toHaveProperty("email");
   });
 
@@ -249,7 +254,9 @@ describe("PublicPortal", () => {
     const [first, second] = load.mock.calls.map((call) => call[1]);
     expect(first).toMatch(/^.{8,}$/);
     expect(second).not.toBe(first);
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]')?.click(),
+    );
     expect(vote.mock.calls[0]?.[2].voterId).toBe(first);
   });
 
@@ -260,9 +267,39 @@ describe("PublicPortal", () => {
     );
     const host = mountPortal();
     await flush();
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]')?.click(),
+    );
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again tomorrow.");
+  });
+
+  it("prefixes upvote button aria-labels with singular and plural visible counts", async () => {
+    const [base] = SAMPLE_PORTAL.features;
+    if (!base) throw new Error("missing sample feature");
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({
+      ...SAMPLE_PORTAL,
+      features: [
+        { ...base, id: "f-zero", title: "Zero count", demandCount: 0, voted: false },
+        { ...base, id: "f-one-unvoted", title: "One unvoted", demandCount: 1, voted: false },
+        { ...base, id: "f-one-voted", title: "One voted", demandCount: 1, voted: true },
+      ],
+    });
+    const host = mountPortal();
+    await flush();
+
+    const expected = [
+      { label: "0 votes, upvote Zero count", count: "0", pressed: "false" },
+      { label: "1 vote, upvote One unvoted", count: "1", pressed: "false" },
+      { label: "1 vote, remove vote for One voted", count: "1", pressed: "true" },
+    ];
+    for (const { label, count, pressed } of expected) {
+      const btn = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      expect(btn).toBeTruthy();
+      expect(btn?.getAttribute("aria-pressed")).toBe(pressed);
+      expect(btn?.textContent?.trim()).toBe(count);
+      expect(btn?.getAttribute("aria-label")?.startsWith(btn.textContent?.trim() ?? "")).toBe(true);
+    }
   });
 
   it("keeps the default portal upvote-only when submissions and comments are disabled", async () => {
@@ -476,7 +513,7 @@ describe("PublicPortal", () => {
     expect(timeAgoSpy).not.toHaveBeenCalled();
 
     // Immediate vote before debounce fires must send the latest trimmed lowercase email and flush storage.
-    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]');
     expect(upvoteBtn).toBeTruthy();
     await act(async () => {
       upvoteBtn?.click();
@@ -515,7 +552,7 @@ describe("PublicPortal", () => {
     // Invalid email triggers voteError; editing the input clears it.
     setEmailInputValue(emailInput, "not-an-email");
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click();
+      host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]')?.click();
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Enter a valid email address");
 
@@ -624,7 +661,7 @@ describe("PublicPortal", () => {
     expect(after).not.toBe(before);
     expect(after?.value).toBe("typed@example.com");
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click();
+      host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]')?.click();
     });
     expect(voteSpy).toHaveBeenCalledWith("other-web", "f1", expect.objectContaining({ email: "typed@example.com" }));
   });
