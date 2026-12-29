@@ -21,6 +21,7 @@ import {
   teamRole,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetLauncherStyle,
   widgetTargeting,
 } from "./validators.ts";
 
@@ -145,6 +146,10 @@ export default defineSchema({
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     widgetBrand: v.optional(nullable(v.string())),
+    widgetColor: v.optional(nullable(v.string())),
+    widgetLauncherStyle: v.optional(widgetLauncherStyle),
+    widgetLauncherLabel: v.optional(nullable(v.string())),
+    widgetLogoKey: v.optional(nullable(v.string())),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),

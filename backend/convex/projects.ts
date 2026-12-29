@@ -11,7 +11,7 @@ import {
   strip,
 } from "./lib/server.ts";
 import { emptyUsageIndex } from "./lib/usageBuckets.ts";
-import { emailCaptureMode, nullable, widgetTargeting } from "./validators.ts";
+import { emailCaptureMode, nullable, widgetLauncherStyle, widgetTargeting } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -154,6 +154,10 @@ export const update = serverMutation({
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
     widgetBrand: v.optional(nullable(v.string())),
+    widgetColor: v.optional(nullable(v.string())),
+    widgetLauncherStyle: v.optional(widgetLauncherStyle),
+    widgetLauncherLabel: v.optional(nullable(v.string())),
+    widgetLogoKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     sendReceiptEmail: v.optional(v.boolean()),
@@ -177,6 +181,10 @@ export const update = serverMutation({
       sentryOrg,
       aiKey,
       widgetBrand,
+      widgetColor,
+      widgetLauncherStyle: nextWidgetLauncherStyle,
+      widgetLauncherLabel,
+      widgetLogoKey,
       emailCapture,
       nameCapture,
       sendReceiptEmail,
@@ -213,6 +221,10 @@ export const update = serverMutation({
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
       ...(widgetBrand !== undefined && { widgetBrand }),
+      ...(widgetColor !== undefined && { widgetColor }),
+      ...(nextWidgetLauncherStyle !== undefined && { widgetLauncherStyle: nextWidgetLauncherStyle }),
+      ...(widgetLauncherLabel !== undefined && { widgetLauncherLabel }),
+      ...(widgetLogoKey !== undefined && { widgetLogoKey }),
       ...(emailCapture !== undefined && { emailCapture }),
       ...(nameCapture !== undefined && { nameCapture }),
       ...(sendReceiptEmail !== undefined && { sendReceiptEmail }),

@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { FixedReports, OptInChoice, ShortcutModePreference } from "@tellfix/core";
+import type { WidgetAccess } from "@tellfix/shared";
 import type { Position } from "./position.ts";
 import type { ShadowHost } from "./shadow-host.ts";
 
@@ -25,6 +26,9 @@ export interface LoaderHandoff {
    *  are fixed (null: none), so the UI doesn't ask again. Absent when it
    *  didn't ask. */
   fixed?: FixedReports | null;
+  /** The resolved `/ingest/access` answer from `widget.js`, so the hydrated
+   *  React UI renders the same branding immediately without layout shift. */
+  access?: WidgetAccess;
 }
 
 /** Internal: how `mount()` gets a `LoaderHandoff` to `<TellfixWidget />`
