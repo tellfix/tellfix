@@ -405,7 +405,13 @@ describe("Feature portal visibility and staging", () => {
   it("shows non-admin members a read-only Public indicator and muted live-portal note", async () => {
     const { host } = await mountFeature(
       { ...SOURCE_FEATURE, isPublic: true },
-      { ...PROJECT, portalEnabled: true, portalSlug: "acme", team: { ...PROJECT.team, role: "member" } },
+      {
+        ...PROJECT,
+        portalEnabled: true,
+        portalSlug: "acme",
+        sendResolutionEmail: true,
+        team: { ...PROJECT.team, role: "member" },
+      },
     );
 
     const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent ?? ""));
@@ -413,6 +419,21 @@ describe("Feature portal visibility and staging", () => {
     expect(host.textContent).toContain("Public");
     expect(host.textContent).toContain("Visible on the public portal.");
     expect(host.textContent).toContain("Shipped emails voters");
+  });
+
+  it("promises voter emails only when shipping would send them, and not that a hidden declined feature shows", async () => {
+    const live: Project = { ...PROJECT, portalEnabled: true, portalSlug: "acme", sendResolutionEmail: true };
+    const note = async (status: FeatureDetail["status"], project: Project) => {
+      const { host } = await mountFeature({ ...SOURCE_FEATURE, isPublic: true, status }, project);
+      return host.textContent;
+    };
+    expect(await note("planned", { ...live, sendResolutionEmail: false })).not.toContain("emails voters");
+    expect(await note("shipped", live)).not.toContain("emails voters");
+
+    const declined = await note("declined", live);
+    expect(declined).toContain("the public portal hides declined features");
+    expect(declined).not.toContain("Visible on the public portal");
+    expect(await note("declined", { ...live, portalShowDeclined: true })).toContain("Visible on the public portal");
   });
 });
 

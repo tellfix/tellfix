@@ -427,8 +427,10 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
         </div>
         {feature.isPublic && project.portalEnabled && (
           <p className="mt-3 text-xs text-muted">
-            Visible on the public portal. Edits to the title, description, or status appear publicly, and marking it
-            Shipped emails voters.
+            {feature.status === "declined" && !project.portalShowDeclined
+              ? "Marked public, but the public portal hides declined features."
+              : "Visible on the public portal. Edits to the title, description, or status appear publicly."}
+            {project.sendResolutionEmail && feature.status !== "shipped" && " Marking it Shipped emails voters."}
           </p>
         )}
         {feature.isPublic && !project.portalEnabled && (

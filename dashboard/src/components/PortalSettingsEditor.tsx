@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ExternalLink } from "lucide-react";
-import type { Project } from "@tellfix/shared";
+import type { Feature, Project } from "@tellfix/shared";
 
 import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { saveLabel, useSaveFeedback, type SaveFeedback } from "../lib/use-save-feedback";
@@ -45,15 +45,22 @@ function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function publicCountSummary(count: number, portalEnabled: boolean): string {
-  if (count === 0) {
-    return portalEnabled
+/** What guests see of the public features. The portal leaves declined ones out
+ *  unless the project shows them (backend/src/routes/portal.ts). */
+function publicSummary(marked: Feature[], project: Project): string {
+  if (marked.length === 0) {
+    return project.portalEnabled
       ? "No features marked public yet; guests see an empty portal"
       : "No features marked public yet";
   }
+  const count = marked.filter((f) => project.portalShowDeclined || f.status !== "declined").length;
+  const hidden = marked.length - count;
   const noun = count === 1 ? "feature" : "features";
-  return portalEnabled ? `${count} ${noun} published on portal` : `${count} ${noun} staged for portal`;
+  return `${count} ${noun} ${project.portalEnabled ? "published on" : "staged for"} portal${
+    hidden > 0 ? `, ${hidden} declined hidden` : ""
+  }`;
 }
+
 function isSlugApiError(err: unknown): boolean {
   return err instanceof ApiError && (err.body.code === "portal_slug_taken" || err.body.code === "portal_slug_required");
 }
@@ -76,7 +83,10 @@ export function PortalSettingsEditor({
   }
 
   const [confirmSlug, setConfirmSlug] = useState<string | null>(null);
-  const [publicCount, setPublicCount] = useState<number | null>(null);
+  // Where the confirm strip gives the focus back: the field after Enter, else
+  // the button, which Safari does not focus on a click.
+  const confirmReturnRef = useRef<HTMLElement | null>(null);
+  const [publicFeatures, setPublicFeatures] = useState<Feature[] | null>(null);
 
   const enabledFeedback = useSaveFeedback();
   const slugFeedback = useSaveFeedback();
@@ -99,10 +109,10 @@ export function PortalSettingsEditor({
     api
       .listFeatures(project.id)
       .then((features) => {
-        if (!cancelled) setPublicCount(features.filter((f) => f.isPublic).length);
+        if (!cancelled) setPublicFeatures(features.filter((f) => f.isPublic));
       })
       .catch(() => {
-        if (!cancelled) setPublicCount(null);
+        if (!cancelled) setPublicFeatures(null);
       });
     return () => {
       cancelled = true;
@@ -197,6 +207,11 @@ export function PortalSettingsEditor({
     }
     if (project.portalEnabled && project.portalSlug && normalizedDraft !== project.portalSlug) {
       slugFeedback.clear();
+      const focused = document.activeElement;
+      confirmReturnRef.current =
+        focused instanceof HTMLElement && e.currentTarget.contains(focused)
+          ? focused
+          : e.currentTarget.querySelector<HTMLElement>('button[type="submit"]');
       setConfirmSlug(normalizedDraft);
       return;
     }
@@ -279,6 +294,7 @@ export function PortalSettingsEditor({
           busy={slugFeedback.pending}
           blocked={anyPending}
           error={slugFeedback.error}
+          returnFocusRef={confirmReturnRef}
           onConfirm={() => void confirmLiveSlugChange()}
           onCancel={() => {
             setConfirmSlug(null);
@@ -307,7 +323,7 @@ export function PortalSettingsEditor({
           </div>
         )}
         <p className="text-xs text-muted">
-          {publicCount !== null && <>{publicCountSummary(publicCount, project.portalEnabled)} · </>}
+          {publicFeatures && <>{publicSummary(publicFeatures, project)} · </>}
           <Link
             to={`/projects/${project.id}/features`}
             className="text-emphasis underline underline-offset-4 focus-ring"

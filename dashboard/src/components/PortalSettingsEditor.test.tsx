@@ -18,12 +18,12 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function makeFeature(id: string, isPublic: boolean): Feature {
+function makeFeature(id: string, isPublic: boolean, status: Feature["status"] = "planned"): Feature {
   return {
     id,
     projectId: "p1",
     title: `Feature ${id}`,
-    status: "planned",
+    status,
     isPublic,
     requestCount: 1,
     voteCount: 0,
@@ -192,6 +192,16 @@ describe("PortalSettingsEditor slugs", () => {
     expect(host.contains(document.activeElement)).toBe(true);
   });
 
+  it("gives the focus back to the button when a click did not focus it, as in Safari", async () => {
+    const { host, type, submitSlug, findButton } = mount("Acme", { portalEnabled: true, portalSlug: "acme-app" });
+    await flush();
+    type("acme-roadmap");
+    (document.activeElement as HTMLElement | null)?.blur();
+    await submitSlug();
+    await act(async () => findButton("Cancel")?.click());
+    expect(document.activeElement).toBe(host.querySelector('button[type="submit"]'));
+  });
+
   it("keeps focus and shows Saving… then Saved when saving a slug or toggling portal settings", async () => {
     let resolveUpdate: ((value: Project) => void) | null = null;
     const { host, save, type, submitSlug } = mount("Acme", {
@@ -287,6 +297,21 @@ describe("PortalSettingsEditor slugs", () => {
     expect(populated.host.textContent).toContain("2 features published on portal");
     const popLink = populated.host.querySelector<HTMLAnchorElement>('a[href="/projects/p1/features"]');
     expect(popLink?.textContent).toContain("Manage public features");
+  });
+
+  it("leaves declined features out of the published count until the portal shows them", async () => {
+    const { host } = mount("Acme", {
+      portalEnabled: true,
+      portalSlug: "acme-app",
+      features: [makeFeature("f1", true), makeFeature("f2", true, "declined"), makeFeature("f3", false, "declined")],
+      stateful: true,
+    });
+    await flush();
+    expect(host.textContent).toContain("1 feature published on portal, 1 declined hidden");
+
+    await act(async () => getSwitchByLabel(host, "Show declined features on portal")?.click());
+    await flush();
+    expect(host.textContent).toContain("2 features published on portal ·");
   });
 
   it("toggles guest idea submissions and public comments for admins and disables them for members", async () => {

@@ -434,13 +434,13 @@ describe("Features and the public portal", () => {
     expect(host.querySelector('a[href^="/p/"]')).toBeNull();
     expect(host.querySelector('a[href="/projects/p1/settings"]')?.textContent).toContain("Portal settings");
 
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
     expect(toggle?.textContent).toBe("Private");
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
-    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe(
-      "Public (portal off)",
-    );
+    expect(
+      host.querySelector('button[aria-label="Public (portal off): hide Dark mode from portal"]')?.textContent,
+    ).toBe("Public (portal off)");
   });
 
   it("links to the portal and publishes a feature from its row while it is on", async () => {
