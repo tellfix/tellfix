@@ -11,7 +11,9 @@ import { api, isAuthRedirect } from "../lib/api";
 import { savedFields, type ProjectChange } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
 
 const MAX_LOGO_BYTES = 256 * 1024;
 const ACCEPTED_LOGO_TYPES = new Set(["image/png", "image/webp", "image/svg+xml"]);
@@ -63,15 +65,14 @@ export function WidgetBrandingEditor({
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [error, setError] = useState<string>();
-
   const fileInputRef = useRef<HTMLInputElement>(null);
   const colorFieldId = useId();
   const labelFieldId = useId();
-  const brandFieldId = useId();
   const dotPatternId = useId();
 
   const customFooter = project.widgetBranding === "white-label";
   const poweredByOnly = project.widgetBranding === "powered-by";
+  const showBrandInput = customFooter && brand !== null;
   const parsedColor = normalizeHex(colorInput);
   const validColor = parsedColor.ok ? parsedColor.hex : null;
   const colorInvalid = !parsedColor.ok;
@@ -428,24 +429,34 @@ export function WidgetBrandingEditor({
                     type="checkbox"
                     checked={brand === null}
                     disabled={saving}
-                    onChange={(event) => setBrand(event.target.checked ? null : (project.widgetBrand ?? ""))}
+                    onChange={(event) => {
+                      setBrand(event.target.checked ? null : (project.widgetBrand ?? ""));
+                      setError(undefined);
+                    }}
                   />
                   Show “Powered by Tellfix”
                 </label>
-                {customFooter && brand !== null && (
-                  <div className="space-y-1">
-                    <label htmlFor={brandFieldId} className="block text-xs font-bold text-emphasis">
-                      Brand name
-                    </label>
-                    <Input
-                      id={brandFieldId}
-                      value={brand}
-                      maxLength={60}
-                      disabled={saving}
-                      onChange={(event) => setBrand(event.target.value)}
-                    />
-                    <span className="block text-xs text-muted">Leave blank to hide the footer.</span>
-                  </div>
+                {showBrandInput && (
+                  <FormField
+                    label="Brand name"
+                    labelClassName="text-xs font-bold"
+                    hint="Leave blank to hide the footer."
+                    error={error ?? null}
+                  >
+                    {(control) => (
+                      <Input
+                        {...control}
+                        className="mt-1"
+                        value={brand}
+                        maxLength={60}
+                        disabled={saving}
+                        onChange={(event) => {
+                          setBrand(event.target.value);
+                          setError(undefined);
+                        }}
+                      />
+                    )}
+                  </FormField>
                 )}
               </div>
             )}
@@ -467,11 +478,7 @@ export function WidgetBrandingEditor({
               )}
             </div>
 
-            {error && (
-              <p role="alert" className="text-xs text-error">
-                {error}
-              </p>
-            )}
+            {!showBrandInput && error && <StatusBanner className="text-xs">{error}</StatusBanner>}
           </form>
         ) : (
           <div className="space-y-3">
