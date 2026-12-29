@@ -13,6 +13,7 @@ import {
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { useInstallCard } from "../lib/use-install-card";
 import {
   Checkbox,
@@ -27,6 +28,7 @@ import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = DESTINATION_SELECT_CLASS;
 
@@ -51,6 +53,7 @@ export function GitlabDestination({
   teamId: string;
   teamName: string;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "gitlab",
     projectId,
@@ -59,6 +62,8 @@ export function GitlabDestination({
     start: api.startGitlabInstall,
   });
   const [addingServer, setAddingServer] = useState(false);
+  // A token being checked connects even if its card is gone: no Cancel meanwhile.
+  const [checkingToken, setCheckingToken] = useState(false);
   // What the last save had to say (sync left off), kept across the reload it causes.
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const gitlab = loaded?.state.gitlab;
@@ -73,23 +78,42 @@ export function GitlabDestination({
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {notice && (
-        <p className={`mb-3 text-xs ${GITLAB_INSTALL_NOTICE[notice].error ? "text-error" : "text-default"}`}>
+        <StatusBanner variant={GITLAB_INSTALL_NOTICE[notice].error ? "error" : "status"} className="mb-3 text-xs">
           {GITLAB_INSTALL_NOTICE[notice].text}
-        </p>
+        </StatusBanner>
       )}
       {error ? (
         <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !gitlab?.available ? (
-        <p className="text-sm text-muted">GitLab isn't set up on this deployment.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">GitLab isn't set up on this deployment.</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : loaded.connections.length === 0 ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="flex items-center gap-2 text-sm text-default">
               <GitlabMark className="size-4 shrink-0" /> GitLab: open an issue for every report.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onDismiss && !addingServer && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-dismiss-card
+                  disabled={connecting || checkingToken}
+                  onClick={onDismiss}
+                >
+                  Cancel
+                </Button>
+              )}
               {oauth && (
                 <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
                   <GitlabMark className="size-4" /> {connecting ? "Connecting…" : `Connect ${host}`}
@@ -99,13 +123,20 @@ export function GitlabDestination({
                 type="button"
                 variant={oauth ? "ghost" : "outline"}
                 size="sm"
-                onClick={() => setAddingServer((v) => !v)}
+                disabled={checkingToken}
+                onClick={() => {
+                  if (addingServer && onDismiss) {
+                    onDismiss();
+                  } else {
+                    setAddingServer((v) => !v);
+                  }
+                }}
               >
                 {addingServer ? "Cancel" : oauth ? "Use your own GitLab server" : "Connect GitLab"}
               </Button>
             </div>
           </div>
-          {addingServer && <TokenForm teamId={teamId} onConnected={reloaded} />}
+          {addingServer && <TokenForm teamId={teamId} onConnected={reloaded} onBusyChange={setCheckingToken} />}
         </div>
       ) : (
         <DestinationForm
@@ -127,7 +158,7 @@ export function GitlabDestination({
           onChanged={reloaded}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -137,11 +168,14 @@ function TokenForm({
   teamId,
   server: knownServer,
   onConnected,
+  onBusyChange,
 }: {
   teamId: string;
   /** Set when reconnecting: the server the token was for, to start from. */
   server?: string;
   onConnected: () => void;
+  /** Told while a token is being checked, so the card can hold its Cancel. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [server, setServer] = useState(knownServer ?? "");
   const [token, setToken] = useState("");
@@ -151,6 +185,7 @@ function TokenForm({
   async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await api.connectGitlab(teamId, server, token);
@@ -159,6 +194,7 @@ function TokenForm({
       if (isAuthRedirect(err)) return;
       setError((err as Error).message);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -199,7 +235,7 @@ function TokenForm({
           {busy ? "Checking…" : knownServer ? "Reconnect" : "Connect"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -367,7 +403,7 @@ function DestinationForm({
           />
         )
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -520,7 +556,7 @@ function ProjectSettings({
           />
         </label>
       </div>
-      {listError && <p className="text-xs text-error">{listError}</p>}
+      {listError && <StatusBanner className="text-xs">{listError}</StatusBanner>}
       <p className="text-xs text-muted">GitLab makes any label the project doesn't have yet.</p>
       <DestinationSettingsFooter
         flush

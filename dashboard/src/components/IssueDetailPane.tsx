@@ -10,13 +10,13 @@ import type {
   Issue,
   IssueComment,
   IssueEvent,
+  IssueListItem,
   IssueTriagePatch,
   ProjectDestination,
   ProjectTag,
+  SimilarIssue,
   TeamMember,
 } from "@tellfix/shared";
-import type { SessionReplayHandle, SessionReplayMarker, SessionReplayMeta } from "@tellfix/replay";
-import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
@@ -25,7 +25,6 @@ import { useFlash } from "../lib/flash";
 import { syncsComments } from "../lib/integrations";
 import { cachedIssue, forgetIssue, forgetMerge, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
-import { trailCursor, trailTimes } from "../lib/trail";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { readFeaturesBack } from "../lib/feature";
@@ -38,7 +37,9 @@ import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { useLoaded } from "../lib/use-loaded";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { MergeReportDialog } from "./MergeReportDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
@@ -159,7 +160,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} opacity-40`}>
+      <button type="button" disabled aria-label={label} className={`${box} cursor-not-allowed opacity-60`}>
         {children}
       </button>
     );
@@ -184,6 +185,7 @@ const EMPTY_EVENTS: readonly IssueEvent[] = [];
 const EMPTY_COMMENTS: readonly IssueComment[] = [];
 const EMPTY_TAGS: readonly ProjectTag[] = [];
 const EMPTY_MEMBERS: readonly TeamMember[] = [];
+const EMPTY_SIMILAR: readonly SimilarIssue[] = [];
 
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
@@ -212,6 +214,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const lastTriageErrorRef = useRef<string | null>(null);
+  const [mergeDialog, setMergeDialog] = useState<{ issueId: string; open: boolean; error: string | null } | null>(null);
+  const mergeDialogOpen = mergeDialog?.issueId === issueId && mergeDialog.open;
+  const mergeDialogError = mergeDialog?.issueId === issueId ? mergeDialog.error : null;
+  const [similarState, setSimilarState] = useState<{ issueId: string; items: SimilarIssue[] } | null>(null);
+  const similarIssues = similarState?.issueId === issueId ? similarState.items : EMPTY_SIMILAR;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -252,70 +260,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
 
-  const replayRef = useRef<SessionReplayHandle>(null);
-  const [replayState, setReplayState] = useState<{
-    issueId: string;
-    meta: SessionReplayMeta | null;
-    time: number;
-  }>({ issueId, meta: null, time: 0 });
-  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
-  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
-
-  // Playback reports its clock every frame; the trail only needs to hear when
-  // the clock passes one of its entries, so only that is kept in state.
-  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
-  const handleReplayMeta = useCallback(
-    (meta: SessionReplayMeta) => {
-      setReplayState((prev) => ({
-        issueId,
-        meta,
-        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
-      }));
-    },
-    [issueId, replayTrailTimes],
-  );
-  const handleReplayTime = useCallback(
-    (time: number) => {
-      setReplayState((prev) => {
-        const meta = prev.issueId === issueId ? prev.meta : null;
-        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
-        if (prev.issueId === issueId && prev.time === next) return prev;
-        return { issueId, meta, time: next };
-      });
-    },
-    [issueId, replayTrailTimes],
-  );
-
-  // None at all when nothing failed; an empty list until the recording says
-  // when it began, so the player keeps their row from the start.
-  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
-    if (!issue) return undefined;
-    const meta = issue.metadata;
-    const failures = [
-      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
-        at: req.at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
-      })),
-      ...(meta.console ?? [])
-        .filter((entry) => entry.level === "error")
-        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
-    ];
-    if (failures.length === 0) return undefined;
-    if (!replayMeta) return [];
-    return failures.map(({ at, label }) => ({
-      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
-      label,
-      tone: "error",
-    }));
-  }, [issue, replayMeta]);
-
-  const seekReplayTo = useCallback(
-    (atEpochMs: number) => {
-      if (!replayMeta) return;
-      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
-    },
-    [replayMeta],
-  );
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(issueId, issue?.metadata);
 
   const navigate = useNavigate();
   const state = useLocation().state;
@@ -373,6 +319,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || triage.busy) return false;
       const before = triageSnapshot(issue);
       triageInFlight.current = true;
+      lastTriageErrorRef.current = null;
       updateIssue((prev) => ({
         ...applyTriage(prev, patch),
         ...(optimistic?.duplicateTarget && { duplicateTarget: optimistic.duplicateTarget }),
@@ -389,7 +336,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         // only the fields this patch touched; anything else that changed
         // while it was out stays
         updateIssue((prev) => revertTriage(prev, before, patch));
-        setTriage({ busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+        const errMsg = isAuthRedirect(e) ? null : (e as Error).message;
+        lastTriageErrorRef.current = errMsg;
+        setTriage({ busy: false, error: errMsg });
         return false;
       } finally {
         triageInFlight.current = false;
@@ -515,11 +464,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       duplicateTarget?: DuplicateTarget;
       toastTitle: string;
       toastDescription: string;
-    }) => {
-      if (!issue) return;
+    }): Promise<boolean> => {
+      if (!issue) return false;
       const undo = undoPatch(triageSnapshot(issue), patch);
       const ok = await changeTriage(patch, duplicateTarget ? { duplicateTarget } : undefined);
-      if (!ok) return;
+      if (!ok) return false;
       forgetMerge(issue.id, targetId);
       toast(toastTitle, {
         description: toastDescription,
@@ -532,6 +481,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           },
         },
       });
+      return true;
     },
     [issue, changeTriage],
   );
@@ -564,8 +514,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   /** Merge this report into `target`: advances the triage queue when opened
    *  from a list, or updates in place when opened directly, always with Undo. */
   const mergeInto = useCallback(
-    async (target: Issue) => {
-      if (!issue || triage.busy || leaving.current) return;
+    async (target: IssueListItem): Promise<{ ok: boolean; error: string | null }> => {
+      if (!issue || triage.busy || leaving.current) return { ok: false, error: null };
       const patch: IssueTriagePatch = { duplicateOf: target.id };
       const targetTitle = issueTitle(target);
       const duplicateTarget: DuplicateTarget = { id: target.id, title: targetTitle, status: target.status };
@@ -579,15 +529,17 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           onUndoSuccess: () => forgetMerge(issue.id, target.id),
         })
       ) {
-        return;
+        return { ok: true, error: null };
       }
-      await changeMergeInPlace({
+      const ok = await changeMergeInPlace({
         patch,
         targetId: target.id,
         duplicateTarget,
         toastTitle: "Merged into report",
         toastDescription: targetTitle,
       });
+      if (!ok) return { ok: false, error: lastTriageErrorRef.current };
+      return { ok: true, error: null };
     },
     [issue, triage.busy, triageAndAdvance, changeMergeInPlace],
   );
@@ -864,7 +816,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                   setConfirmDelete(true);
                 }}
                 aria-label="Delete report"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring enabled:hover:bg-error-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               >
                 <Trash2 className="size-3.5" aria-hidden />
                 Delete
@@ -899,7 +851,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
               >
                 Unmerge
               </button>
@@ -954,6 +906,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
+              onPickDuplicate={() => {
+                setMergeDialog({ issueId, open: true, error: null });
+              }}
               onProjectTagCreated={(tag) => {
                 // Not loaded yet: ask again, or this tag would pass for the whole list.
                 if (projectTagsResource.data === null) return projectTagsResource.reload();
@@ -973,6 +928,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             canMerge={triageOn}
             busy={triage.busy}
             onMergeInto={(target) => void mergeInto(target)}
+            onOpenMergePicker={() => {
+              setMergeDialog({ issueId, open: true, error: null });
+            }}
+            onSimilarChange={(items) => setSimilarState({ issueId, items })}
             onActivityChange={loadActivity}
           />
 
@@ -1029,6 +988,43 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
+      <MergeReportDialog
+        open={mergeDialogOpen}
+        projectId={projectId}
+        excludeIds={[issue.id]}
+        similarIssues={similarIssues}
+        sourceCount={1}
+        busy={triage.busy}
+        error={mergeDialogError}
+        onCancel={() => {
+          setMergeDialog(null);
+        }}
+        onMerge={(target) => {
+          setMergeDialog({ issueId, open: true, error: null });
+          void mergeInto(target).then((res) => {
+            if (res.ok) {
+              setMergeDialog(null);
+            } else if (res.error) {
+              setMergeDialog({ issueId, open: true, error: res.error });
+            }
+          });
+        }}
+        onCloseWithoutLinking={() => {
+          setMergeDialog({ issueId, open: true, error: null });
+          const patch: IssueTriagePatch = {
+            status: "closed",
+            closeReason: "duplicate",
+            ...(issue.duplicateOf ? { duplicateOf: null } : {}),
+          };
+          void changeTriage(withNotify(issue, notifyReporter, patch)).then((ok) => {
+            if (ok) {
+              setMergeDialog(null);
+            } else if (lastTriageErrorRef.current) {
+              setMergeDialog({ issueId, open: true, error: lastTriageErrorRef.current });
+            }
+          });
+        }}
+      />
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this report?"

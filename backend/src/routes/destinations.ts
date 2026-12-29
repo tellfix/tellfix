@@ -1,5 +1,5 @@
 import { isIntercomId, isZendeskId, WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@tellfix/integrations";
-import type { IntegrationProvider } from "@tellfix/shared";
+import { INTEGRATION_PROVIDERS, type IntegrationProvider } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -66,28 +66,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum([
-  "github",
-  "azure-devops",
-  "slack",
-  "linear",
-  "jira",
-  "webhook",
-  "teams",
-  "discord",
-  "shortcut",
-  "gitlab",
-  "clickup",
-  "trello",
-  "asana",
-  "notion",
-  "zendesk",
-  "intercom",
-  "monday",
-  "basecamp",
-  "wrike",
-  "teamwork",
-]);
+const provider = z.enum(INTEGRATION_PROVIDERS);
 
 const ghName = z
   .string()
@@ -141,6 +120,8 @@ const slackChannelId = z.string().regex(/^[CG][A-Z0-9]{5,30}$/, "Not a Slack cha
 const slackConfig = z.object({
   channelId: slackChannelId,
   featureChannelId: slackChannelId.optional(),
+  interactiveActions: z.boolean().optional(),
+  threadUpdates: z.boolean().optional(),
 });
 
 const jiraId = z.string().refine(isJiraId, "Not a Jira id");

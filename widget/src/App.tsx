@@ -12,7 +12,7 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetLauncherStyle } from "@tellfix/shared";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
@@ -60,6 +60,9 @@ export function App({
   emailCapture = "off",
   nameCapture = false,
   widgetBrand,
+  widgetLauncherStyle,
+  widgetLauncherLabel,
+  widgetLogoUrl,
   accessPending = false,
   reviewerEmail,
   reviewerName,
@@ -93,6 +96,9 @@ export function App({
   /** Whether to ask unauthenticated visitors for an optional name. */
   nameCapture?: boolean;
   widgetBrand?: string;
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  widgetLauncherLabel?: string;
+  widgetLogoUrl?: string;
   /** A pending review link may still identify the reporter. */
   accessPending?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
@@ -220,11 +226,11 @@ export function App({
   /** Whether the report holds work of the user's that a close would lose:
    *  words or a voice note in the form, marks, a recording, a screenshot
    *  they attached to a feature request. A bug report's screenshot alone
-   *  doesn't count: the flow took it. Not while sending, nor for comments,
-   *  which close as before. */
+   *  doesn't count: the flow took it. Not while sending. */
   const holdsWork = useCallback(() => {
     const f = flowRef.current;
-    if (f.comment || f.step.name === "submitting" || !formMounted(f)) return false;
+    if (f.step.name === "submitting" || !formMounted(f)) return false;
+    if (f.comment) return formDirty.current;
     const s = draft.getState();
     return (
       formDirty.current ||
@@ -461,7 +467,10 @@ export function App({
       const mode = ui.takeStart();
       // The last report is sent, and only its thanks are still up.
       if (flowRef.current.step.name === "done") clear();
-      if (!mode) return void dispatch({ type: "open" });
+      if (!mode) {
+        if (flowRef.current.step.name === "error" && flowRef.current.step.retry) setConfirmingDiscard(false);
+        return void dispatch({ type: "open" });
+      }
       if (!canStart(flowRef.current)) return;
       if (mode === "screenshot") startMarkup();
       else if (mode === "feature") startFeature();
@@ -640,7 +649,13 @@ export function App({
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {trigger === "floating" && (step.name === "idle" || parked) && (
-        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+        <Launcher
+          position={corner}
+          onClick={ui.open}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={widgetLauncherStyle}
+          launcherLabel={widgetLauncherLabel}
+        />
       )}
       {/* Under every panel, and gone while the page is a frozen screenshot.
           After the launcher, so an open card lies over it: the launcher would
@@ -662,6 +677,7 @@ export function App({
       {step.name === "choosing" && (
         <Chooser
           widgetBrand={widgetBrand}
+          widgetLogoUrl={widgetLogoUrl}
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
@@ -720,6 +736,7 @@ export function App({
                 onUnpick={unpickComment}
                 onSubmit={sendComment}
                 onCancel={reset}
+                onDirtyChange={setFormDirty}
                 emailMode={effectiveEmailMode}
                 defaultEmail={savedEmail}
                 showName={effectiveNameCapture}
@@ -735,6 +752,7 @@ export function App({
                 key={components.Composer ? reporterScope : draftScope}
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 sessionReady={report.hasSession}
+                sessionSource={flow.sessionSource}
                 voiceCaptured={report.hasVoice}
                 voiceClip={report.voice ?? undefined}
                 onDeleteVoice={clearVoice}

@@ -289,7 +289,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
     if (errors.length === 0) return null;
     return (
       <div className="mt-6">
-        <Eyebrow className="block px-1 pb-2 text-error">
+        <Eyebrow as="h2" className="block px-1 pb-2 text-error">
           {logsLabel(metadata)} · {errors.length}
         </Eyebrow>
         <ul className="space-y-2 rounded-lg bg-error p-3">

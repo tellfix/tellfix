@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Globe, Lock } from "lucide-react";
-import type { Feature, FeatureDetail, FeatureRequest, FeatureStatus, Project } from "@tellfix/shared";
+import { type BlockerFunction, Link, Navigate, useBlocker, useLocation, useNavigate, useParams } from "react-router";
+import { ArrowLeft, Globe, Lock, MessageSquare, Trash2 } from "lucide-react";
+import type {
+  Feature,
+  FeatureDetail,
+  FeatureRequest,
+  FeatureStatus,
+  Project,
+  PublicFeatureComment,
+} from "@tellfix/shared";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Eyebrow } from "../components/Eyebrow";
@@ -60,7 +67,7 @@ function RequestRow({
           type="button"
           disabled={busy}
           onClick={onRemove}
-          className="rounded-sm text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+          className="rounded-sm text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
         >
           Not this feature
         </button>
@@ -96,9 +103,37 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [comments, setComments] = useState<PublicFeatureComment[]>([]);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentBody, setCommentBody] = useState("");
+  const [replyTo, setReplyTo] = useState<PublicFeatureComment | null>(null);
+  const [commentBusy, setCommentBusy] = useState(false);
   // The saved title and description the drafts were last synced to, so a
   // reload can tell an edited draft (kept) from an untouched one (updated).
   const synced = useRef({ title: "", description: "" });
+  const allowNavigationRef = useRef(false);
+  const descriptionDirty = feature !== null && description.trim() !== (feature.description ?? "");
+
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      descriptionDirty &&
+      !allowNavigationRef.current &&
+      (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search),
+    [descriptionDirty],
+  );
+  const blocker = useBlocker(shouldBlock);
+
+  // A save that lands while the dialog is up leaves nothing to discard: carry on.
+  useEffect(() => {
+    if (blocker.state === "blocked" && !descriptionDirty) blocker.proceed();
+  }, [blocker, descriptionDirty]);
+
+  useEffect(() => {
+    if (!descriptionDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [descriptionDirty]);
 
   const fetchAll = useCallback(
     () => Promise.all([api.getFeature(featureId), api.listFeatures(projectId)]),
@@ -130,6 +165,62 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
       cancelled = true;
     };
   }, [fetchAll, show, attempt]);
+
+  const showPublicComments = Boolean(feature && (project.portalAllowComments || feature.isPublic));
+
+  useEffect(() => {
+    if (!showPublicComments) return;
+    let cancelled = false;
+    api
+      .listFeatureComments(featureId)
+      .then((loaded) => {
+        if (!cancelled) {
+          setComments(loaded);
+          setCommentsError(null);
+        }
+      })
+      .catch((e: Error) => {
+        if (!cancelled && !isAuthRedirect(e)) setCommentsError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [featureId, attempt, showPublicComments]);
+
+  async function handlePostComment() {
+    const trimmed = commentBody.trim();
+    if (!feature || !trimmed) return;
+    setCommentBusy(true);
+    setCommentsError(null);
+    try {
+      const created = await api.createFeatureComment(feature.id, {
+        body: trimmed,
+        parentCommentId: replyTo?.id ?? null,
+      });
+      setComments((prev) => [...prev, created]);
+      setCommentBody("");
+      setReplyTo(null);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setCommentsError((err as Error).message);
+    } finally {
+      setCommentBusy(false);
+    }
+  }
+
+  async function handleDeleteComment(commentId: string) {
+    if (!feature) return;
+    setCommentBusy(true);
+    setCommentsError(null);
+    try {
+      await api.deleteFeatureComment(feature.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId && c.parentCommentId !== commentId));
+      if (replyTo?.id === commentId) setReplyTo(null);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setCommentsError((err as Error).message);
+    } finally {
+      setCommentBusy(false);
+    }
+  }
 
   const retry = () => {
     setError(null);
@@ -217,6 +308,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     setError(null);
     try {
       await api.deleteFeature(feature.id);
+      allowNavigationRef.current = true;
       navigate(backUrl);
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
@@ -245,7 +337,6 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     if (!next) return setTitle(feature.title);
     if (next !== feature.title) void saveFeature({ title: next });
   };
-  const descriptionDirty = description.trim() !== (feature.description ?? "");
   const mergeTarget = others.find((f) => f.id === mergeInto) ?? null;
 
   async function handleConfirmMerge() {
@@ -255,6 +346,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     try {
       await api.mergeFeature(feature.id, mergeTarget.id);
       setConfirmMerge(false);
+      allowNavigationRef.current = true;
       navigate(`/projects/${projectId}/features/${mergeTarget.id}`, { state: { back: backUrl } });
     } catch (e) {
       if (!isAuthRedirect(e)) setMergeError((e as Error).message);
@@ -269,7 +361,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
         {back}
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
-            <span className="text-lg font-bold leading-tight text-emphasis">{totalDemand(feature)}</span>
+            <span className="text-lg font-bold leading-tight tabular-nums text-emphasis">{totalDemand(feature)}</span>
             <span className="text-xs text-muted">
               {feature.voteCount > 0 ? "demand" : feature.requestCount === 1 ? "request" : "requests"}
             </span>
@@ -294,9 +386,9 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {/* for admins, whom alone the API lets; still there for a published
-                feature, to take it back while the portal is off */}
-            {canAdmin(project.team.role) && (project.portalEnabled || feature.isPublic) && (
+            {/* Admins can publish or stage features before enabling the portal;
+                non-admin members see a read-only indicator on public features. */}
+            {canAdmin(project.team.role) ? (
               <Button
                 type="button"
                 size="sm"
@@ -306,8 +398,15 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 onClick={() => void saveFeature({ isPublic: !feature.isPublic })}
               >
                 {feature.isPublic ? <Globe /> : <Lock />}
-                {feature.isPublic ? "Public on portal" : "Private"}
+                {feature.isPublic ? (project.portalEnabled ? "Public on portal" : "Public (portal off)") : "Private"}
               </Button>
+            ) : (
+              feature.isPublic && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                  <Globe className="h-3.5 w-3.5" aria-hidden />
+                  {project.portalEnabled ? "Public" : "Public (portal off)"}
+                </span>
+              )
             )}
             <label className="flex items-center gap-2 text-xs text-muted">
               Status
@@ -326,13 +425,29 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
             </label>
           </div>
         </div>
+        {feature.isPublic && project.portalEnabled && (
+          <p className="mt-3 text-xs text-muted">
+            {feature.status === "declined" && !project.portalShowDeclined
+              ? "Marked public, but the public portal hides declined features."
+              : "Visible on the public portal. Edits to the title, description, or status appear publicly."}
+            {project.sendResolutionEmail && feature.status !== "shipped" && " Marking it Shipped emails voters."}
+          </p>
+        )}
         {feature.isPublic && !project.portalEnabled && (
           <p className="mt-3 text-xs text-muted">
-            Marked public, but the project's public portal is currently off. Enable it in{" "}
-            <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
-              Settings
-            </Link>
-            .
+            Marked public, but the project's public portal is currently off.
+            {canAdmin(project.team.role) ? (
+              <>
+                {" "}
+                Enable it in{" "}
+                <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
+                  Settings
+                </Link>
+                .
+              </>
+            ) : (
+              " A team admin can enable it in Settings."
+            )}
           </p>
         )}
 
@@ -414,6 +529,155 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
           )}
         </section>
 
+        {showPublicComments && (
+          <section className="mt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
+              <Eyebrow as="h2" className="flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+                Public comments · {comments.length}
+              </Eyebrow>
+              {!project.portalAllowComments && (
+                <span className="text-xs text-muted">
+                  Public comments are off in{" "}
+                  <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
+                    Settings
+                  </Link>
+                  .
+                </span>
+              )}
+            </div>
+            {commentsError && <StatusBanner className="mb-3 text-sm">{commentsError}</StatusBanner>}
+            <div className="space-y-4 rounded-xl bg-elevated p-4">
+              {comments.length === 0 ? (
+                <p className="py-2 text-center text-sm text-muted">
+                  No public comments yet. Replies posted here appear on the public portal when comments are enabled.
+                </p>
+              ) : (
+                <ul className="space-y-3">
+                  {comments
+                    .filter((c) => !c.parentCommentId)
+                    .map((parent) => {
+                      const replies = comments.filter((r) => r.parentCommentId === parent.id);
+                      const isAdmin = canAdmin(project.team.role);
+                      return (
+                        <li key={parent.id} className="space-y-2">
+                          <div className={parent.authorKind === "team" ? "rounded-lg bg-background p-3" : "py-1"}>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="font-bold text-emphasis">{parent.authorName}</span>
+                              {parent.authorKind === "team" && (
+                                <span className="rounded-md bg-brand px-1.5 py-0.5 text-xs font-bold text-on-brand">
+                                  Team
+                                </span>
+                              )}
+                              <span className="text-muted">· {timeAgo(parent.createdAt)}</span>
+                              <div className="ml-auto flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  disabled={commentBusy}
+                                  onClick={() => setReplyTo(parent)}
+                                  className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-60"
+                                >
+                                  Reply
+                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={commentBusy}
+                                    aria-label={`Delete comment by ${parent.authorName}`}
+                                    onClick={() => void handleDeleteComment(parent.id)}
+                                    className="inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-60"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                              {parent.body}
+                            </p>
+                          </div>
+                          {replies.length > 0 && (
+                            <ul className="ml-4 space-y-2 pl-3">
+                              {replies.map((reply) => (
+                                <li
+                                  key={reply.id}
+                                  className={reply.authorKind === "team" ? "rounded-lg bg-background p-3" : "py-1"}
+                                >
+                                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="font-bold text-emphasis">{reply.authorName}</span>
+                                    {reply.authorKind === "team" && (
+                                      <span className="rounded-md bg-brand px-1.5 py-0.5 text-xs font-bold text-on-brand">
+                                        Team
+                                      </span>
+                                    )}
+                                    <span className="text-muted">· {timeAgo(reply.createdAt)}</span>
+                                    {isAdmin && (
+                                      <button
+                                        type="button"
+                                        disabled={commentBusy}
+                                        aria-label={`Delete comment by ${reply.authorName}`}
+                                        onClick={() => void handleDeleteComment(reply.id)}
+                                        className="ml-auto inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-60"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                                    {reply.body}
+                                  </p>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+
+              <div className="space-y-2 pt-2">
+                {replyTo && (
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>Replying to {replyTo.authorName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTo(null)}
+                      className="rounded-sm text-emphasis underline underline-offset-4 focus-ring"
+                    >
+                      Cancel reply
+                    </button>
+                  </div>
+                )}
+                <textarea
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  maxLength={4000}
+                  rows={2}
+                  disabled={commentBusy}
+                  aria-label="Public team reply"
+                  placeholder={
+                    replyTo ? `Reply publicly to ${replyTo.authorName}…` : "Post a public team update or reply…"
+                  }
+                  className="w-full resize-y rounded-lg border border-default bg-background p-2.5 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={commentBusy || !commentBody.trim()}
+                    onClick={() => void handlePostComment()}
+                  >
+                    {replyTo ? "Post reply" : "Post team comment"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         <section className="mt-8 space-y-3 rounded-xl bg-elevated px-4 py-3.5">
           {others.length > 0 && (
             <form
@@ -482,6 +746,21 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
           setMergeError(null);
         }}
         onConfirm={() => void handleConfirmMerge()}
+      />
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        title="Discard unsaved description?"
+        description="Your edits to the feature description have not been saved. Leaving this page will discard them."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        tone="destructive"
+        busy={false}
+        onCancel={() => {
+          if (blocker.state === "blocked") blocker.reset();
+        }}
+        onConfirm={() => {
+          if (blocker.state === "blocked") blocker.proceed();
+        }}
       />
     </div>
   );

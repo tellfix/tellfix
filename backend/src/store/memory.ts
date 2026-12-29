@@ -5,12 +5,15 @@ import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
+  FeatureCommentRecord,
   FeatureRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FeatureVoteRecord,
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
+  IssueExportRecord,
   IssueFilter,
   IssuePage,
   IssueRecord,
@@ -18,9 +21,35 @@ import type {
   IssueSummaryRecord,
   ProjectRecord,
   ProjectTagRecord,
+  SavedViewRecord,
   SimilarityCandidate,
   Store,
 } from "./types.ts";
+
+function toIssueExportRecord(i: IssueRecord): IssueExportRecord {
+  return {
+    id: i.id,
+    projectId: i.projectId,
+    createdAt: new Date(i.createdAt),
+    status: i.status,
+    priority: i.priority,
+    statusChangedAt: i.statusChangedAt ? new Date(i.statusChangedAt) : null,
+    assigneeId: i.assigneeId,
+    kind: i.kind,
+    text: i.text,
+    crash: i.crash ? structuredClone(i.crash) : null,
+    consoleErrorCount: Array.isArray(i.metadata.consoleErrors) ? i.metadata.consoleErrors.length : 0,
+    metadata: {
+      url: i.metadata.url,
+      title: i.metadata.title,
+      ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+      ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+      ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
+      ...(i.metadata.userAgent !== undefined && { userAgent: i.metadata.userAgent }),
+      ...(i.metadata.viewport !== undefined && { viewport: structuredClone(i.metadata.viewport) }),
+    },
+  };
+}
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -44,8 +73,10 @@ export function createMemoryStore(): Store {
     externalCommentId: string;
     createdAt: Date;
   }> = [];
+  const savedViews: SavedViewRecord[] = [];
   const features: FeatureRecord[] = [];
   const featureVotes: FeatureVoteRecord[] = [];
+  const featureComments: FeatureCommentRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
@@ -117,6 +148,10 @@ export function createMemoryStore(): Store {
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
           nameCapture: input.nameCapture ?? false,
+          widgetColor: null,
+          widgetLauncherStyle: "circle",
+          widgetLauncherLabel: null,
+          widgetLogoKey: null,
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
           replyToEmail: input.replyToEmail ?? null,
@@ -126,6 +161,8 @@ export function createMemoryStore(): Store {
           portalEnabled: input.portalEnabled ?? false,
           portalSlug: normalizedSlug,
           portalShowDeclined: input.portalShowDeclined ?? false,
+          portalAllowSubmissions: input.portalAllowSubmissions ?? false,
+          portalAllowComments: input.portalAllowComments ?? false,
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -167,6 +204,10 @@ export function createMemoryStore(): Store {
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.widgetBrand !== undefined) row.widgetBrand = patch.widgetBrand;
+        if (patch.widgetColor !== undefined) row.widgetColor = patch.widgetColor;
+        if (patch.widgetLauncherStyle !== undefined) row.widgetLauncherStyle = patch.widgetLauncherStyle;
+        if (patch.widgetLauncherLabel !== undefined) row.widgetLauncherLabel = patch.widgetLauncherLabel;
+        if (patch.widgetLogoKey !== undefined) row.widgetLogoKey = patch.widgetLogoKey;
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
@@ -177,10 +218,20 @@ export function createMemoryStore(): Store {
         if (patch.portalEnabled !== undefined) row.portalEnabled = patch.portalEnabled;
         if (normalizedSlug !== undefined) row.portalSlug = normalizedSlug;
         if (patch.portalShowDeclined !== undefined) row.portalShowDeclined = patch.portalShowDeclined;
+        if (patch.portalAllowSubmissions !== undefined) row.portalAllowSubmissions = patch.portalAllowSubmissions;
+        if (patch.portalAllowComments !== undefined) row.portalAllowComments = patch.portalAllowComments;
         return copyProject(row);
       },
       async isEmailUnsubscribed(projectId, email) {
         return unsubscribes.has(unsubKey(projectId, email));
+      },
+      async listUnsubscribedEmails(projectId, emails) {
+        const result = new Set<string>();
+        for (const email of emails) {
+          const normalized = email.trim().toLowerCase();
+          if (unsubscribes.has(unsubKey(projectId, normalized))) result.add(normalized);
+        }
+        return result;
       },
       async unsubscribeEmail(projectId, email) {
         unsubscribes.add(unsubKey(projectId, email));
@@ -205,8 +256,10 @@ export function createMemoryStore(): Store {
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
         remove(issueCommentLinks, (l) => deletedIssueIds.has(l.issueId));
+        remove(savedViews, (v) => v.projectId === id);
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         remove(featureVotes, (v) => v.projectId === id);
+        remove(featureComments, (c) => c.projectId === id);
         remove(features, (f) => f.projectId === id);
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
         for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
@@ -254,6 +307,9 @@ export function createMemoryStore(): Store {
           }),
         );
       },
+      async listExportRows(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(toIssueExportRecord);
+      },
       async listFeatureRequests(projectId, { featureId, since, limit, after }) {
         return pageIssues(projectId, { featureId, since, limit, after }).map(
           (i): FeatureRequestRecord => ({
@@ -270,6 +326,16 @@ export function createMemoryStore(): Store {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId) {
+        const recipients: FeatureRecipientRecord[] = [];
+        for (const issue of pageIssues(projectId, { featureId })) {
+          const email = issue.metadata.identity?.email;
+          if (typeof email === "string") {
+            recipients.push({ id: issue.id, email });
+          }
+        }
+        return recipients;
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const matches = memoryFilter({ status, kind, since });
@@ -327,6 +393,11 @@ export function createMemoryStore(): Store {
         if (ids.length === 0) return [];
         const wanted = new Set(ids);
         return issues.filter((i) => wanted.has(i.id)).map(copyIssue);
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        const wanted = new Set(ids);
+        return issues.filter((i) => wanted.has(i.id)).map(toIssueExportRecord);
       },
       async findByIdempotencyKey(projectId, once) {
         return earlier(projectId, once);
@@ -752,6 +823,69 @@ export function createMemoryStore(): Store {
         }
         return map;
       },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        const allowedTeams = new Set(teamIds ?? []);
+        return savedViews
+          .filter((v) => {
+            if (v.projectId !== projectId) return false;
+            if (projectId !== null) {
+              return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
+            }
+            if (v.visibility === "personal") return v.createdBy === userId;
+            return v.teamId !== null && allowedTeams.has(v.teamId);
+          })
+          .sort(
+            (a, b) =>
+              Number(b.pinned) - Number(a.pinned) ||
+              a.name.localeCompare(b.name) ||
+              a.createdAt.getTime() - b.createdAt.getTime() ||
+              a.id.localeCompare(b.id),
+          )
+          .map(copySavedView);
+      },
+      async getSavedView(id) {
+        const row = savedViews.find((v) => v.id === id);
+        return row ? copySavedView(row) : null;
+      },
+      async countSavedViews({ projectId, userId, teamId }) {
+        return savedViews.filter((v) => {
+          if (v.projectId !== projectId) return false;
+          if (projectId !== null) {
+            return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
+          }
+          if (v.visibility === "personal") return v.createdBy === userId;
+          return teamId !== null && v.teamId === teamId;
+        }).length;
+      },
+      async createSavedView(input) {
+        const now = new Date();
+        const row: SavedViewRecord = {
+          ...input,
+          filters: structuredClone(input.filters),
+          id: crypto.randomUUID(),
+          createdAt: now,
+          updatedAt: now,
+        };
+        savedViews.push(row);
+        return copySavedView(row);
+      },
+      async updateSavedView(id, patch) {
+        const row = savedViews.find((v) => v.id === id);
+        if (!row) return null;
+        if (patch.name !== undefined) row.name = patch.name;
+        if (patch.visibility !== undefined) row.visibility = patch.visibility;
+        if (patch.teamId !== undefined) row.teamId = patch.teamId;
+        if (patch.pinned !== undefined) row.pinned = patch.pinned;
+        if (patch.filters !== undefined) row.filters = structuredClone(patch.filters);
+        row.updatedAt = new Date();
+        return copySavedView(row);
+      },
+      async deleteSavedView(id) {
+        const idx = savedViews.findIndex((v) => v.id === id);
+        if (idx === -1) return false;
+        savedViews.splice(idx, 1);
+        return true;
+      },
     },
 
     features: {
@@ -773,6 +907,7 @@ export function createMemoryStore(): Store {
               ...copyFeature(f),
               requestCount: matchingIssues(projectId, { featureId: f.id, since }).length,
               voteCount: votes.length,
+              commentCount: featureComments.filter((c) => c.featureId === f.id).length,
               voted: Boolean(voterHash && votes.some((v) => v.voterHash === voterHash)),
             };
           });
@@ -863,6 +998,7 @@ export function createMemoryStore(): Store {
       async delete(id) {
         remove(features, (f) => f.id === id);
         remove(featureVotes, (v) => v.featureId === id);
+        remove(featureComments, (c) => c.featureId === id);
         for (const issue of issues) {
           if (issue.featureId === id) issue.featureId = null;
         }
@@ -876,6 +1012,7 @@ export function createMemoryStore(): Store {
         const voters = new Set(featureVotes.filter((v) => v.featureId === intoId).map((v) => v.voterHash));
         remove(featureVotes, (v) => v.featureId === fromId && voters.has(v.voterHash));
         for (const vote of featureVotes) if (vote.featureId === fromId) vote.featureId = intoId;
+        for (const comment of featureComments) if (comment.featureId === fromId) comment.featureId = intoId;
         remove(features, (f) => f.id === fromId);
         into.updatedAt = new Date();
       },
@@ -895,6 +1032,42 @@ export function createMemoryStore(): Store {
         for (const issue of issues) {
           if (wanted.has(issue.id)) issue.featureId = featureId;
         }
+      },
+      async listComments(featureId) {
+        return featureComments
+          .filter((c) => c.featureId === featureId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map(copyFeatureComment);
+      },
+      async getComment(id) {
+        return maybe(
+          featureComments.find((c) => c.id === id),
+          copyFeatureComment,
+        );
+      },
+      async createComment(input) {
+        const now = new Date();
+        const row: FeatureCommentRecord = {
+          id: crypto.randomUUID(),
+          featureId: input.featureId,
+          projectId: input.projectId,
+          authorId: input.authorId,
+          guestName: input.guestName ?? null,
+          guestEmail: input.guestEmail ?? null,
+          parentCommentId: input.parentCommentId,
+          body: input.body,
+          createdAt: now,
+          updatedAt: now,
+        };
+        featureComments.push(row);
+        return copyFeatureComment(row);
+      },
+      async deleteComment(id) {
+        const idx = featureComments.findIndex((c) => c.id === id);
+        if (idx === -1) return false;
+        featureComments.splice(idx, 1);
+        remove(featureComments, (c) => c.parentCommentId === id);
+        return true;
       },
     },
   };
@@ -953,6 +1126,15 @@ function copyComment(row: IssueCommentRecord): IssueCommentRecord {
   };
 }
 
+function copySavedView(row: SavedViewRecord): SavedViewRecord {
+  return {
+    ...row,
+    filters: structuredClone(row.filters),
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
 function copyFeature(row: FeatureRecord): FeatureRecord {
   return {
     ...row,
@@ -966,6 +1148,14 @@ function copyFeatureVote(row: FeatureVoteRecord): FeatureVoteRecord {
     ...row,
     shippedEmailSentAt: row.shippedEmailSentAt ? new Date(row.shippedEmailSentAt) : null,
     createdAt: new Date(row.createdAt),
+  };
+}
+
+function copyFeatureComment(row: FeatureCommentRecord): FeatureCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

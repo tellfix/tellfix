@@ -7,6 +7,8 @@ import { v, type Infer, type Validator } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+export const widgetLauncherStyle = v.union(v.literal("circle"), v.literal("pill"), v.literal("tab"));
+
 export const componentInfo = v.object({
   stack: v.array(v.string()),
   source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),
@@ -192,9 +194,9 @@ export const provider = v.union(
   v.literal("clickup"),
   v.literal("trello"),
   v.literal("asana"),
+  v.literal("notion"),
   v.literal("zendesk"),
   v.literal("intercom"),
-  v.literal("notion"),
   v.literal("monday"),
   v.literal("basecamp"),
   v.literal("wrike"),
@@ -278,7 +280,12 @@ export const jiraConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   syncComments: v.optional(v.boolean()),
 });
-export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
+export const slackConfig = v.object({
+  channel: named,
+  featureChannel: v.optional(named),
+  interactiveActions: v.optional(v.boolean()),
+  threadUpdates: v.optional(v.boolean()),
+});
 const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
 export const linearConfig = v.object({
   team: v.object({ id: v.string(), name: v.string(), key: v.string() }),
@@ -518,6 +525,13 @@ export const featureFields = {
   description: nullable(v.string()),
   status: featureStatus,
   isPublic: v.optional(v.boolean()),
+  // Kept up to date by features.toggleVote and features.merge so listing and
+  // counting votes never scans featureVotes. Absent on features from before
+  // migrations:featureVoteCounts.
+  voteCount: v.optional(v.number()),
+  // Kept up to date by features.createComment, deleteComment and merge, so the
+  // public portal never reads every comment to count them. Absent means none.
+  commentCount: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
