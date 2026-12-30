@@ -46,6 +46,7 @@ import {
   ingestKeys,
   integrationConnections,
   issueCommentLinks,
+  issueCommentSyncs,
   issueComments,
   issueEvents,
   issues,
@@ -88,6 +89,7 @@ import {
   type WebhookAutoPause,
 } from "./webhook-health.ts";
 import type {
+  CommentSyncRecord,
   DestinationRecord,
   FeatureRecipientRecord,
   FeatureRequestRecord,
@@ -766,6 +768,7 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.name !== undefined && { name: patch.name }),
               ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
               ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
+              ...(patch.widgetTargeting !== undefined && { widgetTargeting: patch.widgetTargeting }),
               ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
               ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
               ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
@@ -1657,6 +1660,61 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return Boolean(existing);
+      },
+      async claimCommentSync({ commentId, destinationId, provider, staleBefore }) {
+        const updatedAt = new Date();
+        const key = { commentId, destinationId, provider };
+        const target = [issueCommentSyncs.commentId, issueCommentSyncs.destinationId];
+        const [link] = await db
+          .select({ commentId: issueCommentLinks.commentId })
+          .from(issueCommentLinks)
+          .where(and(eq(issueCommentLinks.commentId, commentId), eq(issueCommentLinks.destinationId, destinationId)))
+          .limit(1);
+        if (link) {
+          const synced = { status: "synced" as const, error: null, errorCode: null, updatedAt };
+          await db
+            .insert(issueCommentSyncs)
+            .values({ ...key, ...synced })
+            .onConflictDoUpdate({ target, set: synced });
+          return false;
+        }
+        // One statement, so of two claims at once only one gets a row back.
+        const pending = { status: "pending" as const, error: null, errorCode: null, updatedAt };
+        const claimed = await db
+          .insert(issueCommentSyncs)
+          .values({ ...key, ...pending })
+          .onConflictDoUpdate({
+            target,
+            set: { ...pending, attempts: sql`${issueCommentSyncs.attempts} + 1` },
+            setWhere: or(
+              eq(issueCommentSyncs.status, "failed"),
+              and(eq(issueCommentSyncs.status, "pending"), lt(issueCommentSyncs.updatedAt, staleBefore)),
+            ),
+          })
+          .returning({ commentId: issueCommentSyncs.commentId });
+        return claimed.length > 0;
+      },
+      async finishCommentSync({ commentId, destinationId, status, error, errorCode = null }) {
+        await db
+          .update(issueCommentSyncs)
+          .set({ status, error, errorCode, updatedAt: new Date() })
+          .where(and(eq(issueCommentSyncs.commentId, commentId), eq(issueCommentSyncs.destinationId, destinationId)));
+      },
+      async listCommentSyncs(commentIds) {
+        const unique = [...new Set(commentIds)];
+        const out = new Map<string, CommentSyncRecord[]>();
+        if (unique.length === 0) return out;
+        const rows = await db
+          .select()
+          .from(issueCommentSyncs)
+          .where(inArray(issueCommentSyncs.commentId, unique))
+          .orderBy(asc(issueCommentSyncs.destinationId));
+        for (const row of rows) {
+          const list = out.get(row.commentId) ?? [];
+          list.push(row);
+          out.set(row.commentId, list);
+        }
+        return out;
       },
       async updateComment(id, body, mentionedUserIds) {
         return db.transaction(async (tx) => {

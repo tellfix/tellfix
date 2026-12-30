@@ -99,7 +99,9 @@ each visitor's next page load; a report is checked the moment it is sent.
   project's widget remembers that (a `tellfix:link-only:<projectKey>` flag in
   local storage, nothing about the visitor), so on its later page loads the
   launcher waits for the answer (up to 4 seconds) instead of appearing and
-  then disappearing. A yes clears the flag.
+  then disappearing. A project with widget targeting rules sets the same
+  flag, since they may hide the launcher on the page. A yes without rules
+  clears it.
 - **Fails open.** If the check can't be made (network error, an older
   self-hosted backend without review links), the widget shows. A link-only
   project still refuses reports without a working link, because `/ingest`

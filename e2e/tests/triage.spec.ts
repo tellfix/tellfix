@@ -163,6 +163,20 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await ada.say("closes it as a duplicate (closing always asks why)");
     await page.getByRole("button", { name: "Open", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Duplicate" }).click();
+    const picker = page.getByRole("dialog", { name: "Merge into report" });
+    await ada.say("is asked which report it duplicates, and can type to find it at once");
+    await expect(picker.getByLabel("Search reports")).toBeFocused();
+    await page.keyboard.type("csv");
+    await expect(picker.getByRole("listitem")).toHaveCount(1);
+    await expect(picker.getByRole("listitem")).toContainText("Export to CSV times out");
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(page.getByRole("button", { name: "Open", exact: true })).toBeFocused();
+    await ada.say("closes it without naming one");
+    await page.keyboard.press("s");
+    await page.getByRole("menuitemradio", { name: "Duplicate" }).click();
+    await picker.getByRole("button", { name: "Close without linking" }).click();
+    await expect(picker).toBeHidden();
     await expect(page.getByRole("button", { name: "Closed" })).toBeVisible();
     await expect(page.getByText("Duplicate", { exact: true })).toBeVisible();
 
