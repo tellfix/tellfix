@@ -6,6 +6,7 @@ import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
+  CommentSyncRecord,
   FeatureCommentRecord,
   FeatureRecord,
   FeatureRecipientRecord,
@@ -74,6 +75,7 @@ export function createMemoryStore(): Store {
     externalCommentId: string;
     createdAt: Date;
   }> = [];
+  const issueCommentSyncs: CommentSyncRecord[] = [];
   const savedViews: SavedViewRecord[] = [];
   const features: FeatureRecord[] = [];
   const featureVotes: FeatureVoteRecord[] = [];
@@ -145,6 +147,7 @@ export function createMemoryStore(): Store {
           ...input,
           allowedOrigins: [...input.allowedOrigins],
           allowedApps: [...(input.allowedApps ?? [])],
+          widgetTargeting: input.widgetTargeting ? structuredClone(input.widgetTargeting) : null,
           sentryOrg: null,
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
@@ -201,6 +204,9 @@ export function createMemoryStore(): Store {
         if (patch.name !== undefined) row.name = patch.name;
         if (patch.allowedOrigins !== undefined) row.allowedOrigins = [...patch.allowedOrigins];
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
+        if (patch.widgetTargeting !== undefined) {
+          row.widgetTargeting = patch.widgetTargeting ? structuredClone(patch.widgetTargeting) : null;
+        }
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
@@ -255,8 +261,10 @@ export function createMemoryStore(): Store {
         remove(issues, (i) => i.projectId === id);
         remove(projectTags, (t) => t.projectId === id);
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
+        const deletedCommentIds = new Set(issueComments.filter((c) => deletedIssueIds.has(c.issueId)).map((c) => c.id));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
         remove(issueCommentLinks, (l) => deletedIssueIds.has(l.issueId));
+        remove(issueCommentSyncs, (s) => deletedCommentIds.has(s.commentId));
         remove(savedViews, (v) => v.projectId === id);
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         remove(featureVotes, (v) => v.projectId === id);
@@ -821,6 +829,44 @@ export function createMemoryStore(): Store {
             l.provider === provider && l.destinationId === destinationId && l.externalCommentId === externalCommentId,
         );
       },
+      async claimCommentSync({ commentId, destinationId, provider, staleBefore }) {
+        const linked = issueCommentLinks.some((l) => l.commentId === commentId && l.destinationId === destinationId);
+        const existing = issueCommentSyncs.find((s) => s.commentId === commentId && s.destinationId === destinationId);
+        const updatedAt = new Date();
+        if (linked) {
+          const synced = { status: "synced" as const, error: null, errorCode: null, updatedAt };
+          if (existing) Object.assign(existing, synced);
+          else issueCommentSyncs.push({ commentId, destinationId, provider, attempts: 1, ...synced });
+          return false;
+        }
+        const pending = { status: "pending" as const, error: null, errorCode: null, updatedAt };
+        if (!existing) {
+          issueCommentSyncs.push({ commentId, destinationId, provider, attempts: 1, ...pending });
+          return true;
+        }
+        if (existing.status === "synced") return false;
+        if (existing.status === "pending" && existing.updatedAt >= staleBefore) return false;
+        Object.assign(existing, pending, { attempts: existing.attempts + 1 });
+        return true;
+      },
+      async finishCommentSync({ commentId, destinationId, status, error, errorCode = null }) {
+        const existing = issueCommentSyncs.find((s) => s.commentId === commentId && s.destinationId === destinationId);
+        if (existing) Object.assign(existing, { status, error, errorCode, updatedAt: new Date() });
+      },
+      async listCommentSyncs(commentIds) {
+        const wanted = new Set(commentIds);
+        const out = new Map<string, CommentSyncRecord[]>();
+        for (const row of issueCommentSyncs) {
+          if (!wanted.has(row.commentId)) continue;
+          const list = out.get(row.commentId) ?? [];
+          list.push({ ...row, updatedAt: new Date(row.updatedAt) });
+          out.set(row.commentId, list);
+        }
+        for (const list of out.values()) {
+          list.sort((a, b) => a.destinationId.localeCompare(b.destinationId));
+        }
+        return out;
+      },
       async updateComment(id, body, mentionedUserIds) {
         const row = issueComments.find((c) => c.id === id);
         if (!row) return null;
@@ -842,6 +888,7 @@ export function createMemoryStore(): Store {
         for (const l of issueCommentLinks) {
           if (l.commentId !== null && removedIds.has(l.commentId)) l.commentId = null;
         }
+        remove(issueCommentSyncs, (s) => removedIds.has(s.commentId));
         return true;
       },
       async setCommentResolved(id, resolved, actorId) {
@@ -1134,6 +1181,7 @@ function copyProject(row: ProjectRecord): ProjectRecord {
     ...row,
     allowedOrigins: [...row.allowedOrigins],
     allowedApps: [...row.allowedApps],
+    widgetTargeting: row.widgetTargeting ? structuredClone(row.widgetTargeting) : null,
     teamAlertEmails: [...row.teamAlertEmails],
   };
 }

@@ -1,9 +1,10 @@
-import { act, createElement, createRef } from "react";
+import { act, createElement, createRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { IntegrationConnection } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  Checkbox,
   DESTINATION_SELECT_CLASS,
   DestinationHeading,
   DestinationSettingsFooter,
@@ -28,6 +29,10 @@ function render(node: ReturnType<typeof createElement>) {
   roots.push(root);
   act(() => root.render(node));
   return host;
+}
+
+function checkboxElement(props: Omit<Parameters<typeof Checkbox>[0], "children">, label: string) {
+  return createElement(Checkbox, props as unknown as Parameters<typeof Checkbox>[0], label);
 }
 
 describe("DestinationControls primitives", () => {
@@ -176,6 +181,118 @@ describe("DestinationControls primitives", () => {
       }),
     );
     expect(stale.textContent).toBe("");
+  });
+
+  it("renders Checkbox without a description as only its label, with no aria-describedby", () => {
+    for (const description of [undefined, null, false, ""]) {
+      const host = render(
+        checkboxElement({ checked: false, onChange: vi.fn(), disabled: false, description }, "Send every new report"),
+      );
+      expect(host.querySelector("label")?.textContent).toBe("Send every new report");
+      expect(host.querySelector("p")).toBeNull();
+      const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      expect(input?.hasAttribute("aria-describedby")).toBe(false);
+    }
+  });
+
+  it("links Checkbox description via aria-describedby while keeping the label concise", () => {
+    const onChange = vi.fn();
+    const host = render(
+      checkboxElement(
+        {
+          checked: true,
+          onChange,
+          disabled: false,
+          description: "Existing Linear connections must reconnect to grant comment permission.",
+        },
+        "Sync comments both ways",
+      ),
+    );
+
+    const wrapper = host.firstElementChild;
+    expect(wrapper?.tagName).toBe("DIV");
+
+    const label = host.querySelector("label");
+    expect(label?.textContent).toBe("Sync comments both ways");
+
+    const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const describedBy = input?.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+
+    const paragraph = host.querySelector("p");
+    expect(paragraph?.id).toBe(describedBy);
+    expect(paragraph?.className).toBe("mt-0.5 pl-6 text-xs text-muted");
+    expect(paragraph?.textContent).toBe("Existing Linear connections must reconnect to grant comment permission.");
+    expect(label?.contains(paragraph ?? null)).toBe(false);
+
+    act(() => input?.click());
+    expect(onChange).toHaveBeenCalledWith(false);
+  });
+
+  it("forwards descriptionClassName and removes aria-describedby when conditional description hides", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        checkboxElement(
+          {
+            checked: true,
+            onChange: vi.fn(),
+            disabled: false,
+            description: "Webhook setup failed. Save again to retry.",
+            descriptionClassName: "mt-2 text-xs text-error",
+          },
+          "Mark tasks and reports done, and not done, on both sides",
+        ),
+      ),
+    );
+
+    const inputWithError = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const errorId = inputWithError?.getAttribute("aria-describedby");
+    expect(errorId).toBeTruthy();
+    const errorParagraph = errorId ? document.getElementById(errorId) : null;
+    expect(errorParagraph?.className).toBe("mt-2 text-xs text-error");
+    expect(errorParagraph?.textContent).toBe("Webhook setup failed. Save again to retry.");
+
+    act(() =>
+      root.render(
+        checkboxElement(
+          {
+            checked: false,
+            onChange: vi.fn(),
+            disabled: false,
+            description: undefined,
+            descriptionClassName: "mt-2 text-xs text-error",
+          },
+          "Mark tasks and reports done, and not done, on both sides",
+        ),
+      ),
+    );
+
+    expect(host.querySelector("p")).toBeNull();
+    expect(host.querySelector('input[type="checkbox"]')?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("keeps the same focused input when toggling shows or hides the description", () => {
+    function Toggle() {
+      const [on, setOn] = useState(true);
+      return checkboxElement(
+        { checked: on, onChange: setOn, disabled: false, description: on ? "Saving adds a webhook." : undefined },
+        "Move tasks and reports to done, and back, on both sides",
+      );
+    }
+    const host = render(createElement(Toggle));
+    const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    input?.focus();
+
+    for (const shown of [false, true]) {
+      act(() => input?.click());
+      expect(host.querySelector("p") !== null).toBe(shown);
+      expect(host.querySelector('input[type="checkbox"]')).toBe(input);
+      expect(document.activeElement).toBe(input);
+    }
   });
 
   it("renders DestinationHeading with expected label and styling", () => {

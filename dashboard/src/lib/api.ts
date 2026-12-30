@@ -100,6 +100,7 @@ import type {
   UpdateSavedViewInput,
   WebhookEndpoint,
   WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
@@ -469,6 +470,7 @@ export const api = {
       portalShowDeclined?: boolean;
       portalAllowSubmissions?: boolean;
       portalAllowComments?: boolean;
+      widgetTargeting?: WidgetTargeting | null;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
@@ -555,6 +557,11 @@ export const api = {
     req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/resolve`, {
       method: "POST",
       body: JSON.stringify({ resolved }),
+    }),
+  retryIssueCommentSync: (issueId: string, commentId: string, destinationId?: string) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/retry-sync`, {
+      method: "POST",
+      body: JSON.stringify(destinationId ? { destinationId } : {}),
     }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>

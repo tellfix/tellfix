@@ -5,6 +5,8 @@ import type {
   AppInfo,
   BillingPeriod,
   CapturedMetadata,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
@@ -38,6 +40,7 @@ import type {
   TeamRole,
   TranscriptStatus,
   WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -141,6 +144,9 @@ export interface ProjectRecord {
   /** Bundle IDs and package names whose reports ingest takes; empty allows
    *  any app. */
   allowedApps: string[];
+  /** Client-side widget visibility rules (URL paths, devices, user segments).
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug, for links to a report's Sentry ids.
    *  Null when unset. */
   sentryOrg: string | null;
@@ -213,6 +219,7 @@ type NewProject = Omit<
   | "id"
   | "createdAt"
   | "allowedApps"
+  | "widgetTargeting"
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
@@ -239,6 +246,7 @@ type NewProject = Omit<
   | "installBlockedAt"
 > & {
   allowedApps?: string[];
+  widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   sendReceiptEmail?: boolean;
@@ -687,6 +695,8 @@ interface ProjectStore {
       name?: string;
       allowedOrigins?: string[];
       allowedApps?: string[];
+      /** null clears all targeting rules. */
+      widgetTargeting?: WidgetTargeting | null;
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
@@ -1587,6 +1597,18 @@ export interface IssueCommentRecord {
   updatedAt: Date;
 }
 
+/** Per-destination outbound sync state for a public comment. */
+export interface CommentSyncRecord {
+  commentId: string;
+  destinationId: string;
+  provider: IntegrationProvider;
+  status: CommentSyncStatus;
+  error: string | null;
+  errorCode: CommentSyncErrorCode | null;
+  attempts: number;
+  updatedAt: Date;
+}
+
 /** A named personal or team saved report filter view. */
 export interface SavedViewRecord {
   id: string;
@@ -1672,6 +1694,27 @@ interface CollaborationStore {
   }): Promise<boolean>;
   /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
   hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
+  /** Atomically takes the right to post a comment to a destination, marking it
+   *  `pending` and counting the attempt. False when it must not be posted:
+   *  already synced, already linked to a comment there (which marks it
+   *  `synced`), or `pending` since `staleBefore` or later, so another push has it. */
+  claimCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    provider: IntegrationProvider;
+    staleBefore: Date;
+  }): Promise<boolean>;
+  /** Records how a claimed sync ended. Does nothing when the comment or the
+   *  destination was deleted meanwhile. */
+  finishCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    status: Exclude<CommentSyncStatus, "pending">;
+    error: string | null;
+    errorCode?: CommentSyncErrorCode | null;
+  }): Promise<void>;
+  /** Batch-fetch outbound sync states for a list of comment IDs (no N+1). */
+  listCommentSyncs(commentIds: readonly string[]): Promise<Map<string, CommentSyncRecord[]>>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */

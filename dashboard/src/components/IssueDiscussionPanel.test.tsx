@@ -1,7 +1,7 @@
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, ProjectDestination, TeamMember } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { ConfirmProvider } from "./ConfirmProvider";
@@ -1125,6 +1125,196 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(updateComment).toHaveBeenCalledWith(ISSUE.id, REPLY_COMMENT.id, { body: "Updated reply body" });
     expect(editReplyArea()).toBeNull();
     expect(host.textContent).toContain("Updated reply body");
+  });
+});
+
+describe("IssueDiscussionPanel outbound comment sync failures", () => {
+  it("shows inline failure notices with Reconnect link and Retry button on root comments and replies", async () => {
+    const failedRoot: IssueComment = {
+      ...ROOT_COMMENT,
+      id: "c_pub_root",
+      visibility: "public",
+      body: "Deployed fix to staging",
+      outboundSyncs: [
+        {
+          destinationId: "dest-lin",
+          provider: "linear",
+          status: "failed",
+          error: "Reconnect Linear to grant comment access",
+          errorCode: "needs_reauth",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:00:00.000Z",
+        },
+      ],
+    };
+    const failedReply: IssueComment = {
+      ...REPLY_COMMENT,
+      id: "c_pub_reply",
+      parentCommentId: failedRoot.id,
+      visibility: "public",
+      body: "Also verified on Safari",
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "failed",
+          error: "GitHub returned 502",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:05:00.000Z",
+        },
+      ],
+    };
+
+    const retryMock = vi.spyOn(api, "retryIssueCommentSync").mockResolvedValue({
+      ...failedReply,
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "synced",
+          attempts: 2,
+          updatedAt: "2026-07-01T11:06:00.000Z",
+        },
+      ],
+    });
+    const onSyncRetried = vi.fn();
+
+    function Harness() {
+      const [comments, setComments] = useState<IssueComment[]>([failedRoot, failedReply]);
+      return (
+        <ConfirmProvider>
+          <IssueDiscussionPanel
+            issue={ISSUE}
+            comments={comments}
+            events={[]}
+            members={MEMBERS}
+            currentUserId="u1"
+            teamAdmin
+            collaborationOn
+            onCommentsChange={setComments}
+            onSyncRetried={onSyncRetried}
+          />
+        </ConfirmProvider>
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<Harness />));
+
+    // Root comment shows Linear failure + Reconnect Linear link
+    expect(host.textContent).toContain("Failed to sync to Linear: Reconnect Linear to grant comment access");
+    const reconnect = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Reconnect Linear");
+    expect(reconnect?.getAttribute("href")).toBe(`/projects/${ISSUE.projectId}/settings?tab=destinations`);
+
+    // Reply shows GitHub failure without Reconnect link
+    expect(host.textContent).toContain("Failed to sync to GitHub: GitHub returned 502");
+    expect([...host.querySelectorAll("a")].some((a) => a.textContent?.includes("Reconnect GitHub"))).toBe(false);
+
+    // Clicking Retry on the GitHub reply calls retryIssueCommentSync and clears the error
+    const ghRetry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry syncing comment to GitHub"]')!;
+    expect(ghRetry).not.toBeNull();
+    await act(async () => {
+      ghRetry.click();
+    });
+    await flush();
+
+    expect(retryMock).toHaveBeenCalledWith(ISSUE.id, failedReply.id, "dest-gh");
+    expect(onSyncRetried).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("Failed to sync to GitHub");
+    expect(host.textContent).toContain("Failed to sync to Linear");
+  });
+
+  const FAILED: IssueComment = {
+    ...SAMPLE_COMMENT,
+    visibility: "public",
+    outboundSyncs: [
+      {
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "failed",
+        error: "GitHub returned 502",
+        attempts: 1,
+        updatedAt: "2026-07-01T11:05:00.000Z",
+      },
+    ],
+  };
+  const syncedAgain: IssueComment = {
+    ...FAILED,
+    outboundSyncs: [
+      {
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "synced",
+        attempts: 2,
+        updatedAt: "2026-07-01T11:06:00.000Z",
+      },
+    ],
+  };
+
+  function mountFailed(destinations: ProjectDestination[] = []) {
+    const added: { comment?: (comment: IssueComment) => void } = {};
+    function Harness() {
+      const [comments, setComments] = useState<IssueComment[]>([FAILED]);
+      useEffect(() => {
+        added.comment = (comment) => setComments((prev) => [...prev, comment]);
+      }, []);
+      return (
+        <ConfirmProvider>
+          <IssueDiscussionPanel
+            issue={ISSUE}
+            comments={comments}
+            events={[]}
+            members={MEMBERS}
+            currentUserId="u1"
+            teamAdmin
+            collaborationOn
+            destinations={destinations}
+            onCommentsChange={setComments}
+          />
+        </ConfirmProvider>
+      );
+    }
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<Harness />));
+    const retry = () => host.querySelector<HTMLButtonElement>('button[aria-label="Retry syncing comment to GitHub"]');
+    return { host, retry, addComment: (comment: IssueComment) => act(() => added.comment!(comment)) };
+  }
+
+  it("keeps a comment that arrived while a retry was out, and moves focus off the button that goes", async () => {
+    let answer: (comment: IssueComment) => void = () => {};
+    vi.spyOn(api, "retryIssueCommentSync").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { host, retry, addComment } = mountFailed();
+    act(() => {
+      retry()!.focus();
+      retry()!.click();
+    });
+    addComment({ ...SAMPLE_COMMENT, id: "c-later", body: "Posted while it retried" });
+    retry()!.blur(); // a browser drops focus from a disabled button; jsdom doesn't
+    await act(async () => answer(syncedAgain));
+    await flush();
+
+    expect(retry()).toBeNull();
+    expect(host.textContent).toContain("Posted while it retried");
+    expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  });
+
+  it("offers no retry once comment sync is off for the destination", () => {
+    const destination = (syncComments: boolean): ProjectDestination => ({
+      id: "dest-gh",
+      projectId: "p1",
+      connectionId: "c-gh",
+      provider: "github",
+      connectionStatus: "active",
+      config: { owner: "acme", repo: "web", labels: [], syncComments },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(mountFailed([destination(true)]).retry()).not.toBeNull();
+    expect(mountFailed([destination(false)]).retry()).toBeNull();
   });
 });
 

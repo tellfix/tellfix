@@ -39,10 +39,13 @@ import type {
 } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
+import { useConfirm } from "../components/confirm-context";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
+import { MergeReportDialog } from "../components/MergeReportDialog";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
 import { SaveViewPopover, type SaveViewFormValues } from "../components/SaveViewPopover";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
@@ -765,6 +768,7 @@ export function Reports() {
   } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
+  const confirm = useConfirm();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
@@ -814,6 +818,8 @@ export function Reports() {
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [bulkMergeError, setBulkMergeError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<"listed" | "ticked" | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
@@ -1934,11 +1940,25 @@ export function Reports() {
   // project isn't empty any more, and the import has to stay on screen.
   if (project && onboardingImportProjectId === project.id && canAdmin(project.team.role)) {
     const close = () => {
+      setImporting(false);
       setOnboardingImportProjectId(null);
       retryAll();
     };
+    const handleBackToSetup = async () => {
+      if (importing) {
+        const leave = await confirm({
+          title: "Stop the import and leave?",
+          description: "Reports already imported stay. To import the rest later, upload the same file again.",
+          confirmLabel: "Stop and leave",
+          cancelLabel: "Keep importing",
+          tone: "neutral",
+        });
+        if (!leave) return;
+      }
+      close();
+    };
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
@@ -1947,7 +1967,7 @@ export function Reports() {
                 Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
               </p>
             </div>
-            <Button type="button" variant="secondary" size="sm" disabled={importing} onClick={close}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void handleBackToSetup()}>
               Back to setup
             </Button>
           </header>
@@ -1955,6 +1975,7 @@ export function Reports() {
             key={`onboarding-import:${project.id}`}
             projectId={project.id}
             admin
+            featuresEnabled={featuresOn}
             onRunningChange={setImporting}
             onImported={(added) => {
               forgetIssueLists();
@@ -2041,7 +2062,7 @@ export function Reports() {
     };
 
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">
@@ -2059,6 +2080,7 @@ export function Reports() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <Link
@@ -2135,8 +2157,8 @@ export function Reports() {
     );
   }
 
-  async function applyBulk(patch: IssueTriagePatch) {
-    if (bulk.busy || ticked.length === 0) return;
+  async function applyBulk(patch: IssueTriagePatch): Promise<string | null> {
+    if (bulk.busy || ticked.length === 0) return null;
     const applyScope = scope;
     const targetIds = [...ticked];
     const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
@@ -2196,10 +2218,15 @@ export function Reports() {
     }
     if (error !== undefined) {
       showUpdated();
-      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(error) ? null : (error as Error).message });
-      return;
+      const errMsg = isAuthRedirect(error) ? null : (error as Error).message;
+      setBulk({ scope: applyScope, busy: false, error: errMsg });
+      return errMsg;
     }
     for (const id of targetIds) forgetIssue(id);
+    if (typeof patch.duplicateOf === "string") {
+      forgetIssue(patch.duplicateOf);
+      forgetIssueLists();
+    }
     showUpdated();
     anchorRef.current = null;
     setTicks({ scope: applyScope, ids: new Set() });
@@ -2230,13 +2257,32 @@ export function Reports() {
         }
       } finally {
         undoing = false;
+        if (typeof patch.duplicateOf === "string") {
+          forgetIssue(patch.duplicateOf);
+          forgetIssueLists();
+        }
         announceRestored(restored, new Map([...updated].map(([id, item]) => [id, item.status])));
       }
     };
     toast(describeBulkPatch(targetIds.length, patch), {
       action: { label: "Undo", onClick: () => void undo() },
     });
+    return null;
   }
+
+  const mergeProjectId = (() => {
+    if (project) return project.id;
+    if (ticked.length === 0) return null;
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    let common: string | null = null;
+    for (const id of ticked) {
+      const pid = issueById.get(id)?.projectId;
+      if (!pid) return null;
+      if (common === null) common = pid;
+      else if (common !== pid) return null;
+    }
+    return common;
+  })();
 
   const canDeleteTicked = (() => {
     if (!triageOn || ticked.length === 0) return false;
@@ -2378,7 +2424,7 @@ export function Reports() {
   const hasActiveFilters = isNarrowed || sort !== "newest";
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-3">
@@ -2903,9 +2949,9 @@ export function Reports() {
             </>
           )}
           {nothingListed && (
-            <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
-              <p className="text-sm text-muted">
-                {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
+            <EmptyFilteredState
+              message={
+                !project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                   ? "No projects ticked - pick some in the Projects filter."
                   : query.trim()
                     ? hasOtherFilters
@@ -2913,14 +2959,10 @@ export function Reports() {
                       : `No reports match "${query.trim()}".`
                     : activeTab === "inbox" && !hasOtherFilters
                       ? "Inbox zero. New reports land here until someone triages them."
-                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
-              </p>
-              {hasActiveFilters && (
-                <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
+                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`
+              }
+              onReset={hasActiveFilters ? resetFilters : undefined}
+            />
           )}
           {visible && hasMore && (
             <div className="flex flex-col items-center gap-2 pt-4">
@@ -2960,6 +3002,14 @@ export function Reports() {
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onPickDuplicate={
+            mergeProjectId
+              ? () => {
+                  setBulkMergeError(null);
+                  setMergeOpen(true);
+                }
+              : undefined
+          }
           onExport={() => void exportReports("ticked")}
           exporting={exporting === "ticked"}
           exportDisabled={exporting !== null}
@@ -2974,6 +3024,42 @@ export function Reports() {
           onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
+        />
+      )}
+      {mergeProjectId && (
+        <MergeReportDialog
+          open={mergeOpen}
+          projectId={mergeProjectId}
+          excludeIds={ticked}
+          sourceCount={ticked.length}
+          busy={bulk.busy}
+          error={bulkMergeError}
+          onCancel={() => {
+            setMergeOpen(false);
+            setBulkMergeError(null);
+          }}
+          onMerge={(target) => {
+            setBulkMergeError(null);
+            void applyBulk({ duplicateOf: target.id }).then((err) => {
+              if (err) {
+                setBulkMergeError(err);
+              } else {
+                setMergeOpen(false);
+                setBulkMergeError(null);
+              }
+            });
+          }}
+          onCloseWithoutLinking={() => {
+            setBulkMergeError(null);
+            void applyBulk({ status: "closed", closeReason: "duplicate" }).then((err) => {
+              if (err) {
+                setBulkMergeError(err);
+              } else {
+                setMergeOpen(false);
+                setBulkMergeError(null);
+              }
+            });
+          }}
         />
       )}
       <ConfirmDialog

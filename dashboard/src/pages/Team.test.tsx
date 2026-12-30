@@ -94,7 +94,7 @@ const EXISTING_INVITE: TeamInvite = {
   email: "pending@acme.io",
   role: "member",
   url: "https://app.tellfix.test/invite/inv-existing",
-  expiresAt: "2026-12-30T00:00:00.000Z",
+  expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
   createdAt: "2026-12-19T00:00:00.000Z",
 };
 
