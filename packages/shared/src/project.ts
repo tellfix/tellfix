@@ -14,6 +14,35 @@ export type WidgetTheme = "dark" | "light" | "system";
 /** Whether the widget asks unauthenticated visitors for an email address. */
 export type EmailCaptureMode = "off" | "optional" | "required";
 
+/** Device classes supported by dashboard widget targeting rules. */
+export type WidgetTargetingDevice = "desktop" | "tablet" | "mobile";
+
+/** Comparison operators supported by user-segment targeting rules. */
+export type WidgetTargetingSegmentOperator = "equals" | "not_equals" | "contains";
+
+/** A single user-segment condition matched against `setFields()` labels and values. */
+export interface WidgetTargetingSegmentRule {
+  field: string;
+  operator: WidgetTargetingSegmentOperator;
+  value: string;
+}
+
+/** Client-side visibility rules for the floating launcher and page shortcuts.
+ *  Absent or empty fields mean no restriction on that dimension. */
+export interface WidgetTargeting {
+  /** URL path globs (`*`, `**`) where the widget may show; empty means all paths. */
+  includePaths?: string[];
+  /** URL path globs (`*`, `**`) where the widget is always hidden (overrides include). */
+  excludePaths?: string[];
+  /** Allowed viewport device classes; empty or all three means all devices. */
+  devices?: WidgetTargetingDevice[];
+  /** User-segment rules (AND-ed) matched against fields passed via `setFields()`. */
+  segments?: WidgetTargetingSegmentRule[];
+}
+
+/** Floating launcher button shape. */
+export type WidgetLauncherStyle = "circle" | "pill" | "tab";
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -25,6 +54,9 @@ export interface Project {
    *  app's ID is a string in the report, and anyone with the key can send
    *  any value. */
   allowedApps: string[];
+  /** Client-side widget visibility rules for URL paths, devices, and user segments.
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug (`acme` in acme.sentry.io), for links
    *  from a report to its Sentry event, replay and trace. Set in Settings, or
    *  by connecting Sentry. */
@@ -39,6 +71,14 @@ export interface Project {
    *  the plain text names the customer's brand. */
   widgetBrand?: string | null;
   widgetBranding?: "powered-by" | "removable" | "white-label";
+  /** Brand accent color as 6-digit #RRGGBB hex; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape: icon-only circle, rounded pill, or edge side-tab. */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (up to 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Signed public URL for the uploaded chooser logo; null when unset. */
+  widgetLogoUrl?: string | null;
   /** Absent when the team has unrestricted history. */
   historyMonths?: number;
   /** Send an automated confirmation email to reporters who supply an email. */
@@ -62,6 +102,10 @@ export interface Project {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. Default `false`. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. Default `false`. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. Default `false`. */
+  portalAllowComments: boolean;
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601

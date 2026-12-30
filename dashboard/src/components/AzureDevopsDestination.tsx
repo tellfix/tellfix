@@ -68,8 +68,13 @@ export function AzureDevopsDestination({
       reauthMessage={(label) =>
         `Azure DevOps rejected the token for ${label}: it expired or was revoked. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
       }
-      renderTokenForm={({ connection, onConnected }) => (
-        <TokenForm teamId={teamId} organization={connection?.label} onConnected={onConnected} />
+      renderTokenForm={({ connection, onConnected, onBusyChange }) => (
+        <TokenForm
+          teamId={teamId}
+          organization={connection?.label}
+          onConnected={onConnected}
+          onBusyChange={onBusyChange}
+        />
       )}
       renderSettings={(props) => (
         <WorkItemSettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
@@ -82,11 +87,14 @@ function TokenForm({
   teamId,
   organization: knownOrganization,
   onConnected,
+  onBusyChange,
 }: {
   teamId: string;
   /** Set when reconnecting: the token is for this organization. */
   organization?: string;
   onConnected: () => void;
+  /** Told while a token is being checked, so the card can hold its Cancel. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [organization, setOrganization] = useState(
     knownOrganization ? `https://dev.azure.com/${knownOrganization}` : "",
@@ -98,6 +106,7 @@ function TokenForm({
   async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await api.connectAzureDevops(teamId, organization, token);
@@ -106,6 +115,7 @@ function TokenForm({
       if (isAuthRedirect(err)) return;
       setError((err as Error).message);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 

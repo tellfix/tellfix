@@ -171,6 +171,17 @@ describe("tellfixTransport and review links", () => {
     ).toBe(false);
   });
 
+  it("holds the launcher back on the next page load of a project with targeting rules", async () => {
+    const load = () => tellfixTransport({ endpoint: "https://api.test/ingest", projectKey: "pk_targeted" });
+    stubBackend({ show: true, review: "none", targeting: { excludePaths: ["/checkout/**"] } });
+    await load().access?.();
+    expect(load().holdForAccess?.()).toBe(true);
+    // The rules are gone: it shows at once again.
+    stubBackend({ show: true, review: "none" });
+    await load().access?.();
+    expect(load().holdForAccess?.()).toBe(false);
+  });
+
   it("shows the widget when the backend can't be asked, or doesn't know the question", async () => {
     for (const answer of [new TypeError("offline"), 404, 500, { nothing: true }]) {
       stubBackend(answer);

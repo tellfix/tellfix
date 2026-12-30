@@ -1,6 +1,7 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
   ApiTokenKind,
+  AppInfo,
   BillingPeriod,
   CapturedMetadata,
   CommentVisibility,
@@ -13,6 +14,7 @@ import type {
   EmailCaptureMode,
   FeatureRequestMetadata,
   FeatureStatus,
+  Identity,
   Importance,
   InstallSignalOutcome,
   IntegrationProvider,
@@ -27,9 +29,14 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  ReportPlatform,
+  SavedViewFilters,
+  SavedViewVisibility,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
+  WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -133,6 +140,9 @@ export interface ProjectRecord {
   /** Bundle IDs and package names whose reports ingest takes; empty allows
    *  any app. */
   allowedApps: string[];
+  /** Client-side widget visibility rules (URL paths, devices, user segments).
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug, for links to a report's Sentry ids.
    *  Null when unset. */
   sentryOrg: string | null;
@@ -146,6 +156,14 @@ export interface ProjectRecord {
   nameCapture: boolean;
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** 6-digit #RRGGBB accent color; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape; default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (max 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Storage key for the uploaded chooser logo; null when unset. */
+  widgetLogoKey?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -166,6 +184,10 @@ export interface ProjectRecord {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. */
+  portalAllowComments: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -193,10 +215,15 @@ type NewProject = Omit<
   | "id"
   | "createdAt"
   | "allowedApps"
+  | "widgetTargeting"
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetColor"
+  | "widgetLauncherStyle"
+  | "widgetLauncherLabel"
+  | "widgetLogoKey"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -207,12 +234,15 @@ type NewProject = Omit<
   | "portalEnabled"
   | "portalSlug"
   | "portalShowDeclined"
+  | "portalAllowSubmissions"
+  | "portalAllowComments"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
   | "installBlockedAt"
 > & {
   allowedApps?: string[];
+  widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   sendReceiptEmail?: boolean;
@@ -224,6 +254,8 @@ type NewProject = Omit<
   portalEnabled?: boolean;
   portalSlug?: string | null;
   portalShowDeclined?: boolean;
+  portalAllowSubmissions?: boolean;
+  portalAllowComments?: boolean;
 };
 
 export interface IssueRecord {
@@ -303,6 +335,37 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Lean metadata projected for CSV export (`IssueStore.listExportRows`, `IssueStore.getExportRowsByIds`).
+ *  Omits heavy diagnostic arrays (`console`, `requests`, `actions`, `slowInteractions`, `sentry`, `consoleErrors`)
+ *  and environment fields not written to CSV. */
+export interface IssueExportMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  app?: AppInfo;
+  userAgent?: string;
+  viewport?: CapturedMetadata["viewport"];
+}
+
+/** Projected row returned by `IssueStore.listExportRows` and `IssueStore.getExportRowsByIds`.
+ *  Contains only the fields read by CSV export and `issueTitle`, omitting embeddings,
+ *  transcripts, region, and full diagnostic metadata blobs. */
+export interface IssueExportRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueExportMetadata;
 }
 
 /** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
@@ -425,6 +488,19 @@ export interface FeatureVoteRecord {
 }
 
 export type FeatureVoteAction = "toggle" | "vote" | "unvote";
+
+export interface FeatureCommentRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
+  parentCommentId: string | null;
+  body: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface ConnectionRecord {
   id: string;
@@ -615,11 +691,17 @@ interface ProjectStore {
       name?: string;
       allowedOrigins?: string[];
       allowedApps?: string[];
+      /** null clears all targeting rules. */
+      widgetTargeting?: WidgetTargeting | null;
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
+      widgetLogoKey?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */
@@ -632,6 +714,8 @@ interface ProjectStore {
       /** null clears it. */
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
@@ -737,6 +821,9 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean fields needed for CSV export. */
+  listExportRows(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueExportRecord[]>;
   /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
    *  projecting only the lean columns and JSONB subfields shown on a feature
    *  detail page. */
@@ -766,6 +853,9 @@ export interface IssueStore {
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
+  /** Same lookup semantics as `getMany`, but projects only the lean fields
+   *  needed for CSV export. */
+  getExportRowsByIds(ids: readonly string[]): Promise<IssueExportRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
   /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
@@ -893,13 +983,13 @@ export interface FeatureStore {
     since?: number,
   ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
   /** Public features for a project, newest first, with requestCount (of the
-   *  requests since `since`, as in `listForProject`), voteCount, and whether
-   *  `voterHash` currently has an active vote. */
+   *  requests since `since`, as in `listForProject`), voteCount, commentCount,
+   *  and whether `voterHash` currently has an active vote. */
   listPublicForProject(
     projectId: string,
     voterHash?: string | null,
     since?: number,
-  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; commentCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
   /** Number of public votes currently recorded for a feature. */
   countVotes(featureId: string): Promise<number>;
@@ -948,6 +1038,20 @@ export interface FeatureStore {
    *  notices when at least one of the requests does, so the caller checks the
    *  requests first, as for `attach`. */
   attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
+  /** Public comments on a feature, oldest first. */
+  listComments(featureId: string): Promise<FeatureCommentRecord[]>;
+  getComment(id: string): Promise<FeatureCommentRecord | null>;
+  createComment(input: {
+    featureId: string;
+    projectId: string;
+    authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
+    parentCommentId: string | null;
+    body: string;
+  }): Promise<FeatureCommentRecord>;
+  /** Deletes a comment and any direct replies. Returns false if not found. */
+  deleteComment(id: string): Promise<boolean>;
 }
 
 interface ConnectionProjectRef {
@@ -1483,6 +1587,20 @@ export interface IssueCommentRecord {
   updatedAt: Date;
 }
 
+/** A named personal or team saved report filter view. */
+export interface SavedViewRecord {
+  id: string;
+  projectId: string | null;
+  teamId: string | null;
+  createdBy: string;
+  name: string;
+  visibility: SavedViewVisibility;
+  pinned: boolean;
+  filters: SavedViewFilters;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** Normalized project tags, issue tag links, and one-level threaded comments
  *  with @mentions. */
 interface CollaborationStore {
@@ -1562,6 +1680,36 @@ interface CollaborationStore {
   setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
   /** Batch-fetch count of unresolved root threads for a list of issues. */
   unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+
+  /** Lists saved views visible to `userId` in a project scope or All-projects scope (`projectId: null`). */
+  listSavedViews(scope: {
+    projectId: string | null;
+    userId: string;
+    teamIds?: readonly string[];
+  }): Promise<SavedViewRecord[]>;
+  getSavedView(id: string): Promise<SavedViewRecord | null>;
+  /** Counts saved views in a scope for enforcing the per-scope cap. */
+  countSavedViews(scope: { projectId: string | null; userId: string; teamId: string | null }): Promise<number>;
+  createSavedView(input: {
+    projectId: string | null;
+    teamId: string | null;
+    createdBy: string;
+    name: string;
+    visibility: SavedViewVisibility;
+    pinned: boolean;
+    filters: SavedViewFilters;
+  }): Promise<SavedViewRecord>;
+  updateSavedView(
+    id: string,
+    patch: {
+      name?: string;
+      visibility?: SavedViewVisibility;
+      teamId?: string | null;
+      pinned?: boolean;
+      filters?: SavedViewFilters;
+    },
+  ): Promise<SavedViewRecord | null>;
+  deleteSavedView(id: string): Promise<boolean>;
 }
 
 /** The parts a store may leave out. Each is all or nothing, and the backend
