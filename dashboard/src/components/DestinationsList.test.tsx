@@ -251,7 +251,7 @@ describe("DestinationsList unconfigured card dismissal", () => {
     await flush();
     const card = await waitFor(() => group(name));
     if (open) {
-      // the card's body is loaded lazily, after the card itself
+      // The card's code loads on first use: until then the group is a placeholder.
       const openButton = await waitFor(() => findButton(open, card));
       await act(async () => openButton.click());
     }
