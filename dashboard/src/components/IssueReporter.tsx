@@ -97,8 +97,7 @@ export function ReporterCard({
                 <dt className="truncate text-xs text-muted" title={tile.label}>
                   {tile.label}
                 </dt>
-                {/* truncate-ok: TileValue has the title */}
-                <dd className="mt-0.5 truncate text-xs">
+                <dd className="mt-0.5 text-xs">
                   <TileValue field={tile} />
                 </dd>
               </div>
@@ -175,7 +174,7 @@ function TileValue({ field }: { field: ReportField }) {
   const href = fieldHref(field);
   if (!href) {
     return (
-      <span className="text-emphasis" title={field.value}>
+      <span className="block truncate text-emphasis" title={field.value}>
         {field.value}
       </span>
     );
@@ -185,7 +184,8 @@ function TileValue({ field }: { field: ReportField }) {
       href={href}
       title={field.value}
       {...(field.type === "url" && { target: "_blank", rel: "noreferrer" })}
-      className="text-emphasis underline underline-offset-4"
+      // truncates itself: a truncating parent would clip its focus ring
+      className="block w-fit max-w-full truncate text-emphasis underline underline-offset-4"
     >
       {field.value}
     </a>

@@ -2320,7 +2320,9 @@ describe("Reports", () => {
       "p1",
       expect.objectContaining({ assigneeId: "u1", tagId: "tag1", unresolved: true }),
     );
-  }, 15_000);
+    // Slow: 250 rows drawn four times, about 3s alone and over the default 5s
+    // on a busy machine. Cut off, it breaks the tests after it.
+  }, 30_000);
 
   it("sends exactly 1 request per visible project in all-projects view with sort=priority on a multi-page dataset", async () => {
     const p1Issues = Array.from({ length: 150 }, (_, i) =>
