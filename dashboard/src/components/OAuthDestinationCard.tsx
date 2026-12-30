@@ -60,9 +60,9 @@ type OAuthEmptyProps =
       connectLabel: string;
     };
 
-type OAuthReauthProps =
+type OAuthReauthProps<P extends InstallProvider> =
   | {
-      reauthMessage: (label: string) => ReactNode;
+      reauthMessage: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
       reauthLabel: string;
       reauthIcon?: ReactNode;
       onReconnect?: (connection: IntegrationConnection) => void;
@@ -93,7 +93,7 @@ type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   showStatusBadge?: boolean;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
 } & OAuthEmptyProps &
-  OAuthReauthProps;
+  OAuthReauthProps<P>;
 
 /** Shared outer card and connection shell for OAuth-backed destination cards. */
 export function OAuthDestinationCard<P extends InstallProvider, N>({
@@ -252,7 +252,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel: string;
   showAdd: boolean;
   showStatusBadge: boolean;
-  reauthMessage?: (label: string) => ReactNode;
+  reauthMessage?: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
   reauthLabel?: string;
   reauthIcon?: ReactNode;
   onReconnect?: (connection: IntegrationConnection) => void;
@@ -332,7 +332,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
       <InertDimmedSection inactive={confirmAction === "disconnect"}>
         {rejected && connection && reauthMessage ? (
           <div className="space-y-3">
-            <p className="text-sm text-error">{reauthMessage(connection.label)}</p>
+            <p className="text-sm text-error">{reauthMessage(connection.label, saved)}</p>
             <div className="flex justify-end">
               <Button
                 type="button"
