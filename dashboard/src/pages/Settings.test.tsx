@@ -620,6 +620,7 @@ describe("Settings page", () => {
     expect([...(nav?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim())).toEqual([
       "General",
       "Install",
+      "Automations",
       "Destinations",
       "Tools",
     ]);
@@ -687,6 +688,7 @@ describe("Settings page", () => {
     expect([...(nav?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim())).toEqual([
       "General",
       "Install",
+      "Automations",
       "Tools",
     ]);
 

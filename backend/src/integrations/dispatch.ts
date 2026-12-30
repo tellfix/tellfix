@@ -52,6 +52,9 @@ export async function deliverIssue(
     scheduled?: boolean;
     provider?: IntegrationProvider;
     destinationId?: string;
+    /** Optional rule-resolved destination allowlist for automatic delivery.
+     *  An empty array suppresses automatic delivery; ignored when `force` is true. */
+    allowedDestinationIds?: readonly string[];
     now?: () => Date;
   } = {},
 ): Promise<DeliveryRecord[]> {
@@ -68,10 +71,13 @@ export async function deliverIssue(
   try {
     const issue = await store.issues.get(issueId);
     if (!issue) return [];
+    const allowed = !force && opts.allowedDestinationIds !== undefined ? new Set(opts.allowedDestinationIds) : null;
+    if (allowed && allowed.size === 0) return [];
     targets = (await integrations.deliveryTargets(issue.projectId, { includePaused: force })).filter(
       ({ destination: d }) =>
         (!opts.provider || d.provider === opts.provider) &&
         (!opts.destinationId || d.id === opts.destinationId) &&
+        (!allowed || allowed.has(d.id)) &&
         takesNewReports(d),
     );
     if (targets.length === 0) return [];
