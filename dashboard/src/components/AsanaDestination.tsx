@@ -10,6 +10,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { AsanaMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -131,7 +132,7 @@ function TaskSettings(props: OAuthSettingsRenderProps<"asana">) {
     saveDestination(config);
   }
 
-  if (workspaces.error) return <p className="text-xs text-error">{workspaces.error}</p>;
+  if (workspaces.error) return <StatusBanner className="text-xs">{workspaces.error}</StatusBanner>;
   if (!workspaces.data) return <Loading />;
   if (workspaces.data.length === 0) {
     return (

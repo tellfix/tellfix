@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { FAKE_SLACK_URL } from "../env.ts";
+import { API_URL, DASHBOARD_URL, FAKE_SLACK_URL } from "../env.ts";
 import { person, signIn } from "./people.ts";
 import { sendReport } from "./report.ts";
 import { seed } from "./seed.ts";
@@ -8,7 +8,8 @@ import { seed } from "./seed.ts";
 // Slack end to end, against the local fake (backend/scripts/fake-slack.ts): a
 // Customer adds the app to a workspace on Slack's own screen, picks a
 // channel, and a report sent the way a host app sends it is posted there.
-// Removing the app in Slack takes the connection away again.
+// Someone in Slack triages it from the message, and a change in Tellfix shows
+// there. Removing the app in Slack takes the connection away again.
 
 test("a report from the app is posted in the Slack channel the Customer picked", async ({
   browser,
@@ -55,6 +56,8 @@ test("a report from the app is posted in the Slack channel the Customer picked",
     await page.getByRole("option", { name: "#bugs" }).click();
     await card.getByRole("combobox", { name: "Feature requests channel" }).click();
     await page.getByRole("option", { name: "#feature-requests" }).click();
+    await card.getByRole("checkbox", { name: /Interactive triage controls/ }).check();
+    await expect(card.getByRole("checkbox", { name: /Post thread updates/ })).toBeChecked();
     await card.getByRole("button", { name: "Send reports to #bugs" }).click();
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Channel", exact: true })).toHaveText("#bugs");
@@ -107,6 +110,34 @@ test("a report from the app is posted in the Slack channel the Customer picked",
     // Typed text stayed text: nothing became a mention.
     await expect(message.getByText("<!channel>")).toBeVisible();
     await expect(message.locator("mark.mention")).toHaveCount(0);
+  });
+
+  await test.step("triage from the Slack message", async () => {
+    const message = page.locator("article.linked");
+    const href = page.url();
+    // Tellfix updates the message after it answers the click.
+    const shows = (text: string) =>
+      expect(async () => {
+        await page.goto(href);
+        await expect(message.getByText(text)).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 15_000 });
+
+    await ada.say("a teammate closes it from Slack, with a reason");
+    await expect(message.getByText("Status: New · Priority: None · Assignee: Unassigned")).toBeVisible();
+    await message.getByRole("combobox", { name: "Status" }).selectOption({ label: "Closed (Can't reproduce)" });
+    await shows("maya changed Status from New to Closed (Can't reproduce) via Slack.");
+    await expect(message.getByText("Status: Closed (Can't reproduce) · Priority: None")).toBeVisible();
+    await expect(message.getByRole("combobox", { name: "Status" })).toHaveValue("closed:not_reproducible");
+
+    await ada.say("changes the priority in Tellfix, and the Slack message follows");
+    const patched = await page.request.patch(`${API_URL}/api/issues/${issueId}`, {
+      headers: { origin: DASHBOARD_URL },
+      data: { priority: "high" },
+    });
+    expect(patched.status()).toBe(200);
+    expect(await patched.json()).toMatchObject({ status: "closed", closeReason: "not_reproducible" });
+    await shows("Ada Lovelace updated Priority to High in Tellfix.");
+    await expect(message.getByText("Priority: High")).toBeVisible();
   });
 
   await test.step("removing the app in Slack disconnects it", async () => {

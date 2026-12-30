@@ -10,6 +10,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { NotionMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -182,7 +183,7 @@ function PageSettings(props: OAuthSettingsRenderProps<"notion">) {
     saveDestination(config);
   }
 
-  if (sources.error) return <p className="text-xs text-error">{sources.error}</p>;
+  if (sources.error) return <StatusBanner className="text-xs">{sources.error}</StatusBanner>;
   if (!sources.data) return <Loading />;
   if (sources.data.length === 0) {
     return (

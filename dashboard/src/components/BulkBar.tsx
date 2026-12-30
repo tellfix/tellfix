@@ -24,6 +24,7 @@ export function BulkBar({
   members,
   tags,
   onApply,
+  onPickDuplicate,
   onExport,
   exporting = false,
   exportDisabled = false,
@@ -41,6 +42,8 @@ export function BulkBar({
   members?: readonly TeamMember[];
   tags?: readonly ProjectTag[];
   onApply: (patch: IssueTriagePatch) => void;
+  /** Opens the canonical target picker when closing selected reports as Duplicate. */
+  onPickDuplicate?: () => void;
   /** Export only the selected reports as CSV. */
   onExport?: () => void;
   exporting?: boolean;
@@ -103,7 +106,13 @@ export function BulkBar({
           </button>
         )}
         <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto sm:flex-nowrap">
-          <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
+          <StatusMenu
+            label="Set status"
+            onChange={onApply}
+            onPickDuplicate={onPickDuplicate}
+            disabled={busy || !open}
+            shortcut="s"
+          />
           <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
           {members && members.length > 0 && (
             <AssigneeMenu label="Assign" members={members} onChange={onApply} disabled={busy || !open} shortcut="u" />

@@ -158,7 +158,7 @@ export function TestReportLink({
 }) {
   if (!sent || sent.draft !== draftKey) return null;
   return (
-    <p className="text-xs text-default">
+    <StatusBanner variant="status" className="text-xs">
       {prefix}{" "}
       <a
         href={sent.url}
@@ -169,7 +169,7 @@ export function TestReportLink({
         {linkText} <ExternalLink className="h-3 w-3" />
       </a>
       {suffix}
-    </p>
+    </StatusBanner>
   );
 }
 
