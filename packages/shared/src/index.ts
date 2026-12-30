@@ -18,6 +18,7 @@ export type * from "./shares.ts";
 export type * from "./import.ts";
 export type * from "./shortcuts.ts";
 export type * from "./analytics.ts";
+export type * from "./triage-rules.ts";
 export type * from "./widget-locale.ts";
 
 export { ISSUE_KINDS } from "./feedback.ts";

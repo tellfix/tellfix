@@ -179,8 +179,13 @@ export const tagsForIssues = serverQuery({
 });
 
 export const setIssueTags = serverMutation({
-  args: { issueId: v.string(), tagIds: v.array(v.string()), actorId: nullable(v.string()) },
-  handler: async (ctx, { issueId, tagIds, actorId }) => {
+  args: {
+    issueId: v.string(),
+    tagIds: v.array(v.string()),
+    actorId: nullable(v.string()),
+    ruleName: v.optional(nullable(v.string())),
+  },
+  handler: async (ctx, { issueId, tagIds, actorId, ruleName }) => {
     const unique = [...new Set(tagIds)];
     const getTag = createTagLookup(ctx.db);
     const existingLinks = await ctx.db
@@ -207,7 +212,12 @@ export const setIssueTags = serverMutation({
       await ctx.db.insert("issueTags", { issueId: link.issueId, tagId: link.tagId, createdAt: now });
     }
     if (plan.event) {
-      await ctx.db.insert("issueEvents", { id: crypto.randomUUID(), ...plan.event, createdAt: now });
+      await ctx.db.insert("issueEvents", {
+        id: crypto.randomUUID(),
+        ...plan.event,
+        ...(ruleName != null && { ruleName }),
+        createdAt: now,
+      });
     }
     return plan.afterTags;
   },
