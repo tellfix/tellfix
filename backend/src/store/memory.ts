@@ -144,6 +144,7 @@ export function createMemoryStore(): Store {
           ...input,
           allowedOrigins: [...input.allowedOrigins],
           allowedApps: [...(input.allowedApps ?? [])],
+          widgetTargeting: input.widgetTargeting ? structuredClone(input.widgetTargeting) : null,
           sentryOrg: null,
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
@@ -200,6 +201,9 @@ export function createMemoryStore(): Store {
         if (patch.name !== undefined) row.name = patch.name;
         if (patch.allowedOrigins !== undefined) row.allowedOrigins = [...patch.allowedOrigins];
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
+        if (patch.widgetTargeting !== undefined) {
+          row.widgetTargeting = patch.widgetTargeting ? structuredClone(patch.widgetTargeting) : null;
+        }
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
@@ -1096,6 +1100,7 @@ function copyProject(row: ProjectRecord): ProjectRecord {
     ...row,
     allowedOrigins: [...row.allowedOrigins],
     allowedApps: [...row.allowedApps],
+    widgetTargeting: row.widgetTargeting ? structuredClone(row.widgetTargeting) : null,
     teamAlertEmails: [...row.teamAlertEmails],
   };
 }

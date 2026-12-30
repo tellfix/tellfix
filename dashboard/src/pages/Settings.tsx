@@ -10,6 +10,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
+import { WidgetTargetingEditor } from "../components/WidgetTargetingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
@@ -355,6 +356,22 @@ export function Settings() {
             </SettingsSection>
           )}
 
+          <SettingsSection
+            label="Widget targeting"
+            hint={
+              admin
+                ? "Control which URL paths, devices, and user segments see the floating widget."
+                : "Control which URL paths, devices, and user segments see the floating widget. Team admins change settings."
+            }
+          >
+            <WidgetTargetingEditor
+              key={`targeting:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
+
           {/* Hidden, like the install tabs, until an SDK can send an app
               report; shown anyway once a project has apps listed (set
               through the API), so a filter is never out of sight. */}
@@ -423,7 +440,7 @@ export function Settings() {
               }
             >
               <PortalSettingsEditor
-                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                key={`portal:${project.id}`}
                 project={project}
                 admin={admin}
                 onChange={setProject}
@@ -454,6 +471,7 @@ export function Settings() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <button

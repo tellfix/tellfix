@@ -427,28 +427,42 @@ describe("Features status filter URL persistence", () => {
 });
 
 describe("Features and the public portal", () => {
-  it("shows nothing of the portal while it is off, even with a slug saved", async () => {
+  it("lets admins stage public features and links to Settings while the portal is off, with no live portal link", async () => {
+    const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalSlug: "web-app" });
     expect(host.textContent).toContain("Dark mode");
-    expect(host.textContent).not.toMatch(/Private|Public/);
     expect(host.querySelector('a[href^="/p/"]')).toBeNull();
+    expect(host.querySelector('a[href="/projects/p1/settings"]')?.textContent).toContain("Portal settings");
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent).toBe("Private");
+    await act(async () => toggle?.click());
+    expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    expect(
+      host.querySelector('button[aria-label="Public (portal off): hide Dark mode from portal"]')?.textContent,
+    ).toBe("Public (portal off)");
   });
 
   it("links to the portal and publishes a feature from its row while it is on", async () => {
     const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalEnabled: true, portalSlug: "web-app" });
     expect(host.querySelector('a[href="/p/web-app/features"]')).not.toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
-    expect(toggle?.textContent).toBe("Private");
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent?.trim()).toBe("Private");
+    expect(toggle?.getAttribute("aria-label")?.startsWith(toggle.textContent?.trim() ?? "")).toBe(true);
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
     // the row says so from the answer, without reading the board again
-    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    const publicToggle = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Public: hide Dark mode from portal"]',
+    );
+    expect(publicToggle?.textContent?.trim()).toBe("Public");
+    expect(publicToggle?.getAttribute("aria-label")?.startsWith(publicToggle.textContent?.trim() ?? "")).toBe(true);
     expect(api.listFeatures).toHaveBeenCalledTimes(1);
     expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
-  it("offers publishing to admins and owners only, on the list and on the feature", async () => {
+  it("offers publishing toggles to admins and owners only, and shows read-only Public status to members", async () => {
     for (const role of ["owner", "admin", "member"] as const) {
       const project = {
         ...PROJECT,
@@ -462,11 +476,20 @@ describe("Features and the public portal", () => {
           expect(host.querySelector("h1")).not.toBeNull();
           const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent));
           expect(toggles, `${role} ${path}`).toHaveLength(role === "member" ? 0 : 1);
+          if (role === "member" && isPublic) {
+            expect(host.textContent).toContain("Public");
+          }
           unmount();
           host.remove();
         }
       }
     }
+  });
+
+  it("hides the Portal settings link from non-admin members when the portal is off", async () => {
+    const memberProject = { ...PROJECT, team: { ...PROJECT.team, role: "member" as const } };
+    const host = await board(memberProject, { feature: { ...FEATURE, isPublic: false } });
+    expect(host.querySelector('a[href="/projects/p1/settings"]')).toBeNull();
   });
 });
 

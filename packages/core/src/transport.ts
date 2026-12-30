@@ -7,8 +7,9 @@ import type {
   Region,
   WidgetAccess,
 } from "@tellfix/shared";
-import { forgetReviewToken, rememberLinkOnly, rememberedLinkOnly, takeReviewToken } from "./review.ts";
+import { forgetReviewToken, rememberHold, rememberedHold, takeReviewToken } from "./review.ts";
 import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
+import { parseWidgetTargeting } from "./targeting.ts";
 import { untracked } from "./trail.ts";
 
 /** A finished report, as handed to a `Transport`. Core does not know about
@@ -135,10 +136,11 @@ export function tellfixTransport({
   let reviewToken = reviewLinks ? takeReviewToken() : null;
   // One check per page load: the next one asks again.
   let checked: Promise<WidgetAccess> | null = null;
-  // A project that hid the widget last time is likely link-only still: its
-  // launcher waits for this page load's answer instead of flashing up. Every
-  // other project's shows at once, as it did before review links.
-  const hold = reviewLinks && rememberedLinkOnly(projectKey);
+  // A project that hid the widget last time is likely link-only still, and one
+  // with targeting rules may hide it on this page: the launcher waits for this
+  // page load's answer instead of flashing up. Every other project's shows at
+  // once, as it did before review links.
+  const hold = reviewLinks && rememberedHold(projectKey);
 
   return {
     async send(report, signal) {
@@ -247,7 +249,7 @@ function checkAccess(
   });
   const asked = askAccess(endpoint, projectKey, reviewToken, credentials).then((answer) => {
     // Only an answer from the backend is remembered, not a failure to get one.
-    if (answer) rememberLinkOnly(projectKey, !answer.show);
+    if (answer) rememberHold(projectKey, !answer.show || answer.targeting !== undefined);
     return answer ?? SHOW_WIDGET;
   });
   return Promise.race([asked, late]).finally(() => clearTimeout(timer));
@@ -282,6 +284,7 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const targeting = parseWidgetTargeting(answer.targeting);
     const widgetColor =
       typeof answer.widgetColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(answer.widgetColor)
         ? answer.widgetColor
@@ -305,6 +308,7 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(targeting && { targeting }),
       ...(widgetColor && { widgetColor }),
       ...(widgetLauncherStyle && { widgetLauncherStyle }),
       ...(widgetLauncherLabel && { widgetLauncherLabel }),

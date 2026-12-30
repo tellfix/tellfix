@@ -380,6 +380,7 @@ export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string |
     key: row.key,
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps,
+    ...(row.widgetTargeting && { widgetTargeting: row.widgetTargeting }),
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,

@@ -76,6 +76,48 @@ describe("TriageControls screen-reader helpers", () => {
     const custom = render(createElement(PriorityIcon, { priority: "high", srLabel: "Priority: High" }));
     expect(custom.querySelector(".sr-only")?.textContent).toBe("Priority: High");
   });
+
+  it("calls onPickDuplicate when Duplicate is chosen in StatusMenu and onChange for other close reasons", async () => {
+    const onChange = vi.fn();
+    // what a dialog opened here would find, and give the focus back to
+    const found: { menu: Element | null; focused: Element | null }[] = [];
+    const onPickDuplicate = vi.fn(() => {
+      const menu = document.querySelector('[role="menu"]');
+      queueMicrotask(() => found.push({ menu, focused: document.activeElement }));
+    });
+    const host = render(
+      createElement(TooltipProvider, null, createElement(StatusMenu, { status: "open", onChange, onPickDuplicate })),
+    );
+    const trigger = host.querySelector("button")!;
+
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const dupItem = [...document.querySelectorAll('[role^="menuitem"]')].find((el) =>
+      el.textContent?.includes("Duplicate"),
+    );
+    expect(dupItem).toBeDefined();
+    await act(async () => {
+      dupItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onPickDuplicate).toHaveBeenCalledTimes(1);
+    expect(found).toEqual([{ menu: null, focused: trigger }]);
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const spamItem = [...document.querySelectorAll('[role^="menuitem"]')].find((el) =>
+      el.textContent?.includes("Spam"),
+    );
+    act(() => {
+      spamItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(onChange).toHaveBeenCalledWith({ status: "closed", closeReason: "spam" });
+    expect(onPickDuplicate).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("TriageControls radio menu semantics and bulk mode", () => {
