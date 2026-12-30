@@ -57,7 +57,7 @@ export const DESCRIPTION_FIELD = "System.Description";
 /** A feature request's importance as Priority: blocking them is the top. */
 const IMPORTANCE_PRIORITY: Record<Importance, number> = { critical: 1, important: 2, nice: 3 };
 
-/** Uploaded in this order, so every item lists its files the same way. */
+/** Attached in this order, so every item lists its files the same way. */
 const UPLOADS = ["crop", "screenshot", "video", "audio"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**

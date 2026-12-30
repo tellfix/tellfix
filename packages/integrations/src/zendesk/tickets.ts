@@ -18,7 +18,7 @@ export interface ZendeskTicketsOptions {
 /** Zendesk's limit on a comment, with room to spare. */
 export const COMMENT_MAX = 60_000;
 
-/** Uploaded in this order, so every ticket lists its files the same way. */
+/** Attached in this order, so every ticket lists its files the same way. */
 const UPLOADS = ["crop", "screenshot", "video", "audio"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**

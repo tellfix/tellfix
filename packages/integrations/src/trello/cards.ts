@@ -25,7 +25,8 @@ export interface TrelloCardsOptions {
 /** Trello's limit on a card's description. */
 export const DESC_MAX = 16_384;
 
-/** Uploaded in this order, so every card lists its files the same way. */
+/** What goes up. Files upload side by side and attach as each one lands, so
+ *  the order a card lists them in can vary. */
 const UPLOADS = ["crop", "screenshot", "video", "audio"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**

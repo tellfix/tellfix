@@ -50,8 +50,9 @@ export interface JiraIssuesOptions extends JiraIssueShape {
   onWarning?: (message: string) => void;
 }
 
-/** Attached in this order, so every issue lists them the same way. Audio and
- *  video stay links to Tellfix: Jira's attachment limits vary per site. */
+/** What is attached, side by side: the order an issue lists them in can vary.
+ *  Audio and video stay links to Tellfix: Jira's attachment limits vary per
+ *  site. */
 const ATTACH = ["crop", "screenshot"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**

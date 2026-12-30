@@ -19,7 +19,8 @@ export interface MondayItemsOptions {
   fetch?: FetchLike;
 }
 
-/** Uploaded in this order, so every update lists its files the same way. */
+/** What goes up. Files upload side by side and attach as each one lands, so
+ *  the order an update lists them in can vary. */
 const UPLOADS = ["crop", "screenshot", "video", "audio"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**

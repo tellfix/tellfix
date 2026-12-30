@@ -141,7 +141,7 @@ describe("azureDevopsWorkItems", () => {
       status: 201,
       body: { id, url: `https://dev.azure.com/acme/_apis/wit/attachments/${id}` },
     });
-    const fetch = fakeFetch(att("v"), att("a"), created);
+    const fetch = fakeFetch(att("a"), att("v"), created);
     const file = (name: string, contentType: string) => ({ name, contentType, load: async () => new Uint8Array([1]) });
 
     await azureDevopsWorkItems({ ...base, fetch }).deliver({
@@ -154,7 +154,7 @@ describe("azureDevopsWorkItems", () => {
       files: { video: file("recording.webm", "video/webm"), audio: file("voice-note.webm", "audio/webm") },
     });
 
-    const [video, audio, create] = fetch.calls;
+    const [audio, video, create] = fetch.calls;
     expect(video!.url).toContain("fileName=recording.webm");
     expect(audio!.url).toContain("fileName=voice-note.webm");
     const body = field(create!, "System.Description");

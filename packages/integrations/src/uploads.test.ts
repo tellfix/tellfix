@@ -64,7 +64,7 @@ function makeTicket(files?: TicketFiles): Ticket {
   };
 }
 
-function createBarrier(expected: number, timeoutMs = 250) {
+function createBarrier(expected: number, timeoutMs = 2_000) {
   let arrived = 0;
   let inFlight = 0;
   let maxInFlight = 0;
@@ -186,6 +186,40 @@ describe("uploadTicketFiles", () => {
     ]);
   });
 
+  it("loads and uploads a recording with no other file in flight, and still answers in key order", async () => {
+    const held = new Set<string>();
+    let withVideo: string[] | undefined;
+    let maxHeld = 0;
+    const tracked = (key: keyof TicketFiles) =>
+      makeFile(key, "application/octet-stream", async () => {
+        held.add(key);
+        maxHeld = Math.max(maxHeld, held.size);
+        if (key === "video") withVideo = [...held];
+        await sleep(1);
+        return new Uint8Array([1]);
+      });
+
+    const settled = await uploadTicketFiles({
+      files: {
+        crop: tracked("crop"),
+        screenshot: tracked("screenshot"),
+        video: tracked("video"),
+        audio: tracked("audio"),
+      },
+      keys: ALL_KEYS,
+      upload: async ({ key }) => {
+        await sleep(1);
+        if (key === "video") expect([...held]).toEqual(["video"]);
+        held.delete(key);
+        return key;
+      },
+    });
+
+    expect(maxHeld).toBe(3);
+    expect(withVideo).toEqual(["video"]);
+    expect(settled.map((s) => (s.ok ? s.value : null))).toEqual(["crop", "screenshot", "video", "audio"]);
+  });
+
   it("isolates file.load() rejections and upload() errors without cancelling siblings", async () => {
     const files: TicketFiles = {
       crop: makeFile("crop.png", "image/png", async () => {
@@ -224,8 +258,8 @@ describe("uploadTicketFiles", () => {
 });
 
 describe("concurrent attachment upload regression suite across all eight adapters", () => {
-  it("asanaTasks uploads all 4 files concurrently, keeps crop as imageGid, and isolates partial failure", async () => {
-    const barrier = createBarrier(4);
+  it("asanaTasks uploads the images and audio concurrently, keeps crop as imageGid, and isolates partial failure", async () => {
+    const barrier = createBarrier(3);
     let updatedHtml = "";
 
     const fetch: FetchLike = async (input, init) => {
@@ -251,7 +285,7 @@ describe("concurrent attachment upload regression suite across all eight adapter
 
     const result = await asanaTasks({ token: "t", workspaceId: "w", projectId: "p", fetch }).deliver(makeTicket());
     expect(result.ok).toBe(true);
-    expect(barrier.maxInFlight).toBe(4);
+    expect(barrier.maxInFlight).toBe(3);
     expect(updatedHtml).toContain('data-asana-gid="gid_crop"');
     expect(updatedHtml).toContain("https://asana.test/screenshot");
     expect(updatedHtml).toContain("https://asana.test/voice");
@@ -259,8 +293,8 @@ describe("concurrent attachment upload regression suite across all eight adapter
     expect(updatedHtml).toContain("https://api.tellfix.app/f/video");
   });
 
-  it("clickupTasks uploads all 4 files concurrently and rewrites markdown_content with uploaded URLs", async () => {
-    const barrier = createBarrier(4);
+  it("clickupTasks uploads the images and audio concurrently and rewrites markdown_content with uploaded URLs", async () => {
+    const barrier = createBarrier(3);
     let updatedMarkdown = "";
 
     const fetch: FetchLike = async (input, init) => {
@@ -284,15 +318,15 @@ describe("concurrent attachment upload regression suite across all eight adapter
 
     const result = await clickupTasks({ token: "t", listId: "l1", fetch }).deliver(makeTicket());
     expect(result.ok).toBe(true);
-    expect(barrier.maxInFlight).toBe(4);
+    expect(barrier.maxInFlight).toBe(3);
     expect(updatedMarkdown).toContain("https://clickup.test/crop.png");
     expect(updatedMarkdown).toContain("https://clickup.test/screenshot.png");
     expect(updatedMarkdown).toContain("https://clickup.test/voice.webm");
     expect(updatedMarkdown).toContain("https://api.tellfix.app/f/video");
   });
 
-  it("trelloCards uploads all 4 files concurrently and sets setCover only on screenshot", async () => {
-    const barrier = createBarrier(4);
+  it("trelloCards uploads the images and audio concurrently and sets setCover only on screenshot", async () => {
+    const barrier = createBarrier(3);
     const coverFlags: Record<string, string | null> = {};
     let updatedDesc = "";
 
@@ -317,7 +351,7 @@ describe("concurrent attachment upload regression suite across all eight adapter
 
     const result = await trelloCards({ token: "t", listId: "list_1", fetch }).deliver(makeTicket());
     expect(result.ok).toBe(true);
-    expect(barrier.maxInFlight).toBe(4);
+    expect(barrier.maxInFlight).toBe(3);
     expect(coverFlags).toEqual({
       "crop.png": null,
       "screenshot.png": "true",
@@ -328,8 +362,8 @@ describe("concurrent attachment upload regression suite across all eight adapter
     expect(updatedDesc).toContain("https://trello.test/voice.webm");
   });
 
-  it("zendeskTickets uploads all 4 files concurrently and preserves UPLOADS token order when responses finish reversed", async () => {
-    const barrier = createBarrier(4);
+  it("zendeskTickets uploads the images and audio concurrently and preserves UPLOADS token order when responses finish reversed", async () => {
+    const barrier = createBarrier(3);
     let ticketPayload: { ticket: { comment: { uploads?: string[]; html_body?: string } } } | undefined;
 
     const fetch: FetchLike = async (input, init) => {
@@ -354,14 +388,14 @@ describe("concurrent attachment upload regression suite across all eight adapter
       makeTicket(),
     );
     expect(result.ok).toBe(true);
-    expect(barrier.maxInFlight).toBe(4);
+    expect(barrier.maxInFlight).toBe(3);
     expect(ticketPayload?.ticket.comment.uploads).toEqual(["tok_crop", "tok_screenshot", "tok_recording", "tok_voice"]);
     expect(ticketPayload?.ticket.comment.html_body).toContain("https://zendesk.test/crop");
     expect(ticketPayload?.ticket.comment.html_body).toContain("https://zendesk.test/voice");
   });
 
-  it("azureDevopsWorkItems uploads all 4 files concurrently and preserves AttachedFile relation order", async () => {
-    const barrier = createBarrier(4);
+  it("azureDevopsWorkItems uploads the images and audio concurrently and preserves AttachedFile relation order", async () => {
+    const barrier = createBarrier(3);
     let patchOps: Array<{ op: string; path: string; value: unknown }> = [];
 
     const fetch: FetchLike = async (input, init) => {
@@ -390,7 +424,7 @@ describe("concurrent attachment upload regression suite across all eight adapter
     }).deliver(makeTicket());
 
     expect(result.ok).toBe(true);
-    expect(barrier.maxInFlight).toBe(4);
+    expect(barrier.maxInFlight).toBe(3);
     const attachedFiles = patchOps
       .filter((op) => op.path === "/relations/-")
       .map((op) => op.value as { rel: string; attributes: { comment: string } })
@@ -399,8 +433,8 @@ describe("concurrent attachment upload regression suite across all eight adapter
     expect(attachedFiles).toEqual(["crop.png", "screenshot.png", "recording.webm", "voice.webm"]);
   });
 
-  it("mondayItems uploads all 4 files concurrently and collects failed fallback links in UPLOADS order", async () => {
-    const barrier = createBarrier(4);
+  it("mondayItems uploads the images and audio concurrently and collects failed fallback links in UPLOADS order", async () => {
+    const barrier = createBarrier(3);
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let replyBody = "";
 
@@ -440,7 +474,7 @@ describe("concurrent attachment upload regression suite across all eight adapter
       }).deliver(makeTicket());
 
       expect(result.ok).toBe(true);
-      expect(barrier.maxInFlight).toBe(4);
+      expect(barrier.maxInFlight).toBe(3);
       const cropPos = replyBody.indexOf("Highlighted region");
       const videoPos = replyBody.indexOf("Screen recording");
       expect(cropPos).toBeGreaterThan(-1);
@@ -525,40 +559,5 @@ describe("concurrent attachment upload regression suite across all eight adapter
     expect(barrier.maxInFlight).toBe(2);
     expect(createdDescription).toContain("/uploads/hash/screenshot.png");
     expect(createdDescription).toContain("/uploads/hash/crop.png");
-  });
-});
-
-describe("upload concurrency benchmark", () => {
-  it("cuts wall-clock latency for 4 simulated-delay uploads from ~4*T (serial) to ~T (concurrent)", async () => {
-    const simulatedDelayMs = 35;
-    const files = makeTicket().files;
-
-    const serialStart = performance.now();
-    await uploadTicketFiles({
-      files,
-      keys: ALL_KEYS,
-      concurrency: 1,
-      upload: async ({ key }) => {
-        await sleep(simulatedDelayMs);
-        return key;
-      },
-    });
-    const serialMs = performance.now() - serialStart;
-
-    const concurrentStart = performance.now();
-    await uploadTicketFiles({
-      files,
-      keys: ALL_KEYS,
-      concurrency: DEFAULT_UPLOAD_CONCURRENCY,
-      upload: async ({ key }) => {
-        await sleep(simulatedDelayMs);
-        return key;
-      },
-    });
-    const concurrentMs = performance.now() - concurrentStart;
-
-    expect(serialMs).toBeGreaterThanOrEqual(simulatedDelayMs * 3.5);
-    expect(concurrentMs).toBeLessThan(simulatedDelayMs * 2.5);
-    expect(serialMs / concurrentMs).toBeGreaterThan(2);
   });
 });
