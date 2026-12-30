@@ -33,6 +33,9 @@ const MAX_FRAME_H = 560;
 const MARKER_TARGET_PX = 24;
 /** Minimum touch target width/spacing for timeline marker buttons on coarse pointers. */
 const COARSE_MARKER_TARGET_PX = 44;
+/** How far a coarse-pointer marker may reach past the rail's ends: the bar's gap
+ *  there (styles.css), so the first one never covers the edge of Play. */
+const COARSE_MARKER_OVERHANG_PX = 8;
 /** Fallback scrubber width when layout has not measured yet (e.g. jsdom). */
 const DEFAULT_SCRUBBER_WIDTH = 400;
 
@@ -127,7 +130,8 @@ function markerTicks(markers: readonly SessionReplayMarker[] | undefined, total:
  * near an edge can be hit from both sides; two never meet there, as each takes
  * at most half.
  */
-function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number, targetPx = MARKER_TARGET_PX): MarkerTarget[] {
+function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number, coarse: boolean): MarkerTarget[] {
+  const targetPx = coarse ? COARSE_MARKER_TARGET_PX : MARKER_TARGET_PX;
   const width = railWidthPx > 0 ? railWidthPx : DEFAULT_SCRUBBER_WIDTH;
   const count = Math.max(1, Math.floor(width / targetPx));
   const cell = width / count;
@@ -141,8 +145,11 @@ function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number, target
   return [...cells].map(([i, inCell]) => {
     const px = (tick: MarkerTick | undefined) => ((tick?.pct ?? 0) / 100) * width;
     const reach = targetPx / 2;
-    const left = cells.has(i - 1) ? i * cell : Math.min(i * cell, px(inCell[0]) - reach);
-    const right = cells.has(i + 1) ? (i + 1) * cell : Math.max((i + 1) * cell, px(inCell.at(-1)) + reach);
+    const overhang = coarse ? COARSE_MARKER_OVERHANG_PX : reach;
+    const left = cells.has(i - 1) ? i * cell : Math.min(i * cell, Math.max(px(inCell[0]) - reach, -overhang));
+    const right = cells.has(i + 1)
+      ? (i + 1) * cell
+      : Math.max((i + 1) * cell, Math.min(px(inCell.at(-1)) + reach, width + overhang));
     return { left, width: right - left, ticks: inCell };
   });
 }
@@ -287,11 +294,10 @@ export function SessionReplay({
     return () => window.removeEventListener("resize", syncWidth);
   }, []);
 
-  const markerTargetPx = coarsePointer ? COARSE_MARKER_TARGET_PX : MARKER_TARGET_PX;
   const ticks = useMemo(() => markerTicks(markers, total), [markers, total]);
   const targets = useMemo(
-    () => markerTargets(ticks, scrubberWidth, markerTargetPx),
-    [ticks, scrubberWidth, markerTargetPx],
+    () => markerTargets(ticks, scrubberWidth, coarsePointer),
+    [ticks, scrubberWidth, coarsePointer],
   );
   const totalRef = useRef(0);
   const rangeRef = useRef<HTMLInputElement>(null);

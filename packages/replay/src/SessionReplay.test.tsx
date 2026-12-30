@@ -396,7 +396,9 @@ describe("SessionReplay", () => {
         const boxes = buttons().map(box);
         for (const [i, b] of boxes.entries()) {
           expect(b.right - b.left).toBeGreaterThanOrEqual(44);
-          expect(b.left).toBeGreaterThanOrEqual((boxes[i - 1]?.right ?? -22) - 0.001);
+          // Past the rail's ends only by the bar's 8px gap: Play is right beside it.
+          expect(b.left).toBeGreaterThanOrEqual((boxes[i - 1]?.right ?? -8) - 0.001);
+          expect(b.right).toBeLessThanOrEqual(width + 8.001);
         }
         for (const ms of times) {
           const px = (ms / 1000) * width;
