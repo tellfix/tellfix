@@ -379,6 +379,26 @@ describe("CsvImportWizard", () => {
     expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 500, features: 0 });
   });
 
+  it("still leaves when the import finishes while the question is open", async () => {
+    const answers: Array<() => void> = [];
+    vi.spyOn(api, "importIssues").mockImplementation(
+      (_id, body) => new Promise((resolve) => answers.push(() => resolve(allCreated(body.items)))),
+    );
+    const { host, router } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", markerRows(1));
+    await toPreview(host);
+    await act(async () => buttonByText(host, "Import 1 report")?.click());
+    await act(async () => {
+      void router.navigate("/elsewhere");
+      await Promise.resolve();
+    });
+    await act(async () => answers[0]?.());
+    expect(host.textContent).toContain("Import complete");
+
+    await act(async () => buttonByText(host, "Stop and leave")?.click());
+    expect(host.textContent).toBe("Elsewhere");
+  });
+
   it("stops cooperatively after active batches and resumes remaining batches without duplicating", async () => {
     const resolvers: Array<() => void> = [];
     const importSpy = vi.spyOn(api, "importIssues").mockImplementation(
@@ -398,10 +418,13 @@ describe("CsvImportWizard", () => {
     expect(stopBtn?.disabled).toBe(false);
 
     // Request stop while batches 1-4 are in flight (batches 5-6 queued)
+    stopBtn?.focus();
     await act(async () => stopBtn?.click());
     const stoppingBtn = buttonByText(host, "Stopping after batch");
     expect(stoppingBtn).toBeTruthy();
     expect(stoppingBtn?.disabled).toBe(true);
+    // The button that had the focus is disabled, then gone: the step keeps it.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Step 4 of 4: Import");
 
     // Finish the 4 active batches: wizard halts before batches 5-6 and reports created items
     await act(async () => {
@@ -415,6 +438,7 @@ describe("CsvImportWizard", () => {
     expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 400, features: 0 });
     expect(buttonByText(host, "Resume remaining")).toBeTruthy();
     expect(buttonByText(host, "Start over")).toBeTruthy();
+    expect(buttonByText(host, "Import another file")).toBeUndefined();
 
     // Resume remaining sends batches 5 and 6 only
     await act(async () => buttonByText(host, "Resume remaining")?.click());

@@ -323,6 +323,10 @@ describe("importing a CSV into an empty project", () => {
     await act(async () => backBtn?.click());
     await click("Stop and leave");
     expect(host.textContent).not.toContain("Importing batch 1 of 1");
+    // The batch it was on still lands: the list, read before that, is read again.
+    const list = vi.mocked(api.listIssuesPage);
+    list.mockClear();
     await act(async () => finishBatch());
+    await until(() => list.mock.calls.length > 0, "the list read again");
   });
 });

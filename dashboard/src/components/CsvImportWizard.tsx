@@ -128,9 +128,10 @@ async function readText(file: File): Promise<string> {
   }
 }
 
-/** Asks before leaving while an import runs: leaving stops it. */
-function LeaveGuard() {
-  const blocker = useBlocker(true);
+/** Asks before leaving while an import runs: leaving stops it. The run can end
+ *  while the question is open, so the guard stays until it is answered. */
+function LeaveGuard({ running, onAsking }: { running: boolean; onAsking: (asking: boolean) => void }) {
+  const blocker = useBlocker(running);
   const confirm = useConfirm();
   const blockerRef = useRef(blocker);
   const askingRef = useRef(false);
@@ -150,6 +151,7 @@ function LeaveGuard() {
   useEffect(() => {
     if (blocker.state !== "blocked" || askingRef.current) return;
     askingRef.current = true;
+    onAsking(true);
     void confirm({
       title: "Stop the import and leave?",
       description: "Reports already imported stay. To import the rest later, upload the same file again.",
@@ -158,17 +160,21 @@ function LeaveGuard() {
       tone: "neutral",
     }).then((leave) => {
       askingRef.current = false;
-      if (!mountedRef.current || blockerRef.current.state !== "blocked") return;
-      if (leave) blockerRef.current.proceed();
-      else blockerRef.current.reset();
+      if (!mountedRef.current) return;
+      if (blockerRef.current.state === "blocked") {
+        if (leave) blockerRef.current.proceed();
+        else blockerRef.current.reset();
+      }
+      onAsking(false);
     });
-  }, [blocker.state, confirm]);
+  }, [blocker.state, confirm, onAsking]);
 
   useEffect(() => {
+    if (!running) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, []);
+  }, [running]);
   return null;
 }
 
@@ -202,6 +208,7 @@ export function CsvImportWizard({
 
   // Step 4 state
   const [running, setRunning] = useState(false);
+  const [askingToLeave, setAskingToLeave] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [done, setDone] = useState(false);
@@ -409,6 +416,8 @@ export function CsvImportWizard({
     if (!running || stopRequestedRef.current) return;
     stopRequestedRef.current = true;
     setStopping(true);
+    // The button is disabled, then goes away: keep the keyboard here.
+    panelRef.current?.focus();
   }
 
   async function runBatches(
@@ -530,6 +539,7 @@ export function CsvImportWizard({
       );
     } else if (wasStopRequested && remaining.length > 0) {
       setStopped(true);
+      announce(`Import stopped: ${completed} of ${batches.length} batches sent, ${runCreated} created.`, "polite");
     } else {
       const totalFailed = runServerFailed + (parsed?.problems.length ?? 0);
       setDone(true);
@@ -580,7 +590,7 @@ export function CsvImportWizard({
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
-      {running && <LeaveGuard />}
+      {(running || askingToLeave) && <LeaveGuard running={running} onAsking={setAskingToLeave} />}
       {/* Stepper */}
       <ol aria-label="Import steps" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {STEPS.map((item) => {
@@ -1129,10 +1139,12 @@ export function CsvImportWizard({
 
             {(done || (stopped && createdCount > 0)) && !running && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button type="button" variant="secondary" onClick={resetAll}>
-                  Import another file
-                </Button>
-                <div className="flex flex-wrap items-center gap-2">
+                {done && (
+                  <Button type="button" variant="secondary" onClick={resetAll}>
+                    Import another file
+                  </Button>
+                )}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
                   {featuresEnabled && createdFeatures > 0 && createdBugs === 0 ? (
                     <>
                       <span className="text-xs text-muted">
