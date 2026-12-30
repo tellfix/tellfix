@@ -9,6 +9,9 @@ const SERVER_SNAPSHOT: TargetingEnvironment = { pathname: "/", device: "desktop"
 
 const listeners = new Set<() => void>();
 let snapshot: TargetingEnvironment = readEnvironment();
+/** What the listeners last heard. Apart from `snapshot`, which any read brings
+ *  up to date, so a read between a change and its event can't swallow it. */
+let notified: TargetingEnvironment = snapshot;
 let stopWatching: (() => void) | null = null;
 
 function readEnvironment(): TargetingEnvironment {
@@ -21,51 +24,43 @@ function readEnvironment(): TargetingEnvironment {
 
 function notifyIfChanged(): void {
   const next = readEnvironment();
-  if (next.pathname === snapshot.pathname && next.device === snapshot.device) return;
-  snapshot = next;
+  if (next.pathname === notified.pathname && next.device === notified.device) return;
+  notified = next;
   for (const listener of listeners) listener();
 }
 
 function startWatching(): () => void {
   if (typeof window === "undefined") return () => {};
-  snapshot = readEnvironment();
+  notified = readEnvironment();
+  const undo: Array<() => void> = [];
 
-  const onUrlChange = () => notifyIfChanged();
-  const onResize = () => notifyIfChanged();
-
-  window.addEventListener("popstate", onUrlChange);
-  window.addEventListener("hashchange", onUrlChange);
-  window.addEventListener("resize", onResize);
-
-  const hist = window.history;
-  const origPushState = hist?.pushState;
-  const origReplaceState = hist?.replaceState;
-
-  if (hist && typeof origPushState === "function") {
-    hist.pushState = function pushState(...args: Parameters<History["pushState"]>) {
-      const result = origPushState.apply(this, args);
-      notifyIfChanged();
-      return result;
-    };
+  for (const event of ["popstate", "hashchange", "resize"] as const) {
+    window.addEventListener(event, notifyIfChanged);
+    undo.push(() => window.removeEventListener(event, notifyIfChanged));
   }
-  if (hist && typeof origReplaceState === "function") {
-    hist.replaceState = function replaceState(...args: Parameters<History["replaceState"]>) {
-      const result = origReplaceState.apply(this, args);
-      notifyIfChanged();
-      return result;
+
+  for (const method of ["pushState", "replaceState"] as const) {
+    const original = window.history[method];
+    const patched: History["pushState"] = function (this: History, ...args) {
+      original.apply(this, args);
+      // Once the host's call is over: Next.js navigates inside an insertion
+      // effect, where React refuses the update a listener would make.
+      queueMicrotask(notifyIfChanged);
     };
+    try {
+      window.history[method] = patched;
+      undo.push(() => {
+        // A router or analytics script may have wrapped ours since: putting the
+        // original back would drop theirs.
+        if (window.history[method] === patched) window.history[method] = original;
+      });
+    } catch {
+      // host froze history
+    }
   }
 
   return () => {
-    window.removeEventListener("popstate", onUrlChange);
-    window.removeEventListener("hashchange", onUrlChange);
-    window.removeEventListener("resize", onResize);
-    if (hist && typeof origPushState === "function" && hist.pushState !== origPushState) {
-      hist.pushState = origPushState;
-    }
-    if (hist && typeof origReplaceState === "function" && hist.replaceState !== origReplaceState) {
-      hist.replaceState = origReplaceState;
-    }
+    for (const step of undo) step();
   };
 }
 

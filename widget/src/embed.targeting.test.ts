@@ -58,7 +58,7 @@ describe("widget.js client-side targeting", () => {
       expect(labels()).toContain("Send feedback");
 
       // Navigate to excluded path -> launcher hidden, no extra /ingest/access request
-      act(() => window.history.pushState({}, "", "/app/billing"));
+      await act(async () => window.history.pushState({}, "", "/app/billing"));
       expect(labels()).toEqual([]);
       expect(accessCalls).toHaveLength(1);
 

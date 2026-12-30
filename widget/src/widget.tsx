@@ -208,7 +208,8 @@ export function TellfixWidget({
   // dismisses it once it is on screen, so the next page doesn't repeat it.
   // `widget.js` may have asked already, and hands over what it heard.
   const tells = !optIn || enabled;
-  const shortcutsAllowed = tells && targetingMatched;
+  // On this page, for this user: what the page shows or hears unasked.
+  const offered = tells && targetingMatched;
   const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
   const asked = handoff?.fixed !== undefined;
   useEffect(() => {
@@ -227,7 +228,7 @@ export function TellfixWidget({
   const keepsReplay = access.show && !access.pending && tells;
   useEffect(() => (keepsReplay ? tellfix?.startReplay?.() : undefined), [tellfix, keepsReplay]);
   const clearFixed = useCallback(() => setFixed(null), []);
-  const notice = tells ? fixed : null;
+  const notice = offered ? fixed : null;
   // A fresh open clears a prior error dismissal so the next click retries.
   if (dismissed && isOpen) setDismissed(false);
   // The notice is drawn by the UI, so a fixed report loads it too.
@@ -291,7 +292,7 @@ export function TellfixWidget({
   // takes over. Only for a user who can see the widget (opted in, where it
   // asks, and matching targeting rules) and in a mode that has shortcuts.
   useEffect(() => {
-    if (wanted || !tellfix || !access.show || !shortcutsAllowed) return;
+    if (wanted || !tellfix || !access.show || !offered) return;
     const store = widgetStore(tellfix);
     const onKeyDown = (e: KeyboardEvent) => {
       const action = captureShortcut(e, shortcutMode.get());
@@ -302,7 +303,7 @@ export function TellfixWidget({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcutMode, wanted, tellfix, access.show, shortcutsAllowed]);
+  }, [shortcutMode, wanted, tellfix, access.show, offered]);
 
   if (!tellfix || !host || !access.show) return null;
 
@@ -382,7 +383,7 @@ export function TellfixWidget({
                 featureRequests={featureRequests}
                 commentsForAgent={commentsForAgent}
                 draggable={draggable}
-                pageShortcuts={shortcutsAllowed}
+                pageShortcuts={offered}
                 components={components}
                 caption={caption}
                 emailCapture={emailCapture ?? access.emailCapture ?? "off"}

@@ -125,7 +125,8 @@ export interface Tellfix {
    *  nothing or fails. Never rejects. */
   access(): Promise<WidgetAccess>;
   /** Whether a UI should hold its launcher back until `access()` answers, as
-   *  the transport says: only for a project that hid the widget last time.
+   *  the transport says: only for a project that hid the widget last time, or
+   *  has targeting rules that may.
    *  Otherwise the launcher shows at once and goes if `access()` says so. */
   holdForAccess(): boolean;
   /** Cancel every draft and stop collecting console errors. Final: after it,

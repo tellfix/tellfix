@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useInsertionEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Transport, WidgetAccess, WidgetTargeting } from "@tellfix/core";
@@ -75,13 +75,13 @@ describe("TellfixWidget client-side targeting", () => {
     expect(buttons()).toEqual([]);
 
     // Navigate into an included path via pushState
-    act(() => {
+    await act(async () => {
       window.history.pushState({}, "", "/app/projects/42");
     });
     expect(buttons()).toContain("Send feedback");
 
     // Navigate into an excluded path (deny wins)
-    act(() => {
+    await act(async () => {
       window.history.pushState({}, "", "/app/billing");
     });
     expect(buttons()).toEqual([]);
@@ -214,5 +214,49 @@ describe("TellfixWidget client-side targeting", () => {
     act(() => document.getElementById("open-widget")?.click());
     await uiReady();
     expect(buttons().some((l) => l.startsWith("Screenshot"))).toBe(true);
+  });
+
+  it("keeps the fixed notice off a page the rules hide the widget on", async () => {
+    const { transport } = makeAccessTransport({ show: true, targeting: { excludePaths: ["/checkout"] } });
+    const fixedReports = async () => ({ count: 1, message: null, dismiss: () => {} });
+    window.history.replaceState({}, "", "/checkout");
+
+    await act(async () => {
+      root.render(
+        <TellfixProvider transport={{ ...transport, fixedReports }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(shadow()?.textContent ?? "").not.toContain("Fixed since you reported it");
+
+    await act(async () => window.history.pushState({}, "", "/home"));
+    await uiReady();
+    expect(shadow()?.textContent).toContain("Fixed since you reported it");
+  });
+
+  it("lets a router navigate from an insertion effect, as Next.js does", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { transport } = makeAccessTransport({ show: true, targeting: { excludePaths: ["/checkout"] } });
+    function Router() {
+      const [path, setPath] = useState("/");
+      useInsertionEffect(() => window.history.pushState({}, "", path), [path]);
+      return <button type="button" id="to-checkout" onClick={() => setPath("/checkout")} />;
+    }
+
+    await act(async () => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <Router />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    expect(buttons()).toContain("Send feedback");
+    await act(async () => document.getElementById("to-checkout")?.click());
+    expect(buttons()).toEqual([]);
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("useInsertionEffect"))).toEqual([]);
+    errors.mockRestore();
   });
 });

@@ -57,6 +57,18 @@ describe("matchPathPattern", () => {
     expect(matchPathPattern("/checkout/*", "/checkout/billing?step=2#card")).toBe(true);
   });
 
+  it("matches a typed path against the encoded one the browser reports", () => {
+    expect(matchPathPattern("/café/*", "/caf%C3%A9/menu")).toBe(true);
+    expect(matchPathPattern("/caf%C3%A9/*", "/café/menu")).toBe(true);
+    // an escaped slash is no new segment, and a malformed escape matches as written
+    expect(matchPathPattern("/files/*", "/files/a%2Fb")).toBe(true);
+    expect(matchPathPattern("/100%", "/100%")).toBe(true);
+  });
+
+  it("takes a * in the address as a character, not as the wildcard's own", () => {
+    expect(matchPathPattern("/*", "/*abc")).toBe(true);
+  });
+
   it("handles pathological wildcard inputs in linear time without backtracking", () => {
     const start = performance.now();
     const pattern = `/${"a*".repeat(40)}b`;

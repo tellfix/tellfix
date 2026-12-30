@@ -362,8 +362,6 @@ function boot() {
     else launcher.hide();
   };
 
-  const stopTargeting = () => {};
-
   let wasEnabled = optIn.isEnabled();
   const stopOptIn = optIn.subscribe(() => {
     const nowEnabled = optIn.isEnabled();
@@ -404,12 +402,15 @@ function boot() {
     // it back (a project that hid it last time), as TellfixWidget does.
     shown: !(transport.holdForAccess?.() ?? false),
     targeting: null,
-    syncTargeting: syncLauncher,
+    syncTargeting: () => {
+      syncLauncher();
+      if (state.targeting && state.shown) askFixed();
+    },
     releaseHost,
     stopTheme,
     stopOptIn,
     stopShortcuts,
-    stopTargeting,
+    stopTargeting: () => {},
   };
   booted = state;
   syncLauncher();
@@ -421,6 +422,8 @@ function boot() {
   let fixedAsked = false;
   const askFixed = () => {
     if (fixedAsked || widget || appLoading || !transport.fixedReports) return;
+    // asked once a page it may show on is reached
+    if (!targetingMatches(state)) return;
     if (config.optIn && !optIn.isEnabled()) return;
     fixedAsked = true;
     void transport.fixedReports().then(
@@ -441,7 +444,7 @@ function boot() {
     state.stopTargeting =
       state.targeting && !widget
         ? subscribeTargetingEnvironment(() => {
-            syncLauncher();
+            state.syncTargeting();
           })
         : () => {};
     syncLauncher();

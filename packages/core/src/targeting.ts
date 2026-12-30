@@ -61,16 +61,27 @@ export function validateTargetingPathPattern(raw: string): PathPatternValidation
   return { ok: true, pattern };
 }
 
-/** Normalize a URL pathname for matching: strip query/hash, ensure leading `/`,
+/** Normalize a URL pathname for matching: strip query/hash, decode it (the
+ *  browser's `/caf%C3%A9` is the `/café` someone types), ensure leading `/`,
  *  collapse duplicate slashes, and strip a trailing `/` (except for root `/`). */
 export function normalizePathname(raw: string): string {
   const trimmed = raw.trim();
   const cut = trimmed.search(/[?#]/);
-  const withoutSuffix = cut >= 0 ? trimmed.slice(0, cut) : trimmed;
+  const withoutSuffix = decodePath(cut >= 0 ? trimmed.slice(0, cut) : trimmed);
   if (!withoutSuffix) return "/";
   const withSlash = withoutSuffix.startsWith("/") ? withoutSuffix : `/${withoutSuffix}`;
   const collapsed = withSlash.replace(/\/{2,}/g, "/");
   return collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
+}
+
+/** `decodeURI`, which leaves an escaped `/`, `?` or `#` escaped. A malformed
+ *  escape is matched as written. */
+function decodePath(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
 }
 
 /** Linear-time single-segment glob match where `*` matches zero or more chars
@@ -82,13 +93,14 @@ function matchSegment(patternSeg: string, pathSeg: string): boolean {
   let star = -1;
   let match = 0;
   while (s < pathSeg.length) {
-    if (p < patternSeg.length && patternSeg[p] === pathSeg[s]) {
-      p += 1;
-      s += 1;
-    } else if (p < patternSeg.length && patternSeg[p] === "*") {
+    // The wildcard first: a `*` in the address itself is only a character.
+    if (p < patternSeg.length && patternSeg[p] === "*") {
       star = p;
       match = s;
       p += 1;
+    } else if (p < patternSeg.length && patternSeg[p] === pathSeg[s]) {
+      p += 1;
+      s += 1;
     } else if (star !== -1) {
       p = star + 1;
       match += 1;
