@@ -1,4 +1,4 @@
-import type { EmailCaptureMode, WidgetLauncherStyle } from "./project.ts";
+import type { EmailCaptureMode, WidgetLauncherStyle, WidgetTargeting } from "./project.ts";
 import type { WidgetCopyOverrides, WidgetLocaleSetting } from "./widget-locale.ts";
 
 // Review links: a project's way to let someone without an account, such as an
@@ -69,6 +69,9 @@ export interface WidgetAccess {
   widgetLocale?: WidgetLocaleSetting;
   /** Non-empty plain-text overrides for key widget labels. */
   widgetCopy?: WidgetCopyOverrides;
+  /** Active client-side targeting rules for URL paths, devices, and user segments.
+   *  Omitted when the project has no targeting rules configured. */
+  targeting?: WidgetTargeting;
   /** 6-digit #RRGGBB accent color; omitted for default monochrome. */
   widgetColor?: string;
   /** Floating launcher shape; omitted for default "circle". */

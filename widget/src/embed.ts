@@ -2,6 +2,7 @@ import {
   captureErrors,
   captureShortcut,
   captureTrail,
+  evaluateWidgetTargeting,
   optInChoice,
   shortcutModePreference,
   takeOptInLink,
@@ -16,8 +17,9 @@ import {
   type SentrySource,
   type Trail,
   type Transport,
+  type WidgetAccess,
+  type WidgetTargeting,
 } from "@tellfix/core";
-import type { WidgetAccess } from "@tellfix/shared";
 import { applyBrandTokens } from "./lib/branding.ts";
 import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from "./lib/config.ts";
 import { launcherMessages } from "./lib/i18n/launcher-messages.ts";
@@ -25,6 +27,7 @@ import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
 import { createShadowHost, isTellfixEvent, TELLFIX_HOST_ID, type ShadowHost } from "./lib/shadow-host.ts";
+import { getTargetingEnvironment, subscribeTargetingEnvironment } from "./lib/targeting-observer.ts";
 import { applyTheme } from "./lib/theme.ts";
 import { createVanillaLauncher, type LauncherStatus, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
 import { createVanillaStatusPopover, type VanillaStatusPopoverHandle } from "./lib/vanilla-status.ts";
@@ -62,15 +65,19 @@ interface BootState {
   status: VanillaStatusPopoverHandle | null;
   /** Whether this page view gets the widget, as the access check says. */
   shown: boolean;
+  /** Active client-side targeting policy from `/ingest/access`, if any. */
+  targeting: WidgetTargeting | null;
   /** What asking which of this browser's reports are fixed found (null:
    *  none); undefined until asked. Handed to the UI, which shows the notice. */
   fixed?: FixedReports | null;
+  syncTargeting: () => void;
   /** Resolved `/ingest/access` answer, handed off to `widget-app.js`. */
   access?: WidgetAccess;
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
   stopShortcuts: () => void;
+  stopTargeting: () => void;
 }
 let booted: BootState | null = null;
 
@@ -149,6 +156,7 @@ function ensureApp(): void {
       // The UI owns the host from here.
       launcher?.destroy();
       status?.destroy();
+      state.stopTargeting();
       state.stopShortcuts();
       state.stopOptIn();
       state.stopTheme();
@@ -191,8 +199,12 @@ const api = {
   /** Your app's own details for every report, e.g.
    *  `[{ label: "Plan", value: "Pro" }]`. Replaces the previous ones. */
   setFields(fields: ReportField[]) {
-    if (widget) widget.setFields(fields);
-    else earlyFields = fields;
+    if (widget) {
+      widget.setFields(fields);
+    } else {
+      earlyFields = fields;
+      booted?.syncTargeting();
+    }
   },
   /** Where bug reports' Sentry ids come from: your Sentry namespace, ids
    *  passed by hand (`{ eventId, replayId, traceId, dsn }`), `true` for
@@ -338,10 +350,19 @@ function boot() {
       });
   status?.setMessages(launcherMessages(config.locale));
 
+  const targetingMatches = (state: BootState): boolean => {
+    const env = getTargetingEnvironment();
+    return evaluateWidgetTargeting(state.targeting, {
+      pathname: env.pathname,
+      device: env.device,
+      fields: earlyFields,
+    }).matched;
+  };
+
   const syncLauncher = () => {
     if (!launcher || widget || !booted) return;
     const enabled = !config.optIn || optIn.isEnabled();
-    if (booted.shown && enabled) launcher.show();
+    if (booted.shown && enabled && targetingMatches(booted)) launcher.show();
     else launcher.hide();
   };
 
@@ -360,7 +381,7 @@ function boot() {
   // it has), as long as the user can see the widget at all and hasn't turned
   // shortcuts off: off from the tag or from the user is off.
   const onKeyDown = (e: KeyboardEvent) => {
-    if (widget || !booted?.shown || (config.optIn && !optIn.isEnabled())) return;
+    if (widget || !booted?.shown || !targetingMatches(booted) || (config.optIn && !optIn.isEnabled())) return;
     const action = captureShortcut(e, shortcuts.get());
     if (!action || (action === "record" && typeof MutationObserver === "undefined")) return;
     e.preventDefault();
@@ -384,10 +405,16 @@ function boot() {
     // Until the access check answers, shown unless the transport says to hold
     // it back (a project that hid it last time), as TellfixWidget does.
     shown: !(transport.holdForAccess?.() ?? false),
+    targeting: null,
+    syncTargeting: () => {
+      syncLauncher();
+      if (state.targeting && state.shown) askFixed();
+    },
     releaseHost,
     stopTheme,
     stopOptIn,
     stopShortcuts,
+    stopTargeting: () => {},
   };
   booted = state;
   syncLauncher();
@@ -399,6 +426,8 @@ function boot() {
   let fixedAsked = false;
   const askFixed = () => {
     if (fixedAsked || widget || appLoading || !transport.fixedReports) return;
+    // asked once a page it may show on is reached
+    if (!targetingMatches(state)) return;
     if (config.optIn && !optIn.isEnabled()) return;
     fixedAsked = true;
     void transport.fixedReports().then(
@@ -412,14 +441,22 @@ function boot() {
     );
   };
 
-  const answered = (show: boolean) => {
-    state.shown = show;
+  const answered = (access: Pick<WidgetAccess, "show" | "targeting">) => {
+    state.shown = access.show;
+    state.targeting = access.targeting ?? null;
+    state.stopTargeting();
+    state.stopTargeting =
+      state.targeting && !widget
+        ? subscribeTargetingEnvironment(() => {
+            state.syncTargeting();
+          })
+        : () => {};
     syncLauncher();
     // an open() or start() that waited on the answer
-    if (show && pendingAction) ensureApp();
+    if (access.show && pendingAction) ensureApp();
     // One that was already loading opens nothing for this visitor.
-    if (!show) setLoadStatus(state, { kind: "idle" });
-    if (show) askFixed();
+    if (!access.show) setLoadStatus(state, { kind: "idle" });
+    if (access.show) askFixed();
   };
   void Promise.resolve()
     .then(() => transport.access?.())
@@ -436,10 +473,10 @@ function boot() {
         } else {
           applyBrandTokens(host.container, access.widgetColor);
         }
-        answered(access.show);
+        answered(access);
       }
     })
-    .catch(() => answered(true));
+    .catch(() => answered({ show: true }));
 
   // If `open()` or `start()` was called before DOMContentLoaded, load the UI now.
   if (pendingAction) ensureApp();

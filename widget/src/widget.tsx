@@ -10,14 +10,23 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
+import {
+  canSessionRecord,
+  captureShortcut,
+  evaluateWidgetTargeting,
+  optInChoice,
+  shortcutModePreference,
+  takeOptInLink,
+} from "@tellfix/core";
 import type {
   EmailCaptureMode,
+  ReportField,
   TriggerMode,
   WidgetAccess,
   WidgetCopyOverrides,
   WidgetLauncherStyle,
   WidgetLocaleSetting,
+  WidgetTargeting,
   WidgetTheme,
 } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
@@ -36,6 +45,11 @@ import { preloadable } from "./lib/preload.ts";
 import type { Position } from "./lib/position.ts";
 import { OPEN_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
+import {
+  getTargetingEnvironment,
+  serverTargetingEnvironment,
+  subscribeTargetingEnvironment,
+} from "./lib/targeting-observer.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { returnFocus } from "./lib/vanilla-status.ts";
 import { widgetStore } from "./lib/widget-store.ts";
@@ -149,7 +163,26 @@ export function TellfixWidget({
       was = now;
     });
   }, [optIn, choice, tellfix]);
-  const launcher = trigger === "floating" && (!optIn || enabled);
+  const access = useAccess(tellfix, handoff?.access);
+  const hasTargeting = access.targeting != null;
+  const subscribeEnv = useCallback(
+    (listener: () => void) => (hasTargeting ? subscribeTargetingEnvironment(listener) : noopUnsubscribe),
+    [hasTargeting],
+  );
+  const env = useSyncExternalStore(subscribeEnv, getTargetingEnvironment, serverTargetingEnvironment);
+  const subscribeFields = useCallback(
+    (listener: () => void) =>
+      hasTargeting ? (tellfix?.subscribeFields?.(listener) ?? noopUnsubscribe) : noopUnsubscribe,
+    [tellfix, hasTargeting],
+  );
+  const getFields = useCallback(() => tellfix?.getFields?.(), [tellfix]);
+  const fields = useSyncExternalStore<ReportField[] | undefined>(subscribeFields, getFields, emptyFieldsOnServer);
+  const targetingMatched = evaluateWidgetTargeting(access.targeting, {
+    pathname: env.pathname,
+    device: env.device,
+    fields,
+  }).matched;
+  const launcher = trigger === "floating" && (!optIn || enabled) && targetingMatched;
   // Off from the host or from the user is off: the host's turns every
   // shortcut off, whatever the user picked.
   const shortcutMode = shortcuts ? (handoff?.shortcuts ?? shortcutModePreference(optInScope)) : SHORTCUTS_OFF;
@@ -185,7 +218,6 @@ export function TellfixWidget({
     [position],
   );
 
-  const access = useAccess(tellfix, handoff?.access);
   useEffect(() => {
     if (host) applyBrandTokens(host.container, access.widgetColor);
   }, [host, access.widgetColor]);
@@ -201,6 +233,8 @@ export function TellfixWidget({
   // dismisses it once it is on screen, so the next page doesn't repeat it.
   // `widget.js` may have asked already, and hands over what it heard.
   const tells = !optIn || enabled;
+  // On this page, for this user: what the page shows or hears unasked.
+  const offered = tells && targetingMatched;
   const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
   const asked = handoff?.fixed !== undefined;
   useEffect(() => {
@@ -219,7 +253,7 @@ export function TellfixWidget({
   const keepsReplay = access.show && !access.pending && tells;
   useEffect(() => (keepsReplay ? tellfix?.startReplay?.() : undefined), [tellfix, keepsReplay]);
   const clearFixed = useCallback(() => setFixed(null), []);
-  const notice = tells ? fixed : null;
+  const notice = offered ? fixed : null;
   // A fresh open clears a prior error dismissal so the next click retries.
   if (dismissed && isOpen) setDismissed(false);
   // The notice is drawn by the UI, so a fixed report loads it too.
@@ -281,9 +315,9 @@ export function TellfixWidget({
   // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
   // press opens or starts the widget; once it is wanted, App's own listener
   // takes over. Only for a user who can see the widget (opted in, where it
-  // asks) and in a mode that has shortcuts.
+  // asks, and matching targeting rules) and in a mode that has shortcuts.
   useEffect(() => {
-    if (wanted || !tellfix || !access.show || !tells) return;
+    if (wanted || !tellfix || !access.show || !offered) return;
     const store = widgetStore(tellfix);
     const onKeyDown = (e: KeyboardEvent) => {
       const action = captureShortcut(e, shortcutMode.get());
@@ -294,7 +328,7 @@ export function TellfixWidget({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcutMode, wanted, tellfix, access.show, tells]);
+  }, [shortcutMode, wanted, tellfix, access.show, offered]);
 
   if (!tellfix || !host || !access.show) return null;
 
@@ -375,7 +409,7 @@ export function TellfixWidget({
                   featureRequests={featureRequests}
                   commentsForAgent={commentsForAgent}
                   draggable={draggable}
-                  pageShortcuts={tells}
+                  pageShortcuts={offered}
                   components={components}
                   caption={caption}
                   emailCapture={emailCapture ?? access.emailCapture ?? "off"}
@@ -422,6 +456,7 @@ function useAccess(
   widgetLogoUrl?: string;
   reviewerEmail?: string;
   reviewerName?: string;
+  targeting?: WidgetTargeting;
 } {
   const [answer, setAnswer] = useState<{
     for: Tellfix;
@@ -437,6 +472,7 @@ function useAccess(
     widgetLogoUrl?: string;
     reviewerEmail?: string;
     reviewerName?: string;
+    targeting?: WidgetTargeting;
   } | null>(() =>
     tellfix && initial
       ? {
@@ -453,6 +489,7 @@ function useAccess(
           widgetLogoUrl: initial.widgetLogoUrl,
           reviewerEmail: initial.reviewer?.email,
           reviewerName: initial.reviewer?.name,
+          targeting: initial.targeting,
         }
       : null,
   );
@@ -474,6 +511,7 @@ function useAccess(
           widgetLauncherLabel,
           widgetLogoUrl,
           reviewer,
+          targeting,
         }) => {
           if (current) {
             setAnswer({
@@ -490,6 +528,7 @@ function useAccess(
               widgetLogoUrl,
               reviewerEmail: reviewer?.email,
               reviewerName: reviewer?.name,
+              targeting,
             });
           }
         },
@@ -513,9 +552,12 @@ function useAccess(
       widgetLogoUrl: answer.widgetLogoUrl,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
+      targeting: answer.targeting,
     };
   }
   return { show: !tellfix.holdForAccess(), pending: true };
 }
 
 const optedOutOnServer = () => false;
+const noopUnsubscribe = () => {};
+const emptyFieldsOnServer = (): ReportField[] | undefined => undefined;

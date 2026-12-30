@@ -38,6 +38,7 @@ import { publicFileUrl } from "../lib/public-files.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
+import { widgetTargetingSchema } from "../lib/targeting.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
@@ -108,6 +109,7 @@ const updateSchema = z
     name: z.string().min(1).max(100).optional(),
     allowedOrigins: z.array(origin).max(20).optional(),
     allowedApps: z.array(appId).max(20).optional(),
+    widgetTargeting: widgetTargetingSchema.optional(),
     /** The Sentry organization's slug, or null (or "") to clear it. */
     sentryOrg: z
       .union([
@@ -200,6 +202,7 @@ const updateSchema = z
       b.name !== undefined ||
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
+      b.widgetTargeting !== undefined ||
       b.sentryOrg !== undefined ||
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||

@@ -226,6 +226,7 @@ ingest.post(
       ...(brand !== null && { widgetBrand: brand }),
       ...(locale && { widgetLocale: locale }),
       ...(copy && { widgetCopy: copy }),
+      ...(project.widgetTargeting && { targeting: project.widgetTargeting }),
       ...(project.widgetColor && { widgetColor: project.widgetColor }),
       ...(project.widgetLauncherStyle &&
         project.widgetLauncherStyle !== "circle" && { widgetLauncherStyle: project.widgetLauncherStyle }),

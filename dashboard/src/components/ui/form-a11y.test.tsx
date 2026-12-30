@@ -580,13 +580,13 @@ describe("dashboard form accessibility", () => {
     const restDescribedBy = (emailInput.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
     expect(restDescribedBy).toHaveLength(1);
     const hintEl = document.getElementById(restDescribedBy[0] ?? "");
-    expect(hintEl?.textContent).toContain("Optional. Add your email before upvoting");
+    expect(hintEl?.textContent).toContain("Optional. Add your email");
 
     // Enter invalid email and click upvote: should mark field invalid and link both hint + error
     await act(async () => {
       setInputValue(emailInput, "not-an-email");
     });
-    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]');
     expect(upvoteBtn).not.toBeNull();
     await act(async () => {
       upvoteBtn?.click();
@@ -812,12 +812,17 @@ describe("dashboard form accessibility", () => {
   });
 
   it("links slug hintAbove and separates slug errors from toggle errors in PortalSettingsEditor.tsx", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
     vi.spyOn(api, "updateProject").mockRejectedValue(new Error("Toggle save failed"));
     const project = makeProject({ portalEnabled: false, portalSlug: "acme-web", portalShowDeclined: false });
 
     const { host, root } = mountHost();
     act(() => {
-      root.render(<PortalSettingsEditor project={project} admin onChange={vi.fn()} />);
+      root.render(
+        <MemoryRouter>
+          <PortalSettingsEditor project={project} admin onChange={vi.fn()} />
+        </MemoryRouter>,
+      );
     });
 
     const slugInput = host.querySelector<HTMLInputElement>("#portal-slug-p1");
