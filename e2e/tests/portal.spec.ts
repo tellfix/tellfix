@@ -74,6 +74,18 @@ test("visitors send ideas and comment once an admin allows it", async ({ browser
     await shot(page, "4-idea-waiting");
   });
 
+  await test.step("the keyboard focus ring on a feature's row shows whole, inside the list's clipped box", async () => {
+    const row = page.getByRole("link", { name: /Dark mode/ });
+    // a key press first, so the focus counts as the keyboard's
+    await page.keyboard.press("Tab");
+    await row.focus();
+    const ring = await row.evaluate((el) => {
+      const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(el);
+      return { outlineStyle, outlineWidth, outlineOffset };
+    });
+    expect(ring).toEqual({ outlineStyle: "solid", outlineWidth: "3px", outlineOffset: "-3px" });
+  });
+
   await test.step("a visitor comments beside the list", async () => {
     await guest.getByRole("button", { name: "0 comments" }).click();
     const panel = guest.getByRole("region", { name: "Dark mode" });
