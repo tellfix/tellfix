@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useId } from "react";
 import { ExternalLink } from "lucide-react";
 import type { IntegrationConnection } from "@tellfix/shared";
 
@@ -195,24 +195,41 @@ export function Checkbox({
   checked,
   onChange,
   disabled,
+  description,
+  descriptionClassName = "mt-0.5 pl-6 text-xs text-muted",
   children,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled: boolean;
+  description?: ReactNode;
+  descriptionClassName?: string;
   children: ReactNode;
 }) {
+  const descriptionId = useId();
+  const hasDescription = Boolean(description);
+  // The wrapper stays when there is no description: without it, a description
+  // that comes and goes as the box is ticked would remount the input and drop
+  // keyboard focus.
   return (
-    <label className="flex items-center gap-2 text-sm text-default">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        disabled={disabled}
-        className="size-4 accent-[var(--bg-brand)]"
-      />
-      {children}
-    </label>
+    <div>
+      <label className="flex items-center gap-2 text-sm text-default">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          disabled={disabled}
+          aria-describedby={hasDescription ? descriptionId : undefined}
+          className="size-4 accent-[var(--bg-brand)]"
+        />
+        {children}
+      </label>
+      {hasDescription && (
+        <p id={descriptionId} className={descriptionClassName}>
+          {description}
+        </p>
+      )}
+    </div>
   );
 }
 

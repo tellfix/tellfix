@@ -16,6 +16,7 @@ export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba
 [data-tellfix-launcher][data-shape="tab"][data-position$="-right"]{right:env(safe-area-inset-right,0px);border-radius:0.75rem 0 0 0.75rem}
 [data-tellfix-launcher][data-shape="tab"][data-position$="-left"]{left:env(safe-area-inset-left,0px);border-radius:0 0.75rem 0.75rem 0}
 @media (hover: hover) and (pointer: fine){[data-tellfix-launcher]:hover{background-color:var(--bg-brand-hover)}}
+[data-tellfix-launcher]:active{background-color:var(--bg-brand-hover)}
 [data-tellfix-launcher]:focus-visible{outline:3px solid var(--ring-focus);outline-offset:0}
 [data-tellfix-launcher][data-draggable="true"]{touch-action:none}
 [data-tellfix-launcher][data-dragging="true"]{cursor:grabbing}
@@ -41,8 +42,10 @@ export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba
 [data-tellfix-status] button{display:inline-flex;min-height:24px;min-width:24px;align-items:center;justify-content:center;padding:0;margin:0;border:0;border-radius:0.375rem;background:transparent;font-family:inherit;font-size:14px;font-weight:400;line-height:1.4;cursor:pointer;outline:none;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 [data-tellfix-status] button[data-tellfix-action="retry"]{font-weight:700;color:var(--text-emphasis)}
 @media (hover: hover) and (pointer: fine){[data-tellfix-status] button[data-tellfix-action="retry"]:hover{color:var(--text-default)}}
+[data-tellfix-status] button[data-tellfix-action="retry"]:active{color:var(--text-default)}
 [data-tellfix-status] button[data-tellfix-action="dismiss"]{font-weight:400;color:var(--text-muted)}
 @media (hover: hover) and (pointer: fine){[data-tellfix-status] button[data-tellfix-action="dismiss"]:hover{color:var(--text-emphasis)}}
+[data-tellfix-status] button[data-tellfix-action="dismiss"]:active{color:var(--text-emphasis)}
 [data-tellfix-status] button:focus-visible{outline:3px solid var(--ring-focus);outline-offset:0}
 @media (forced-colors:active){[data-tellfix-launcher]:focus-visible,[data-tellfix-status] button:focus-visible{outline-color:Highlight}}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}`;

@@ -80,7 +80,7 @@ export function CommentPins({ pins, onRemove }: { pins: readonly CommentPin[]; o
               aria-label={`Comment ${n}: ${pin.text}`}
               title={pin.text}
               onClick={() => toggle(pin.id)}
-              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl focus-ring hover:bg-brand-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[12px] pointer-coarse:before:content-['']"
+              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl focus-ring hover:bg-brand-hover active:bg-brand-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[12px] pointer-coarse:before:content-['']"
               style={{ left: at.x, top: at.y }}
             >
               {n}

@@ -85,7 +85,7 @@ export function Launcher({
         data-draggable={onMove ? "true" : undefined}
         data-dragging={offset ? "true" : undefined}
         style={offset ? { transform: `translate(${offset.dx}px, ${offset.dy}px)` } : undefined}
-        className={`fixed ${anchorClass} z-[2147483647] flex ${shapeClass} items-center justify-center bg-brand text-on-brand shadow-button focus-ring hover:bg-brand-hover${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
+        className={`fixed ${anchorClass} z-[2147483647] flex ${shapeClass} items-center justify-center bg-brand text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
       >
         <MessageSquarePlus className={isCircle ? "h-5 w-5" : "h-4 w-4 shrink-0"} />
         {!isCircle && <span>{visibleLabel}</span>}
