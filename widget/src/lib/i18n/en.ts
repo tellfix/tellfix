@@ -218,12 +218,14 @@ export const EN_MESSAGES: WidgetMessages = {
   canvasCornersHint: "Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.",
   canvasEndpointsHint: "Use arrow keys to move reticle, Enter or Space to place endpoints, Escape to cancel.",
   canvasTextHint: "Use arrow keys to move reticle, Enter or Space to place text note.",
-  canvasCropHint: "Drag or use arrow keys with Enter or Space to set crop corners, Escape to cancel.",
+  canvasCropHint: "Click or drag, or use arrow keys with Enter or Space to set crop corners, Escape to cancel.",
   canvasSelectHint: "Tab to focus marks, Enter or Space to select, Delete to remove.",
   arrowStartSet: "Arrow start point set. Move to endpoint and click or press Enter to finish, or Escape to cancel.",
   shapeStartSet:
     "{tool} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.",
-  cropStartSet: "Crop start corner set. Move to opposite corner and press Enter to finish, or Escape to cancel.",
+  cropStartSet:
+    "Crop start corner set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.",
+  cropResizeSet: "Crop corner selected. Move to new position and click or press Enter to resize, or Escape to cancel.",
   placementCancelled: "Placement cancelled.",
   textInputOpened: "Text input opened.",
   cropUpdated: "Crop area updated.",

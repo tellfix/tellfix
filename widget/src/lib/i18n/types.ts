@@ -232,6 +232,7 @@ export interface WidgetMessages extends LauncherMessages {
   arrowStartSet: string;
   shapeStartSet: string;
   cropStartSet: string;
+  cropResizeSet: string;
   placementCancelled: string;
   textInputOpened: string;
   cropUpdated: string;

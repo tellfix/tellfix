@@ -222,14 +222,16 @@ const ES_MESSAGES: WidgetMessages = {
     "Usa las flechas para mover la retícula, Intro o Espacio para colocar los extremos y Escape para cancelar.",
   canvasTextHint: "Usa las flechas para mover la retícula e Intro o Espacio para colocar la nota de texto.",
   canvasCropHint:
-    "Arrastra o usa las flechas con Intro o Espacio para fijar las esquinas del recorte y Escape para cancelar.",
+    "Haz clic o arrastra, o usa las flechas con Intro o Espacio para fijar las esquinas del recorte y Escape para cancelar.",
   canvasSelectHint: "Tab para recorrer las marcas, Intro o Espacio para seleccionar y Suprimir para eliminar.",
   arrowStartSet:
     "Inicio de la flecha fijado. Ve al final y haz clic o pulsa Intro para terminar, o Escape para cancelar.",
   shapeStartSet:
     "{tool}: punto inicial fijado. Ve a la esquina opuesta y haz clic o pulsa Intro para terminar, o Escape para cancelar.",
   cropStartSet:
-    "Esquina inicial del recorte fijada. Ve a la esquina opuesta y pulsa Intro para terminar, o Escape para cancelar.",
+    "Esquina inicial del recorte fijada. Ve a la esquina opuesta y haz clic o pulsa Intro para terminar, o Escape para cancelar.",
+  cropResizeSet:
+    "Esquina del recorte seleccionada. Ve a la nueva posición y haz clic o pulsa Intro para redimensionar, o Escape para cancelar.",
   placementCancelled: "Colocación cancelada.",
   textInputOpened: "Campo de texto abierto.",
   cropUpdated: "Área de recorte actualizada.",
@@ -472,14 +474,16 @@ const FR_MESSAGES: WidgetMessages = {
     "Utilisez les flèches pour déplacer le réticule, Entrée ou Espace pour placer les extrémités, Échap pour annuler.",
   canvasTextHint: "Utilisez les flèches pour déplacer le réticule, Entrée ou Espace pour placer la note.",
   canvasCropHint:
-    "Faites glisser ou utilisez les flèches avec Entrée ou Espace pour définir les coins du recadrage, Échap pour annuler.",
+    "Cliquez ou faites glisser, ou utilisez les flèches avec Entrée ou Espace pour définir les coins du recadrage, Échap pour annuler.",
   canvasSelectHint: "Tab pour parcourir les annotations, Entrée ou Espace pour sélectionner, Suppr pour supprimer.",
   arrowStartSet:
     "Point de départ de la flèche défini. Allez à l'arrivée et cliquez ou appuyez sur Entrée pour terminer, ou Échap pour annuler.",
   shapeStartSet:
     "{tool} : point de départ défini. Allez au coin opposé et cliquez ou appuyez sur Entrée pour terminer, ou Échap pour annuler.",
   cropStartSet:
-    "Premier coin du recadrage défini. Allez au coin opposé et appuyez sur Entrée pour terminer, ou Échap pour annuler.",
+    "Premier coin du recadrage défini. Allez au coin opposé et cliquez ou appuyez sur Entrée pour terminer, ou Échap pour annuler.",
+  cropResizeSet:
+    "Coin du recadrage sélectionné. Allez à la nouvelle position et cliquez ou appuyez sur Entrée pour redimensionner, ou Échap pour annuler.",
   placementCancelled: "Placement annulé.",
   textInputOpened: "Champ de texte ouvert.",
   cropUpdated: "Zone de recadrage mise à jour.",
@@ -721,14 +725,16 @@ const DE_MESSAGES: WidgetMessages = {
     "Pfeiltasten bewegen das Fadenkreuz, Enter oder Leertaste setzt die Endpunkte, Escape bricht ab.",
   canvasTextHint: "Pfeiltasten bewegen das Fadenkreuz, Enter oder Leertaste setzt die Textnotiz.",
   canvasCropHint:
-    "Ziehe oder nutze die Pfeiltasten mit Enter oder Leertaste, um die Ecken des Zuschnitts zu setzen, Escape bricht ab.",
+    "Klicke oder ziehe, oder nutze die Pfeiltasten mit Enter oder Leertaste, um die Ecken des Zuschnitts zu setzen, Escape bricht ab.",
   canvasSelectHint: "Tab wechselt zwischen Markierungen, Enter oder Leertaste wählt aus, Entf löscht.",
   arrowStartSet:
     "Startpunkt des Pfeils gesetzt. Gehe zum Endpunkt und klicke oder drücke Enter zum Abschließen, Escape zum Abbrechen.",
   shapeStartSet:
     "{tool}: Startpunkt gesetzt. Gehe zur gegenüberliegenden Ecke und klicke oder drücke Enter zum Abschließen, Escape zum Abbrechen.",
   cropStartSet:
-    "Erste Ecke des Zuschnitts gesetzt. Gehe zur gegenüberliegenden Ecke und drücke Enter zum Abschließen, Escape zum Abbrechen.",
+    "Erste Ecke des Zuschnitts gesetzt. Gehe zur gegenüberliegenden Ecke und klicke oder drücke Enter zum Abschließen, Escape zum Abbrechen.",
+  cropResizeSet:
+    "Ecke des Zuschnitts ausgewählt. Gehe zur neuen Position und klicke oder drücke Enter zum Anpassen, Escape zum Abbrechen.",
   placementCancelled: "Platzieren abgebrochen.",
   textInputOpened: "Textfeld geöffnet.",
   cropUpdated: "Zuschnitt aktualisiert.",
@@ -971,14 +977,16 @@ const PT_MESSAGES: WidgetMessages = {
     "Use as setas para mover a mira, Enter ou Espaço para posicionar as extremidades e Escape para cancelar.",
   canvasTextHint: "Use as setas para mover a mira e Enter ou Espaço para posicionar a nota de texto.",
   canvasCropHint:
-    "Arraste ou use as setas com Enter ou Espaço para definir os cantos do recorte e Escape para cancelar.",
+    "Clique ou arraste, ou use as setas com Enter ou Espaço para definir os cantos do recorte e Escape para cancelar.",
   canvasSelectHint: "Tab para percorrer as marcações, Enter ou Espaço para selecionar e Delete para remover.",
   arrowStartSet:
     "Início da seta definido. Vá até o fim e clique ou pressione Enter para concluir, ou Escape para cancelar.",
   shapeStartSet:
     "{tool}: ponto inicial definido. Vá até o canto oposto e clique ou pressione Enter para concluir, ou Escape para cancelar.",
   cropStartSet:
-    "Canto inicial do recorte definido. Vá até o canto oposto e pressione Enter para concluir, ou Escape para cancelar.",
+    "Canto inicial do recorte definido. Vá até o canto oposto e clique ou pressione Enter para concluir, ou Escape para cancelar.",
+  cropResizeSet:
+    "Canto do recorte selecionado. Vá até a nova posição e clique ou pressione Enter para redimensionar, ou Escape para cancelar.",
   placementCancelled: "Posicionamento cancelado.",
   textInputOpened: "Campo de texto aberto.",
   cropUpdated: "Área de recorte atualizada.",
@@ -1219,12 +1227,15 @@ const JA_MESSAGES: WidgetMessages = {
   canvasEndpointsHint: "矢印キーで照準を移動し、EnterキーまたはSpaceキーで端点を配置、Escキーでキャンセルします。",
   canvasTextHint: "矢印キーで照準を移動し、EnterキーまたはSpaceキーでテキストメモを配置します。",
   canvasCropHint:
-    "ドラッグするか、矢印キーとEnterキーまたはSpaceキーで切り抜きの角を指定し、Escキーでキャンセルします。",
+    "クリックまたはドラッグするか、矢印キーとEnterキーまたはSpaceキーで切り抜きの角を指定し、Escキーでキャンセルします。",
   canvasSelectHint: "Tabキーで注釈に移動し、EnterキーまたはSpaceキーで選択、Deleteキーで削除します。",
   arrowStartSet: "矢印の始点を設定しました。終点に移動してクリックするかEnterキーで完了、Escキーでキャンセルします。",
   shapeStartSet:
     "{tool}: 始点を設定しました。反対側の角に移動してクリックするかEnterキーで完了、Escキーでキャンセルします。",
-  cropStartSet: "切り抜きの開始位置を設定しました。反対側の角に移動してEnterキーで完了、Escキーでキャンセルします。",
+  cropStartSet:
+    "切り抜きの開始位置を設定しました。反対側の角に移動してクリックするかEnterキーで完了、Escキーでキャンセルします。",
+  cropResizeSet:
+    "切り抜きの角を選択しました。新しい位置に移動してクリックするかEnterキーでサイズ変更、Escキーでキャンセルします。",
   placementCancelled: "配置をキャンセルしました。",
   textInputOpened: "テキスト入力を開きました。",
   cropUpdated: "切り抜き範囲を更新しました。",
@@ -1468,14 +1479,16 @@ const NL_MESSAGES: WidgetMessages = {
   canvasTextHint:
     "Gebruik de pijltoetsen om het richtkruis te verplaatsen, Enter of spatie om de tekstnotitie te plaatsen.",
   canvasCropHint:
-    "Sleep of gebruik de pijltoetsen met Enter of spatie om de hoeken van de uitsnede te plaatsen, Escape om te annuleren.",
+    "Klik of sleep, of gebruik de pijltoetsen met Enter of spatie om de hoeken van de uitsnede te plaatsen, Escape om te annuleren.",
   canvasSelectHint: "Tab om naar markeringen te gaan, Enter of spatie om te selecteren, Delete om te verwijderen.",
   arrowStartSet:
     "Beginpunt van de pijl geplaatst. Ga naar het eindpunt en klik of druk op Enter om af te ronden, of Escape om te annuleren.",
   shapeStartSet:
     "{tool}: beginpunt geplaatst. Ga naar de tegenoverliggende hoek en klik of druk op Enter om af te ronden, of Escape om te annuleren.",
   cropStartSet:
-    "Eerste hoek van de uitsnede geplaatst. Ga naar de tegenoverliggende hoek en druk op Enter om af te ronden, of Escape om te annuleren.",
+    "Eerste hoek van de uitsnede geplaatst. Ga naar de tegenoverliggende hoek en klik of druk op Enter om af te ronden, of Escape om te annuleren.",
+  cropResizeSet:
+    "Hoek van de uitsnede geselecteerd. Ga naar de nieuwe positie en klik of druk op Enter om het formaat te wijzigen, of Escape om te annuleren.",
   placementCancelled: "Plaatsen geannuleerd.",
   textInputOpened: "Tekstveld geopend.",
   cropUpdated: "Uitsnede bijgewerkt.",
@@ -1718,14 +1731,16 @@ const IT_MESSAGES: WidgetMessages = {
     "Usa le frecce per spostare il mirino, Invio o Spazio per posizionare le estremità, Esc per annullare.",
   canvasTextHint: "Usa le frecce per spostare il mirino, Invio o Spazio per posizionare la nota di testo.",
   canvasCropHint:
-    "Trascina o usa le frecce con Invio o Spazio per impostare gli angoli del ritaglio, Esc per annullare.",
+    "Fai clic o trascina, oppure usa le frecce con Invio o Spazio per impostare gli angoli del ritaglio, Esc per annullare.",
   canvasSelectHint: "Tab per scorrere le annotazioni, Invio o Spazio per selezionare, Canc per rimuovere.",
   arrowStartSet:
     "Punto iniziale della freccia impostato. Vai al punto finale e fai clic o premi Invio per terminare, Esc per annullare.",
   shapeStartSet:
     "{tool}: punto iniziale impostato. Vai all'angolo opposto e fai clic o premi Invio per terminare, Esc per annullare.",
   cropStartSet:
-    "Primo angolo del ritaglio impostato. Vai all'angolo opposto e premi Invio per terminare, Esc per annullare.",
+    "Primo angolo del ritaglio impostato. Vai all'angolo opposto e fai clic o premi Invio per terminare, Esc per annullare.",
+  cropResizeSet:
+    "Angolo del ritaglio selezionato. Vai alla nuova posizione e fai clic o premi Invio per ridimensionare, Esc per annullare.",
   placementCancelled: "Posizionamento annullato.",
   textInputOpened: "Campo di testo aperto.",
   cropUpdated: "Area di ritaglio aggiornata.",
