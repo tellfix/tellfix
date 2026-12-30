@@ -1,4 +1,4 @@
-import { act, createElement, createRef } from "react";
+import { act, createElement, createRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { IntegrationConnection } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -183,12 +183,12 @@ describe("DestinationControls primitives", () => {
     expect(stale.textContent).toBe("");
   });
 
-  it("renders Checkbox without description directly as a label with no aria-describedby", () => {
+  it("renders Checkbox without a description as only its label, with no aria-describedby", () => {
     for (const description of [undefined, null, false, ""]) {
       const host = render(
         checkboxElement({ checked: false, onChange: vi.fn(), disabled: false, description }, "Send every new report"),
       );
-      expect(host.firstElementChild?.tagName).toBe("LABEL");
+      expect(host.querySelector("label")?.textContent).toBe("Send every new report");
       expect(host.querySelector("p")).toBeNull();
       const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
       expect(input?.hasAttribute("aria-describedby")).toBe(false);
@@ -271,9 +271,28 @@ describe("DestinationControls primitives", () => {
       ),
     );
 
-    expect(host.firstElementChild?.tagName).toBe("LABEL");
     expect(host.querySelector("p")).toBeNull();
     expect(host.querySelector('input[type="checkbox"]')?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("keeps the same focused input when toggling shows or hides the description", () => {
+    function Toggle() {
+      const [on, setOn] = useState(true);
+      return checkboxElement(
+        { checked: on, onChange: setOn, disabled: false, description: on ? "Saving adds a webhook." : undefined },
+        "Move tasks and reports to done, and back, on both sides",
+      );
+    }
+    const host = render(createElement(Toggle));
+    const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    input?.focus();
+
+    for (const shown of [false, true]) {
+      act(() => input?.click());
+      expect(host.querySelector("p") !== null).toBe(shown);
+      expect(host.querySelector('input[type="checkbox"]')).toBe(input);
+      expect(document.activeElement).toBe(input);
+    }
   });
 
   it("renders DestinationHeading with expected label and styling", () => {

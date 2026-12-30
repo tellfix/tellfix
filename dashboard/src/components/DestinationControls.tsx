@@ -208,26 +208,27 @@ export function Checkbox({
 }) {
   const descriptionId = useId();
   const hasDescription = Boolean(description);
-  const control = (
-    <label className="flex items-center gap-2 text-sm text-default">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        disabled={disabled}
-        aria-describedby={hasDescription ? descriptionId : undefined}
-        className="size-4 accent-[var(--bg-brand)]"
-      />
-      {children}
-    </label>
-  );
-  if (!hasDescription) return control;
+  // The wrapper stays when there is no description: without it, a description
+  // that comes and goes as the box is ticked would remount the input and drop
+  // keyboard focus.
   return (
     <div>
-      {control}
-      <p id={descriptionId} className={descriptionClassName}>
-        {description}
-      </p>
+      <label className="flex items-center gap-2 text-sm text-default">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          disabled={disabled}
+          aria-describedby={hasDescription ? descriptionId : undefined}
+          className="size-4 accent-[var(--bg-brand)]"
+        />
+        {children}
+      </label>
+      {hasDescription && (
+        <p id={descriptionId} className={descriptionClassName}>
+          {description}
+        </p>
+      )}
     </div>
   );
 }
