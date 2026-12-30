@@ -618,17 +618,11 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async hasExternalComment(provider, destinationId, externalCommentId) {
         return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
       },
-      async recordCommentSync(input) {
-        const row = await convex.mutation(api.collaboration.recordCommentSync, {
-          commentId: input.commentId,
-          destinationId: input.destinationId,
-          provider: input.provider,
-          status: input.status,
-          error: input.error ?? null,
-          errorCode: input.errorCode ?? null,
-          ...(input.incrementAttempt !== undefined && { incrementAttempt: input.incrementAttempt }),
-        });
-        return { ...row, updatedAt: new Date(row.updatedAt) };
+      async claimCommentSync({ staleBefore, ...input }) {
+        return convex.mutation(api.collaboration.claimCommentSync, { ...input, staleBefore: staleBefore.getTime() });
+      },
+      async finishCommentSync({ errorCode = null, ...input }) {
+        await convex.mutation(api.collaboration.finishCommentSync, { ...input, errorCode });
       },
       async listCommentSyncs(commentIds) {
         const unique = [...new Set(commentIds)];

@@ -9,7 +9,7 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import { serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { commentSyncErrorCode, commentSyncStatus, nullable, provider } from "./validators.ts";
+import { commentSyncErrorCode, nullable, provider } from "./validators.ts";
 
 // Store.collaboration. See src/store/types.ts for the contract.
 
@@ -550,68 +550,84 @@ export const hasExternalComment = serverQuery({
   },
 });
 
-export const recordCommentSync = serverMutation({
+export const claimCommentSync = serverMutation({
   args: {
     commentId: v.string(),
     destinationId: v.string(),
     provider,
-    status: commentSyncStatus,
-    error: nullable(v.string()),
-    errorCode: nullable(commentSyncErrorCode),
-    incrementAttempt: v.optional(v.boolean()),
+    staleBefore: v.number(),
   },
-  handler: async (
-    ctx,
-    { commentId, destinationId, provider: extProvider, status, error, errorCode, incrementAttempt },
-  ) => {
-    const now = Date.now();
+  handler: async (ctx, { commentId, destinationId, provider: extProvider, staleBefore }) => {
     const existing = await ctx.db
       .query("issueCommentSyncs")
       .withIndex("by_comment_dest", (q) => q.eq("commentId", commentId).eq("destinationId", destinationId))
       .unique();
+    const links = await ctx.db
+      .query("issueCommentLinks")
+      .withIndex("by_comment", (q) => q.eq("commentId", commentId))
+      .collect();
+    const linked = links.some((l) => l.destinationId === destinationId);
+    if (!linked && existing?.status === "synced") return false;
+    if (!linked && existing?.status === "pending" && existing.updatedAt >= staleBefore) return false;
+    const next = {
+      status: linked ? ("synced" as const) : ("pending" as const),
+      error: null,
+      errorCode: null,
+      updatedAt: Date.now(),
+    };
     if (existing) {
-      const attempts = incrementAttempt ? existing.attempts + 1 : existing.attempts;
-      await ctx.db.patch("issueCommentSyncs", existing._id, {
-        provider: extProvider,
-        status,
-        error,
-        errorCode,
-        attempts,
-        updatedAt: now,
-      });
-      const updated = await ctx.db.get("issueCommentSyncs", existing._id);
-      if (!updated) throw new Error("comment sync vanished during update");
-      return strip(updated);
+      const attempts = linked ? existing.attempts : existing.attempts + 1;
+      await ctx.db.patch("issueCommentSyncs", existing._id, { ...next, attempts });
+      return !linked;
     }
-    const record = {
+    // Deleted before its push began: a row for it would never be cleaned up.
+    const comment = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", commentId))
+      .unique();
+    if (!comment) return false;
+    await ctx.db.insert("issueCommentSyncs", {
       commentId,
       destinationId,
       provider: extProvider,
-      status,
-      error,
-      errorCode,
       attempts: 1,
-      updatedAt: now,
-    };
-    await ctx.db.insert("issueCommentSyncs", record);
-    return record;
+      ...next,
+    });
+    return !linked;
+  },
+});
+
+export const finishCommentSync = serverMutation({
+  args: {
+    commentId: v.string(),
+    destinationId: v.string(),
+    status: v.union(v.literal("synced"), v.literal("failed")),
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+  },
+  handler: async (ctx, { commentId, destinationId, status, error, errorCode }) => {
+    const existing = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment_dest", (q) => q.eq("commentId", commentId).eq("destinationId", destinationId))
+      .unique();
+    if (!existing) return;
+    await ctx.db.patch("issueCommentSyncs", existing._id, { status, error, errorCode, updatedAt: Date.now() });
   },
 });
 
 export const listCommentSyncs = serverQuery({
   args: { commentIds: v.array(v.string()) },
   handler: async (ctx, { commentIds }) => {
-    const unique = [...new Set(commentIds)];
-    const out = [];
-    for (const commentId of unique) {
-      const rows = await ctx.db
-        .query("issueCommentSyncs")
-        .withIndex("by_comment", (q) => q.eq("commentId", commentId))
-        .collect();
-      rows.sort((a, b) => a.destinationId.localeCompare(b.destinationId));
-      for (const row of rows) out.push(strip(row));
-    }
-    return out;
+    const perComment = await Promise.all(
+      [...new Set(commentIds)].map(async (commentId) => {
+        const rows = await ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", commentId))
+          .collect();
+        return rows.sort((a, b) => a.destinationId.localeCompare(b.destinationId)).map(strip);
+      }),
+    );
+    return perComment.flat();
   },
 });
 

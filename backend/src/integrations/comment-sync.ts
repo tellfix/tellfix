@@ -10,6 +10,7 @@ import {
 import type { CommentSyncErrorCode, CommentSyncProvider, IntegrationProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { commentSyncStaleBefore } from "../lib/collaboration.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type {
   ConnectionRecord,
@@ -286,13 +287,15 @@ const linearCommentSync: CommentSync = {
         reportUnreadableToken(target.connection, err);
         return { ok: false, error: "unreadable Linear credentials" };
       }
-      if (err instanceof LinearApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof LinearApiError && err.status === 401) {
         await store.setConnectionStatus(target.connection.id, "needs_reauth", { credentials: usedCredentials });
-        return {
-          ok: false,
-          error: err.message,
-          errorCode: "needs_reauth",
-        };
+        return { ok: false, error: err.message, errorCode: "needs_reauth" };
+      }
+      // A connection from before comment sync lacks `comments:create`, and
+      // reconnecting grants it. It can still file issues, so it stays active:
+      // marking it would stop the project's reports over a comment.
+      if (err instanceof LinearApiError && err.status === 403) {
+        return { ok: false, error: err.message, errorCode: "needs_reauth" };
       }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -353,7 +356,8 @@ const COMMENT_SYNCS: readonly CommentSync[] = [githubCommentSync, linearCommentS
  * Dispatches a Tellfix comment to every sent delivery of `sync.provider`
  * whose destination has `syncComments: true`, persists per-destination sync
  * state (`pending` -> `synced` or `failed`), and records each created external
- * comment ID for deduplication. Skips destinations already marked `synced`.
+ * comment ID for deduplication. Skips destinations the comment is already on,
+ * and ones another push is posting it to.
  * Never throws: failures are persisted and logged.
  */
 async function pushComment(
@@ -381,19 +385,13 @@ async function pushComment(
       const target = syncingComments(sync.provider, targets, delivery.destinationId);
       if (!target) continue;
       await trackInFlightPush(pushKey(sync.provider, delivery.destinationId, issue.id), async () => {
-        const existingSyncs = (await collab.listCommentSyncs([comment.id])).get(comment.id) ?? [];
-        if (existingSyncs.some((s) => s.destinationId === delivery.destinationId && s.status === "synced")) {
-          return;
-        }
-        await collab.recordCommentSync({
-          commentId: comment.id,
-          destinationId: delivery.destinationId,
+        const key = { commentId: comment.id, destinationId: delivery.destinationId };
+        const claimed = await collab.claimCommentSync({
+          ...key,
           provider: sync.provider,
-          status: "pending",
-          error: null,
-          errorCode: null,
-          incrementAttempt: true,
+          staleBefore: commentSyncStaleBefore(),
         });
+        if (!claimed) return;
         let result: Awaited<ReturnType<CommentSync["post"]>>;
         try {
           result = await sync.post(deps, target, delivery, { id: comment.id, body: comment.body, authorName });
@@ -404,32 +402,20 @@ async function pushComment(
           const where = delivery.externalUrl ?? delivery.externalId ?? delivery.id;
           const sanitized = sanitizeSyncError(result.error);
           console.error(`[integrations] could not sync comment ${comment.id} to ${where}: ${sanitized}`);
-          await collab.recordCommentSync({
-            commentId: comment.id,
-            destinationId: delivery.destinationId,
-            provider: sync.provider,
+          await collab.finishCommentSync({
+            ...key,
             status: "failed",
             error: sanitized,
             errorCode: result.errorCode ?? null,
-            incrementAttempt: false,
           });
           return;
         }
         await collab.recordExternalCommentLink({
-          commentId: comment.id,
+          ...key,
           provider: sync.provider,
-          destinationId: delivery.destinationId,
           externalCommentId: result.externalCommentId,
         });
-        await collab.recordCommentSync({
-          commentId: comment.id,
-          destinationId: delivery.destinationId,
-          provider: sync.provider,
-          status: "synced",
-          error: null,
-          errorCode: null,
-          incrementAttempt: false,
-        });
+        await collab.finishCommentSync({ ...key, status: "synced", error: null });
       });
     }
   } catch (err) {

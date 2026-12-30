@@ -5349,83 +5349,78 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     // Empty input returns empty map
     expect((await store.collaboration.listCommentSyncs([])).size).toBe(0);
 
-    // pending -> failed -> retry pending (increments attempts) -> synced (clears error)
-    const pending1 = await store.collaboration.recordCommentSync({
-      commentId: c1.id,
-      destinationId: linDest.id,
-      provider: "linear",
-      status: "pending",
-      error: null,
-      incrementAttempt: true,
-    });
-    expect(pending1).toMatchObject({
-      commentId: c1.id,
-      destinationId: linDest.id,
+    const toLinear = { commentId: c1.id, destinationId: linDest.id };
+    const toGithub = { commentId: c1.id, destinationId: ghDest.id };
+    const longAgo = new Date(Date.now() - 60_000);
+    const claimLinear = (staleBefore = longAgo) =>
+      store.collaboration.claimCommentSync({ ...toLinear, provider: "linear", staleBefore });
+    const linearSync = async () =>
+      (await store.collaboration.listCommentSyncs([c1.id])).get(c1.id)?.find((s) => s.destinationId === linDest.id);
+
+    // Of two pushes at once, one gets it, and nobody else until it ends.
+    expect((await Promise.all([claimLinear(), claimLinear()])).filter(Boolean)).toHaveLength(1);
+    expect(await linearSync()).toMatchObject({
+      ...toLinear,
       provider: "linear",
       status: "pending",
       attempts: 1,
       error: null,
       errorCode: null,
     });
+    expect(await claimLinear()).toBe(false);
 
-    const failed1 = await store.collaboration.recordCommentSync({
-      commentId: c1.id,
-      destinationId: linDest.id,
-      provider: "linear",
+    // A failed one can be tried again, and so can one left pending too long.
+    await store.collaboration.finishCommentSync({
+      ...toLinear,
       status: "failed",
       error: "Reconnect Linear to grant comment access",
       errorCode: "needs_reauth",
     });
-    expect(failed1).toMatchObject({
+    expect(await linearSync()).toMatchObject({
       status: "failed",
       attempts: 1,
       error: "Reconnect Linear to grant comment access",
       errorCode: "needs_reauth",
     });
+    expect(await claimLinear()).toBe(true);
+    expect(await linearSync()).toMatchObject({ status: "pending", attempts: 2, error: null, errorCode: null });
+    expect(await claimLinear(new Date(Date.now() + 60_000))).toBe(true);
+    expect(await linearSync()).toMatchObject({ status: "pending", attempts: 3 });
 
-    const pending2 = await store.collaboration.recordCommentSync({
-      commentId: c1.id,
-      destinationId: linDest.id,
-      provider: "linear",
-      status: "pending",
-      error: null,
-      incrementAttempt: true,
-    });
-    expect(pending2).toMatchObject({
-      status: "pending",
-      attempts: 2,
-      error: null,
-      errorCode: null,
-    });
+    // A synced one never is, however old.
+    await store.collaboration.finishCommentSync({ ...toLinear, status: "synced", error: null });
+    expect(await claimLinear(new Date(Date.now() + 60_000))).toBe(false);
+    expect(await linearSync()).toMatchObject({ status: "synced", attempts: 3, error: null, errorCode: null });
 
-    const synced1 = await store.collaboration.recordCommentSync({
-      commentId: c1.id,
-      destinationId: linDest.id,
-      provider: "linear",
-      status: "synced",
-      error: null,
-    });
-    expect(synced1).toMatchObject({
-      status: "synced",
-      attempts: 2,
-      error: null,
-      errorCode: null,
-    });
-
-    await store.collaboration.recordCommentSync({
-      commentId: c1.id,
-      destinationId: ghDest.id,
+    // Nor is one already linked to a comment there: it is marked synced instead.
+    const claimGithub = () =>
+      store.collaboration.claimCommentSync({ ...toGithub, provider: "github", staleBefore: longAgo });
+    expect(await claimGithub()).toBe(true);
+    await store.collaboration.finishCommentSync({ ...toGithub, status: "failed", error: "GitHub returned 504" });
+    await store.collaboration.recordExternalCommentLink({
+      ...toGithub,
       provider: "github",
-      status: "failed",
-      error: "GitHub returned 502",
+      externalCommentId: `gh-${unique()}`,
     });
-    await store.collaboration.recordCommentSync({
+    expect(await claimGithub()).toBe(false);
+    expect((await store.collaboration.listCommentSyncs([c1.id])).get(c1.id)).toContainEqual(
+      expect.objectContaining({ ...toGithub, status: "synced", attempts: 1, error: null }),
+    );
+    // One from before sync states were kept has a link and no state.
+    await store.collaboration.recordExternalCommentLink({
       commentId: c2.id,
       destinationId: ghDest.id,
       provider: "github",
-      status: "synced",
-      error: null,
+      externalCommentId: `gh-${unique()}`,
     });
+    expect(
+      await store.collaboration.claimCommentSync({
+        commentId: c2.id,
+        destinationId: ghDest.id,
+        provider: "github",
+        staleBefore: longAgo,
+      }),
+    ).toBe(false);
 
     const listed = await store.collaboration.listCommentSyncs([c1.id, c2.id]);
     expect(listed.get(c1.id)).toHaveLength(2);
@@ -5440,6 +5435,9 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
 
     // Deleting a comment cascades its sync rows
     await store.collaboration.deleteComment(c1.id);
+    expect((await store.collaboration.listCommentSyncs([c1.id])).size).toBe(0);
+    // A push that ends after the delete leaves nothing behind.
+    await store.collaboration.finishCommentSync({ ...toLinear, status: "synced", error: null });
     expect((await store.collaboration.listCommentSyncs([c1.id])).size).toBe(0);
   });
 }

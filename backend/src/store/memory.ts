@@ -790,38 +790,29 @@ export function createMemoryStore(): Store {
             l.provider === provider && l.destinationId === destinationId && l.externalCommentId === externalCommentId,
         );
       },
-      async recordCommentSync({
-        commentId,
-        destinationId,
-        provider,
-        status,
-        error,
-        errorCode = null,
-        incrementAttempt = false,
-      }) {
-        const now = new Date();
+      async claimCommentSync({ commentId, destinationId, provider, staleBefore }) {
+        const linked = issueCommentLinks.some((l) => l.commentId === commentId && l.destinationId === destinationId);
         const existing = issueCommentSyncs.find((s) => s.commentId === commentId && s.destinationId === destinationId);
-        if (existing) {
-          existing.provider = provider;
-          existing.status = status;
-          existing.error = error;
-          existing.errorCode = errorCode;
-          if (incrementAttempt) existing.attempts += 1;
-          existing.updatedAt = now;
-          return { ...existing, updatedAt: new Date(existing.updatedAt) };
+        const updatedAt = new Date();
+        if (linked) {
+          const synced = { status: "synced" as const, error: null, errorCode: null, updatedAt };
+          if (existing) Object.assign(existing, synced);
+          else issueCommentSyncs.push({ commentId, destinationId, provider, attempts: 1, ...synced });
+          return false;
         }
-        const row: CommentSyncRecord = {
-          commentId,
-          destinationId,
-          provider,
-          status,
-          error,
-          errorCode,
-          attempts: 1,
-          updatedAt: now,
-        };
-        issueCommentSyncs.push(row);
-        return { ...row, updatedAt: new Date(row.updatedAt) };
+        const pending = { status: "pending" as const, error: null, errorCode: null, updatedAt };
+        if (!existing) {
+          issueCommentSyncs.push({ commentId, destinationId, provider, attempts: 1, ...pending });
+          return true;
+        }
+        if (existing.status === "synced") return false;
+        if (existing.status === "pending" && existing.updatedAt >= staleBefore) return false;
+        Object.assign(existing, pending, { attempts: existing.attempts + 1 });
+        return true;
+      },
+      async finishCommentSync({ commentId, destinationId, status, error, errorCode = null }) {
+        const existing = issueCommentSyncs.find((s) => s.commentId === commentId && s.destinationId === destinationId);
+        if (existing) Object.assign(existing, { status, error, errorCode, updatedAt: new Date() });
       },
       async listCommentSyncs(commentIds) {
         const wanted = new Set(commentIds);

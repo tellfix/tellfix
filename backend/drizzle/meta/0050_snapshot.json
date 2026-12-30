@@ -373,6 +373,12 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "widget_targeting": {
+          "name": "widget_targeting",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "sentry_org": {
           "name": "sentry_org",
           "type": "text",

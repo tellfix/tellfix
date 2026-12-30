@@ -698,7 +698,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, [issue, issueId, issueGate, pollRetry]);
 
   // Refresh comments silently while outbound tracker comment syncs are pending
-  // or immediately after posting a public comment to a synced tracker.
+  // (the server calls one failed once it has been for too long) or immediately
+  // after posting a public comment to a synced tracker. Each refresh sets
+  // `comments`, which arms the next, and a change made here drops one in flight.
   const setCommentsData = commentsResource.setData;
   const hasPendingCommentSync = useMemo(
     () => comments.some((c) => c.outboundSyncs?.some((s) => s.status === "pending")),
@@ -727,7 +729,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       cancelled = true;
       clearTimeout(t);
     };
-  }, [collaborationOn, hasPendingCommentSync, commentSyncPollRemaining, issueId, setCommentsData]);
+  }, [collaborationOn, comments, hasPendingCommentSync, commentSyncPollRemaining, issueId, setCommentsData]);
 
   // a feature request is reached from, and goes back to, Features
   const fromFeatures = issue?.kind === "feature";

@@ -12,7 +12,6 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
-  CommentSyncState,
   CommentVisibility,
   IntegrationProvider,
   Issue,
@@ -24,7 +23,7 @@ import type {
 } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { PROVIDER_NAME } from "../lib/integrations";
+import { PROVIDER_NAME, syncsComments } from "../lib/integrations";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
@@ -90,9 +89,14 @@ function CommentSyncFailures({
   destinations: readonly ProjectDestination[];
   retryingSyncKey: string | null;
   disabled: boolean;
-  onRetry: (commentId: string, destinationId: string) => void;
+  onRetry: (commentId: string, destinationId: string, button: HTMLButtonElement) => void;
 }) {
-  const failed = comment.outboundSyncs?.filter((s): s is CommentSyncState => s.status === "failed") ?? [];
+  // Once comment sync is turned off for the destination, a retry sends nothing.
+  const failed =
+    comment.outboundSyncs?.filter((s) => {
+      const config = destinations.find((d) => d.id === s.destinationId)?.config;
+      return s.status === "failed" && (!config || ("syncComments" in config && syncsComments(config)));
+    }) ?? [];
   if (failed.length === 0) return null;
   const settingsPath = `/projects/${projectId}/settings?tab=destinations`;
   return (
@@ -128,7 +132,7 @@ function CommentSyncFailures({
               variant="ghost"
               size="sm"
               disabled={disabled || retryingSyncKey !== null}
-              onClick={() => onRetry(comment.id, sync.destinationId)}
+              onClick={(e) => onRetry(comment.id, sync.destinationId, e.currentTarget)}
               aria-label={`Retry syncing comment to ${providerName}`}
               className="h-6 shrink-0 px-2 text-xs text-default hover:text-emphasis"
             >
@@ -482,6 +486,13 @@ export function IssueDiscussionPanel({
   const [busy, setBusy] = useState(false);
   const [retryingSyncKey, setRetryingSyncKey] = useState<string | null>(null);
   const refocusAfterSave = useRefocusAfterSave(busy);
+  const refocusAfterRetry = useRefocusAfterSave(retryingSyncKey !== null);
+  // A sync retry waits on the tracker while people go on commenting, so what
+  // comes back is applied to the comments as they are then.
+  const latestComments = useRef(comments);
+  useEffect(() => {
+    latestComments.current = comments;
+  }, [comments]);
   const [error, setError] = useState<string | null>(null);
 
   const [audience, setAudience] = useState<Audience>(undefined);
@@ -720,7 +731,7 @@ export function IssueDiscussionPanel({
         visibility,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
-      onCommentsChange([...comments, created]);
+      onCommentsChange([...latestComments.current, created]);
       setDraft("");
       setMentionedIds([]);
       setComposerMentionState(INITIAL_MENTION_STATE);
@@ -746,7 +757,7 @@ export function IssueDiscussionPanel({
         parentCommentId: parentId,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
-      onCommentsChange([...comments, created]);
+      onCommentsChange([...latestComments.current, created]);
       setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
       setReplyMentionedIds((prev) => ({ ...prev, [parentId]: [] }));
       setReplyMentionState((prev) => ({ ...prev, [parentId]: INITIAL_MENTION_STATE }));
@@ -796,15 +807,26 @@ export function IssueDiscussionPanel({
     }
   }
 
-  async function retryCommentSync(commentId: string, destinationId: string) {
+  async function retryCommentSync(commentId: string, destinationId: string, button: HTMLButtonElement) {
     if (busy || retryingSyncKey !== null) return;
     const key = `${commentId}:${destinationId}`;
+    refocusAfterRetry(button);
     setRetryingSyncKey(key);
     setError(null);
     try {
       const updated = await api.retryIssueCommentSync(issue.id, commentId, destinationId);
-      onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      const sync = updated.outboundSyncs?.find((s) => s.destinationId === destinationId);
+      // The notice and its button are about to go: the focus moves to the tab.
+      if (sync?.status !== "failed") refocusAfterRetry(openTab());
+      onCommentsChange(latestComments.current.map((c) => (c.id === updated.id ? updated : c)));
       onSyncRetried?.();
+      if (sync && sync.status !== "pending") {
+        const name = PROVIDER_NAME[sync.provider];
+        announce(
+          sync.status === "synced" ? `Comment synced to ${name}` : `Comment failed to sync to ${name}`,
+          "polite",
+        );
+      }
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -1028,7 +1050,7 @@ export function IssueDiscussionPanel({
                             destinations={destinations}
                             retryingSyncKey={retryingSyncKey}
                             disabled={busy}
-                            onRetry={(commentId, destinationId) => void retryCommentSync(commentId, destinationId)}
+                            onRetry={(...args) => void retryCommentSync(...args)}
                           />
                         </>
                       )}
@@ -1124,9 +1146,7 @@ export function IssueDiscussionPanel({
                                       destinations={destinations}
                                       retryingSyncKey={retryingSyncKey}
                                       disabled={busy}
-                                      onRetry={(commentId, destinationId) =>
-                                        void retryCommentSync(commentId, destinationId)
-                                      }
+                                      onRetry={(...args) => void retryCommentSync(...args)}
                                     />
                                   </>
                                 )}

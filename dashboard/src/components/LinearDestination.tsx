@@ -61,9 +61,7 @@ export function LinearDestination({
       addLabel="Add workspace"
       showStatusBadge
       reauthMessage={(label, dest) =>
-        dest && syncsComments(dest.config)
-          ? `Linear no longer accepts Tellfix in ${label}, or this connection is missing comment permission. Reports and synced comments are paused. Reconnect Linear to grant comment permission; the team and labels you picked stay as they are.`
-          : `Linear no longer accepts Tellfix in ${label}: its access was revoked, or has expired. Reports aren't being filed. Connect Linear again; the team and labels you picked stay as they are.`
+        `Linear no longer accepts Tellfix in ${label}: its access was revoked, or has expired. Reports aren't being filed${dest && syncsComments(dest.config) ? " and comments aren't syncing" : ""}. Connect Linear again; the team and labels you picked stay as they are.`
       }
       reauthLabel="Reconnect Linear"
       renderSettings={(props) => <TeamSettings {...props} />}
@@ -123,13 +121,9 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
           </Checkbox>
           <p className="mt-0.5 pl-6 text-xs text-muted">
             Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay
-            on the side where they were made. Existing Linear connections must reconnect to grant comment permission.
+            on the side where they were made. A Linear connection from before comment sync has to grant comment
+            permission first: press Add workspace and authorize the same workspace again.
           </p>
-          {syncComments && props.connectionStatus === "needs_reauth" && (
-            <p className="mt-1 pl-6 text-xs text-error">
-              This Linear connection needs to be reconnected to grant comment permission before comments can sync.
-            </p>
-          )}
         </div>
       </div>
     ),

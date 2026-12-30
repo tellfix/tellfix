@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import type { ConnectionStatus, IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
+import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
@@ -34,7 +34,6 @@ export interface OAuthSettingsRenderProps<P extends InstallProvider> {
   teamName: string;
   state: IntegrationsState;
   connectionId: string;
-  connectionStatus?: ConnectionStatus;
   destination: Extract<ProjectDestination, { provider: P }> | null;
   pending: DestinationAction | null;
   setPending: (pending: DestinationAction | null) => void;
@@ -357,7 +356,6 @@ function OAuthConnectionShell<P extends InstallProvider>({
               teamName,
               state,
               connectionId,
-              connectionStatus: connection?.status,
               destination: saved,
               pending,
               setPending,

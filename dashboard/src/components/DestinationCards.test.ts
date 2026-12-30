@@ -2187,7 +2187,7 @@ describe("migrated OAuth destination cards", () => {
     expect(findButton("Connecting…")).not.toBeNull();
   });
 
-  it("LinearDestination shows an explicit comment sync reconnect notice when needs_reauth and syncComments is enabled", async () => {
+  it("LinearDestination says comments are paused too when needs_reauth and syncComments is enabled", async () => {
     const conn: IntegrationConnection = {
       id: "lin-1",
       provider: "linear",
@@ -2228,7 +2228,7 @@ describe("migrated OAuth destination cards", () => {
     await flush();
     await flush();
 
-    expect(host.textContent).toContain("Reconnect Linear to grant comment permission");
+    expect(host.textContent).toContain("Reports aren't being filed and comments aren't syncing. Connect Linear again");
   });
 
   it("SlackDestination renders InlineRetryError on channel load failure, recovers on Retry, and preserves needs_reauth", async () => {

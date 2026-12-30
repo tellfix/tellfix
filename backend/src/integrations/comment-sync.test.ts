@@ -4,12 +4,18 @@ import { join, relative } from "node:path";
 import { convexTest } from "convex-test";
 import { Hono } from "hono";
 import { signJiraWebhookJwt } from "@tellfix/integrations";
-import type { CommentSyncProvider, JiraDestinationConfig, LinearDestinationConfig } from "@tellfix/shared";
+import type {
+  CommentSyncProvider,
+  IssueComment,
+  JiraDestinationConfig,
+  LinearDestinationConfig,
+} from "@tellfix/shared";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import schema from "../../convex/schema.ts";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { resolveDeps, type Deps } from "../deps.ts";
+import { toIssueComment } from "../lib/collaboration.ts";
 import { issueCommentsRoute } from "../routes/collaboration.ts";
 import { githubWebhook, jiraWebhook, linearWebhook } from "../routes/webhooks.ts";
 import { createConvexStore } from "../store/convex.ts";
@@ -1281,7 +1287,7 @@ describe("bidirectional comment sync", () => {
     expect(await collab.hasExternalComment("linear", linDest.id, "lin-echo-77")).toBe(true);
   });
 
-  it("persists per-comment sync state, marks Linear needs_reauth on 401/403, and retries only failed destinations without duplicating synced ones", async () => {
+  it("persists per-comment sync state, asks to reconnect Linear on 401/403, and retries only failed destinations without duplicating synced ones", async () => {
     const { store, deps } = makeTestEnv();
     const { user, team, project, issue } = await seedProjectAndIssue(store);
     const integrations = store.integrations!;
@@ -1374,7 +1380,8 @@ describe("bidirectional comment sync", () => {
     });
     apiApp.route("/api/issues", issueCommentsRoute);
 
-    // 1. Initial push: GitHub succeeds, Linear returns 403 -> marks Linear needs_reauth
+    // 1. Initial push: GitHub succeeds, Linear returns 403. The comment asks to
+    //    reconnect, and the connection stays active: it still files reports.
     const localComment = await collab.createComment({
       issueId: issue.id,
       authorId: user.id,
@@ -1387,7 +1394,7 @@ describe("bidirectional comment sync", () => {
 
     expect(ghCalls).toBe(1);
     expect(linCalls).toBe(1);
-    expect((await integrations.getConnection(linConn.id))?.status).toBe("needs_reauth");
+    expect((await integrations.getConnection(linConn.id))?.status).toBe("active");
 
     const listRes = await apiApp.request(`/api/issues/${issue.id}/comments`);
     expect(listRes.status).toBe(200);
@@ -1416,8 +1423,7 @@ describe("bidirectional comment sync", () => {
       attempts: 1,
     });
 
-    // 2. Also verify 401 marks needs_reauth
-    await integrations.setConnectionStatus(linConn.id, "active");
+    // 2. A 401 is the connection's: it is marked needs_reauth
     linearStatus = 401;
     const retry401 = await apiApp.request(`/api/issues/${issue.id}/comments/${localComment.id}/retry-sync`, {
       method: "POST",
@@ -1492,5 +1498,82 @@ describe("bidirectional comment sync", () => {
       });
       expect(res.status).toBe(400);
     }
+
+    // 5. Two retries at once post one comment
+    linearStatus = 403;
+    const twice = await collab.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Rolling out now",
+      mentionedUserIds: [],
+    });
+    await pushCommentEverywhere(deps, issue, twice, "Alice");
+    linearStatus = 200;
+    const before = linCalls;
+    const retry = () =>
+      apiApp.request(`/api/issues/${issue.id}/comments/${twice.id}/retry-sync`, { method: "POST", body: "{}" });
+    await Promise.all([retry(), retry()]);
+    expect(linCalls).toBe(before + 1);
+
+    // 6. A comment synced before states were kept has only its link: no repost
+    const older = await collab.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Looking into it",
+      mentionedUserIds: [],
+    });
+    for (const [provider, destinationId] of [
+      ["github", ghDest.id],
+      ["linear", linDest.id],
+    ] as const) {
+      await collab.recordExternalCommentLink({
+        commentId: older.id,
+        provider,
+        destinationId,
+        externalCommentId: `older-${provider}`,
+      });
+    }
+    const calls = [ghCalls, linCalls];
+    const olderRes = await apiApp.request(`/api/issues/${issue.id}/comments/${older.id}/retry-sync`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect([ghCalls, linCalls]).toEqual(calls);
+    expect(((await olderRes.json()) as IssueComment).outboundSyncs?.map((s) => s.status)).toEqual(["synced", "synced"]);
+  });
+
+  it("shows a sync cut off mid-push as failed, so it can be retried", async () => {
+    const { store } = makeTestEnv();
+    const { user, issue } = await seedProjectAndIssue(store);
+    const comment = await store.collaboration!.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "On it",
+      mentionedUserIds: [],
+    });
+    const pendingSince = (updatedAt: Date) =>
+      toIssueComment(comment, new Map(), [
+        {
+          commentId: comment.id,
+          destinationId: "d1",
+          provider: "linear",
+          status: "pending",
+          error: null,
+          errorCode: null,
+          attempts: 1,
+          updatedAt,
+        },
+      ]).outboundSyncs?.[0];
+    expect(pendingSince(new Date())).toMatchObject({ status: "pending" });
+    expect(pendingSince(new Date(Date.now() - 10 * 60_000))).toMatchObject({
+      status: "failed",
+      error: "The sync was interrupted",
+    });
   });
 });

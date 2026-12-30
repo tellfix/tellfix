@@ -113,5 +113,31 @@ test("public replies and Linear comments sync both ways, and internal ones stay 
   // Our own reply came back from Linear as a webhook too: it is not a second comment.
   await expect(page.getByText("Thanks @alex, fixed in the next release")).toHaveCount(1);
   await expect(page.getByText("(via Tellfix)")).toHaveCount(0);
+
+  await ada.say("replies while Linear refuses comments, and is told it didn't get there");
+  await page.goto(`${FAKE_LINEAR_URL}/issues`);
+  await page.getByRole("button", { name: "Refuse comments" }).click();
+  await page.goto(`/projects/${projectId}/issues/${issueId}`);
+  await expect(page.getByText("Comments synced")).toBeVisible();
+  await page.getByRole("radio", { name: "Public reply" }).click();
+  await reply.fill("It ships on Friday");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText(/Failed to sync to Linear: Missing comments:create scope/)).toBeVisible();
+  await expect(page.getByText("Comment sync failed")).toBeVisible();
+  await expect(page.getByText("Comments synced")).toHaveCount(0);
+
+  await ada.say("retries once Linear takes comments, and it gets there once");
+  const linear = await ada.context.newPage();
+  await linear.goto(`${FAKE_LINEAR_URL}/issues`);
+  await linear.getByRole("button", { name: "Allow comments" }).click();
+  await page.getByRole("button", { name: "Retry syncing comment to Linear" }).click();
+  await expect(page.getByText("Comments synced")).toBeVisible();
+  await expect(page.getByText(/Failed to sync to Linear/)).toHaveCount(0);
+  await linear.goto(`${FAKE_LINEAR_URL}/issues`);
+  await expect(linear.getByRole("row", { name: new RegExp(text) }).getByText("It ships on Friday")).toHaveCount(1);
+
+  // A refused comment stops no reports: the connection is still in use.
+  await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+  await expect(card.getByText("Sending", { exact: true })).toBeVisible();
   await ada.context.close();
 });

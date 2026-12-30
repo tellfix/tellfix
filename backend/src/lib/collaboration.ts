@@ -49,12 +49,22 @@ export function toProjectTag(row: ProjectTagRecord): ProjectTag {
   };
 }
 
+/** Longer than any push takes. A sync still `pending` after it was cut off,
+ *  such as by a restart, and may be tried again. */
+const COMMENT_SYNC_STALE_MS = 2 * 60_000;
+
+export function commentSyncStaleBefore(): Date {
+  return new Date(Date.now() - COMMENT_SYNC_STALE_MS);
+}
+
 function toCommentSyncState(row: CommentSyncRecord): CommentSyncState {
+  const interrupted = row.status === "pending" && row.updatedAt < commentSyncStaleBefore();
+  const error = interrupted ? "The sync was interrupted" : row.error;
   return {
     destinationId: row.destinationId,
     provider: row.provider,
-    status: row.status,
-    ...(row.error !== null && { error: row.error }),
+    status: interrupted ? "failed" : row.status,
+    ...(error !== null && { error }),
     ...(row.errorCode !== null && { errorCode: row.errorCode }),
     attempts: row.attempts,
     updatedAt: row.updatedAt.toISOString(),

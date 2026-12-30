@@ -1686,17 +1686,25 @@ interface CollaborationStore {
   }): Promise<boolean>;
   /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
   hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
-  /** Inserts or updates the outbound sync state for `(commentId, destinationId)`.
-   *  When `incrementAttempt` is true (default when inserting), increments `attempts`. */
-  recordCommentSync(input: {
+  /** Atomically takes the right to post a comment to a destination, marking it
+   *  `pending` and counting the attempt. False when it must not be posted:
+   *  already synced, already linked to a comment there (which marks it
+   *  `synced`), or `pending` since `staleBefore` or later, so another push has it. */
+  claimCommentSync(input: {
     commentId: string;
     destinationId: string;
     provider: IntegrationProvider;
-    status: CommentSyncStatus;
+    staleBefore: Date;
+  }): Promise<boolean>;
+  /** Records how a claimed sync ended. Does nothing when the comment or the
+   *  destination was deleted meanwhile. */
+  finishCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    status: Exclude<CommentSyncStatus, "pending">;
     error: string | null;
     errorCode?: CommentSyncErrorCode | null;
-    incrementAttempt?: boolean;
-  }): Promise<CommentSyncRecord>;
+  }): Promise<void>;
   /** Batch-fetch outbound sync states for a list of comment IDs (no N+1). */
   listCommentSyncs(commentIds: readonly string[]): Promise<Map<string, CommentSyncRecord[]>>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */

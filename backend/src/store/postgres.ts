@@ -1661,42 +1661,44 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return Boolean(existing);
       },
-      async recordCommentSync({
-        commentId,
-        destinationId,
-        provider,
-        status,
-        error,
-        errorCode = null,
-        incrementAttempt = false,
-      }) {
-        const now = new Date();
-        const [row] = await db
+      async claimCommentSync({ commentId, destinationId, provider, staleBefore }) {
+        const updatedAt = new Date();
+        const key = { commentId, destinationId, provider };
+        const target = [issueCommentSyncs.commentId, issueCommentSyncs.destinationId];
+        const [link] = await db
+          .select({ commentId: issueCommentLinks.commentId })
+          .from(issueCommentLinks)
+          .where(and(eq(issueCommentLinks.commentId, commentId), eq(issueCommentLinks.destinationId, destinationId)))
+          .limit(1);
+        if (link) {
+          const synced = { status: "synced" as const, error: null, errorCode: null, updatedAt };
+          await db
+            .insert(issueCommentSyncs)
+            .values({ ...key, ...synced })
+            .onConflictDoUpdate({ target, set: synced });
+          return false;
+        }
+        // One statement, so of two claims at once only one gets a row back.
+        const pending = { status: "pending" as const, error: null, errorCode: null, updatedAt };
+        const claimed = await db
           .insert(issueCommentSyncs)
-          .values({
-            commentId,
-            destinationId,
-            provider,
-            status,
-            error,
-            errorCode,
-            attempts: 1,
-            updatedAt: now,
-          })
+          .values({ ...key, ...pending })
           .onConflictDoUpdate({
-            target: [issueCommentSyncs.commentId, issueCommentSyncs.destinationId],
-            set: {
-              provider,
-              status,
-              error,
-              errorCode,
-              updatedAt: now,
-              ...(incrementAttempt && { attempts: sql`${issueCommentSyncs.attempts} + 1` }),
-            },
+            target,
+            set: { ...pending, attempts: sql`${issueCommentSyncs.attempts} + 1` },
+            setWhere: or(
+              eq(issueCommentSyncs.status, "failed"),
+              and(eq(issueCommentSyncs.status, "pending"), lt(issueCommentSyncs.updatedAt, staleBefore)),
+            ),
           })
-          .returning();
-        if (!row) throw new Error("comment sync upsert returned no row");
-        return row;
+          .returning({ commentId: issueCommentSyncs.commentId });
+        return claimed.length > 0;
+      },
+      async finishCommentSync({ commentId, destinationId, status, error, errorCode = null }) {
+        await db
+          .update(issueCommentSyncs)
+          .set({ status, error, errorCode, updatedAt: new Date() })
+          .where(and(eq(issueCommentSyncs.commentId, commentId), eq(issueCommentSyncs.destinationId, destinationId)));
       },
       async listCommentSyncs(commentIds) {
         const unique = [...new Set(commentIds)];
