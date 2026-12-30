@@ -1,4 +1,4 @@
-import type { IssueStatus } from "@tellfix/shared";
+import type { IssueStatus, WidgetTargeting } from "@tellfix/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { generateProjectKey } from "../lib/projectKey.ts";
@@ -341,6 +341,22 @@ function projectTests(get: () => Store) {
       allowedApps: ["com.acme.app"],
     });
     expect((await store.projects.get(given.id))?.allowedApps).toEqual(["com.acme.app"]);
+  });
+
+  it("keeps a project's widget targeting, and forgets it on null", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project.widgetTargeting).toBeNull();
+    const widgetTargeting: WidgetTargeting = {
+      includePaths: ["/app/**"],
+      excludePaths: ["/app/billing"],
+      devices: ["desktop"],
+      segments: [{ field: "Plan", operator: "not_equals", value: "Free" }],
+    };
+    expect(await store.projects.update(project.id, { widgetTargeting })).toEqual({ ...project, widgetTargeting });
+    expect(await store.projects.update(project.id, { name: "Renamed" })).toMatchObject({ widgetTargeting });
+    expect((await store.projects.getByKey(project.key))?.widgetTargeting).toEqual(widgetTargeting);
+    expect(await store.projects.update(project.id, { widgetTargeting: null })).toEqual({ ...project, name: "Renamed" });
   });
 
   it("keeps a sealed AI key, and forgets it on null", async () => {
