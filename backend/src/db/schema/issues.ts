@@ -20,6 +20,7 @@ import type {
   IssuePriority,
   IssueStatus,
   Region,
+  StoredAttachment,
   TranscriptStatus,
 } from "@tellfix/shared";
 
@@ -93,6 +94,7 @@ export const issues = pgTable(
     // audio or transcription was disabled at ingest time.
     audioTranscript: text("audio_transcript"),
     audioTranscriptStatus: text("audio_transcript_status").$type<TranscriptStatus>(),
+    attachments: jsonb("attachments").$type<StoredAttachment[]>(),
     region: jsonb("region").$type<Region>(),
     metadata: jsonb("metadata").$type<CapturedMetadata>().notNull(),
     // An issue imported from another tool: which, and its id there. Null on

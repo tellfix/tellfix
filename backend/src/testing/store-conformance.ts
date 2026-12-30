@@ -187,6 +187,15 @@ function everyField(projectId: string, assigneeId: string): Complete<NewIssue> {
     audioKey: `${projectId}/i/audio.webm`,
     audioMime: "audio/webm",
     audioTranscriptStatus: "failed",
+    attachments: [
+      {
+        id: "att-1",
+        key: `${projectId}/i/attachments/att-1.har`,
+        filename: "checkout-error.har",
+        mime: "application/json",
+        sizeBytes: 1420,
+      },
+    ],
     region: {
       x: 1,
       y: 2,

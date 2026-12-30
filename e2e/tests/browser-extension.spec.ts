@@ -41,6 +41,9 @@ const PAGES: Record<string, { type: string; body: string }> = {
   },
 };
 
+/** A file Lee attaches to the report. */
+const TRACE = { name: "checkout.har", body: '{"log":{"entries":[]}}' };
+
 let site: Server;
 
 test.beforeAll(async () => {
@@ -99,10 +102,17 @@ async function tabId(popup: Page, url: string): Promise<number> {
 }
 
 /** Types `text` as the report under way on `page`, and sends it. */
-async function send(page: Page, text: string): Promise<void> {
+async function send(page: Page, text: string, attachment?: { name: string; body: string }): Promise<void> {
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Prefer to type?" }).click();
   await page.getByPlaceholder("Describe what went wrong").fill(text);
+  if (attachment) {
+    const { name, body } = attachment;
+    await page
+      .locator('input[type="file"]')
+      .setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from(body) });
+    await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
+  }
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Thanks! Feedback sent.")).toBeVisible();
 }
@@ -213,7 +223,7 @@ async function reportBug(browser: "Chrome" | "Safari") {
       const refusals = () => (globalThis as unknown as { refusedCaptures: number }).refusedCaptures;
       expect(await context.serviceWorkers()[0]!.evaluate(refusals)).toBeGreaterThan(0);
     }
-    await send(shop, "Pay now does nothing");
+    await send(shop, "Pay now does nothing", TRACE);
   });
 
   await test.step("the confirmation copies and opens the report's dashboard page", async () => {
@@ -236,6 +246,8 @@ async function reportBug(browser: "Chrome" | "Safari") {
     const report = await opened;
     await expect(report).toHaveURL(href!);
     await expect(report.getByText("Pay now does nothing").first()).toBeVisible();
+    await expect(report.getByRole("link", { name: `Download ${TRACE.name}` })).toBeVisible();
+    await report.screenshot({ path: test.info().outputPath("report-attachments.png"), fullPage: true });
     await report.close();
   });
 
@@ -245,6 +257,7 @@ async function reportBug(browser: "Chrome" | "Safari") {
     const [issue] = (await res.json()) as {
       text: string;
       screenshot?: { url: string };
+      attachments?: { url: string; filename: string }[];
       metadata: { url: string; source?: string; identity?: { email?: string }; console?: { text: string }[] };
     }[];
     expect(issue).toMatchObject({
@@ -257,6 +270,11 @@ async function reportBug(browser: "Chrome" | "Safari") {
     const png = await shot.body();
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect(png.readUInt32BE(16)).toBe(shop.viewportSize()?.width);
+    // the file Lee attached made it past the extension's messages, bytes and name
+    expect(issue?.attachments).toMatchObject([{ filename: TRACE.name }]);
+    const trace = await context.request.get(issue?.attachments?.[0]?.url ?? "");
+    expect(await trace.text()).toBe(TRACE.body);
+    expect(trace.headers()["content-disposition"]).toBe("attachment");
     // Lee's error came before the click, and nobody asked to keep those
     expect(issue?.metadata.console).toEqual([]);
   });

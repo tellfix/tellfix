@@ -76,6 +76,7 @@ This is what `tellfixTransport()` in `@tellfix/core` sends and what
 | `session` | file, `application/gzip` or `application/json` | | rrweb event log `{ v: 1, events, audioOffsetMs? }`, gzipped when the browser can |
 | `video` | file, `video/*` | | a screen recording (older clients) |
 | `audio` | file, `audio/*` | optional; satisfies a bug or feature request without `text` | voice note, or the mic track of a recording |
+| `attachments` | file, repeated | no | supporting files the user picked, up to 5: PNG, JPEG, WebP, GIF, PDF, TXT, LOG, CSV, JSON, HAR, ZIP, DOC, DOCX or MP4, by file extension. `parsed.attachments` has each with a cleaned filename and a safe type; serve anything but an image as a download |
 | `events` | file, `application/json` | no | from a native app: the steps the user took, below |
 | `crash` | file, `application/json` | optional; a bug's capture on its own | from a native app: its last crash, ANR or hang, below |
 
@@ -293,6 +294,8 @@ compile if the two drift.
 | `400` | `{ "error": "Invalid events json" }` etc. | `events` or `crash` is not JSON |
 | `400` | `{ "error": "Invalid crash", "issues": [...] }` etc. | `events` or `crash` fails its format |
 | `400` | `{ "error": "Missing text or audio" }` | a feature request with nothing said |
+| `400` | `{ "error": "Attachment file type is not allowed" }` etc. | an attachment of another type, or whose bytes don't match its extension |
+| `400` | `{ "error": "Too many attachments (maximum 5)" }` | more attachments than the limit |
 | `413` | `{ "error": "<part> too large" }` | over the limit |
 
 The Tellfix backend adds, after parsing:
@@ -319,8 +322,10 @@ check lets through.
 ### Limits
 
 `DEFAULT_INGEST_LIMITS` is 5 MB screenshot, 50 MB video, 15 MB session,
-10 MB audio, 1 MB events, 1 MB crash, 2 MB json. Pass your own `IngestLimits` to change them.
-The whole body may be their sum plus 64 KB (`maxIngestBodyBytes`), or
+10 MB audio, 1 MB events, 1 MB crash, 2 MB json, and 5 attachments of 10 MB
+each, 25 MB together. Pass your own `IngestLimits` to change them.
+The whole body may be their sum plus 64 KB (`maxIngestBodyBytes`; of video
+and attachments, which no client sends together, only the larger counts), or
 `totalBytes` when set: a declared `Content-Length` over it is a 413 before
 anything is read. A part over its cap is a 413 naming the part.
 
