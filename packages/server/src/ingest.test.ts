@@ -268,6 +268,8 @@ describe("parseIngest", () => {
 
   it("fast-rejects a request whose Content-Length exceeds totalBytes", async () => {
     const maxBody = maxIngestBodyBytes(DEFAULT_INGEST_LIMITS);
+    // Attachments share the video's room, so they don't raise what a Worker reads.
+    expect(maxBody).toBe(maxIngestBodyBytes({ ...DEFAULT_INGEST_LIMITS, attachmentsTotalBytes: 0 }));
     const req = new Request("http://x/ingest", {
       method: "POST",
       headers: { "content-length": String(maxBody + 1) },

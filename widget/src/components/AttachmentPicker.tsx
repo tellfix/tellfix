@@ -37,6 +37,8 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
         multiple
         accept={ATTACHMENT_ACCEPT}
         aria-label="Attach files"
+        // The button below opens it: a second, unseen tab stop helps no one.
+        tabIndex={-1}
         onChange={(e) => handleFiles(e.target.files)}
         className="sr-only"
       />

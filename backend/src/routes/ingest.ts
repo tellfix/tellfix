@@ -540,11 +540,13 @@ export async function acceptReport(
     }
 
     if (parsed.attachments) {
+      // One at a time, unlike the rest: up to 25 MB of them, and a Worker has
+      // 128 MB for the upload and every copy of it.
       for (const att of parsed.attachments) {
         const attachmentId = crypto.randomUUID();
         const key = `${base}/attachments/${attachmentId}.${att.ext}`;
         const bytes = new Uint8Array(await att.file.arrayBuffer());
-        files.put(key, bytes, att.mime);
+        await files.put(key, bytes, att.mime);
         attachments.push({
           id: attachmentId,
           key,

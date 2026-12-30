@@ -59,19 +59,20 @@ const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 const utf8 = new TextEncoder();
 
 /** Maximum total multipart request body size in bytes for `limits`:
- *  `limits.totalBytes` when set, otherwise the sum of all part limits plus
- *  modest multipart framing overhead. */
+ *  `limits.totalBytes` when set, otherwise the sum of the part limits (of
+ *  video and attachments, the larger) plus modest multipart framing overhead. */
 export function maxIngestBodyBytes(limits: IngestLimits): number {
   if (limits.totalBytes !== undefined) return limits.totalBytes;
   return (
     limits.screenshotBytes +
-    limits.videoBytes +
+    // One or the other: the native apps send a video and the web widget attached
+    // files. Counting both would let a Worker (128 MB) read a body it can't hold.
+    Math.max(limits.videoBytes, limits.attachmentsTotalBytes ?? DEFAULT_ATTACHMENTS_TOTAL_BYTES) +
     limits.sessionBytes +
     limits.audioBytes +
     limits.eventsBytes +
     limits.crashBytes +
     (limits.jsonBytes ?? DEFAULT_JSON_BYTES) +
-    (limits.attachmentsTotalBytes ?? DEFAULT_ATTACHMENTS_TOTAL_BYTES) +
     MULTIPART_OVERHEAD_BYTES
   );
 }
