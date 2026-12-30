@@ -11,7 +11,7 @@ import {
   strip,
 } from "./lib/server.ts";
 import { emptyUsageIndex } from "./lib/usageBuckets.ts";
-import { emailCaptureMode, nullable, widgetFormField, widgetLauncherStyle } from "./validators.ts";
+import { emailCaptureMode, nullable, widgetFormField, widgetLauncherStyle, widgetTargeting } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -38,6 +38,7 @@ export const create = serverMutation({
     key: v.string(),
     allowedOrigins: v.array(v.string()),
     allowedApps: v.optional(v.array(v.string())),
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     widgetFormFields: v.optional(v.array(widgetFormField)),
@@ -57,6 +58,7 @@ export const create = serverMutation({
     ctx,
     {
       allowedApps,
+      widgetTargeting: targeting,
       emailCapture,
       nameCapture,
       widgetFormFields,
@@ -90,6 +92,7 @@ export const create = serverMutation({
     const record = {
       ...input,
       allowedApps: allowedApps ?? [],
+      widgetTargeting: targeting ?? null,
       emailCapture: emailCapture ?? ("off" as const),
       nameCapture: nameCapture ?? false,
       widgetFormFields: widgetFormFields ?? [],
@@ -156,6 +159,7 @@ export const update = serverMutation({
     name: v.optional(v.string()),
     allowedOrigins: v.optional(v.array(v.string())),
     allowedApps: v.optional(v.array(v.string())),
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
     widgetBrand: v.optional(nullable(v.string())),
@@ -185,6 +189,7 @@ export const update = serverMutation({
       name,
       allowedOrigins,
       allowedApps,
+      widgetTargeting: targeting,
       sentryOrg,
       aiKey,
       widgetBrand,
@@ -227,6 +232,7 @@ export const update = serverMutation({
       ...(name !== undefined && { name }),
       ...(allowedOrigins !== undefined && { allowedOrigins }),
       ...(allowedApps !== undefined && { allowedApps }),
+      ...(targeting !== undefined && { widgetTargeting: targeting }),
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
       ...(widgetBrand !== undefined && { widgetBrand }),

@@ -222,6 +222,7 @@ ingest.post(
     return c.json<WidgetAccess>({
       ...widgetAccess(review, project.emailCapture, project.nameCapture, project.widgetFormFields),
       ...(brand !== null && { widgetBrand: brand }),
+      ...(project.widgetTargeting && { targeting: project.widgetTargeting }),
       ...(project.widgetColor && { widgetColor: project.widgetColor }),
       ...(project.widgetLauncherStyle &&
         project.widgetLauncherStyle !== "circle" && { widgetLauncherStyle: project.widgetLauncherStyle }),

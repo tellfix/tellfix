@@ -1306,6 +1306,7 @@ function toProject(
     key: toProjectKey(row.key),
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps ?? [],
+    widgetTargeting: row.widgetTargeting ?? null,
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",

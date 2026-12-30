@@ -36,6 +36,7 @@ import type {
   TeamRole,
   TranscriptStatus,
   WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -139,6 +140,9 @@ export interface ProjectRecord {
   /** Bundle IDs and package names whose reports ingest takes; empty allows
    *  any app. */
   allowedApps: string[];
+  /** Client-side widget visibility rules (URL paths, devices, user segments).
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug, for links to a report's Sentry ids.
    *  Null when unset. */
   sentryOrg: string | null;
@@ -213,6 +217,7 @@ type NewProject = Omit<
   | "id"
   | "createdAt"
   | "allowedApps"
+  | "widgetTargeting"
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
@@ -240,6 +245,7 @@ type NewProject = Omit<
   | "installBlockedAt"
 > & {
   allowedApps?: string[];
+  widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
@@ -689,6 +695,8 @@ interface ProjectStore {
       name?: string;
       allowedOrigins?: string[];
       allowedApps?: string[];
+      /** null clears all targeting rules. */
+      widgetTargeting?: WidgetTargeting | null;
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
