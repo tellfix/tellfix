@@ -838,6 +838,7 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
     // Safari's MediaRecorder can produce MP4 instead of WebM.
     form.append("audio", audio, audio.type === "audio/mp4" ? "voice.m4a" : "voice.webm");
   }
+  for (const { name, data } of wire.attachments ?? []) form.append("attachments", dataUrlToBlob(data), name);
   return form;
 }
 

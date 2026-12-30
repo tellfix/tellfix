@@ -33,6 +33,7 @@ function sampleIssue(overrides: Partial<IssueRecord> = {}): IssueRecord {
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     metadata: {
       url: "https://app.example.com/checkout",
