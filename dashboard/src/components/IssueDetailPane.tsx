@@ -10,9 +10,11 @@ import type {
   Issue,
   IssueComment,
   IssueEvent,
+  IssueListItem,
   IssueTriagePatch,
   ProjectDestination,
   ProjectTag,
+  SimilarIssue,
   TeamMember,
 } from "@tellfix/shared";
 
@@ -37,6 +39,7 @@ import { useAppEvents } from "../lib/use-app-events";
 import { useLoaded } from "../lib/use-loaded";
 import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { MergeReportDialog } from "./MergeReportDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
@@ -182,6 +185,7 @@ const EMPTY_EVENTS: readonly IssueEvent[] = [];
 const EMPTY_COMMENTS: readonly IssueComment[] = [];
 const EMPTY_TAGS: readonly ProjectTag[] = [];
 const EMPTY_MEMBERS: readonly TeamMember[] = [];
+const EMPTY_SIMILAR: readonly SimilarIssue[] = [];
 
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
@@ -218,6 +222,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const lastTriageErrorRef = useRef<string | null>(null);
+  const [mergeDialog, setMergeDialog] = useState<{ issueId: string; open: boolean; error: string | null } | null>(null);
+  const mergeDialogOpen = mergeDialog?.issueId === issueId && mergeDialog.open;
+  const mergeDialogError = mergeDialog?.issueId === issueId ? mergeDialog.error : null;
+  const [similarState, setSimilarState] = useState<{ issueId: string; items: SimilarIssue[] } | null>(null);
+  const similarIssues = similarState?.issueId === issueId ? similarState.items : EMPTY_SIMILAR;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -317,6 +327,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || triage.busy) return false;
       const before = triageSnapshot(issue);
       triageInFlight.current = true;
+      lastTriageErrorRef.current = null;
       updateIssue((prev) => ({
         ...applyTriage(prev, patch),
         ...(optimistic?.duplicateTarget && { duplicateTarget: optimistic.duplicateTarget }),
@@ -333,7 +344,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         // only the fields this patch touched; anything else that changed
         // while it was out stays
         updateIssue((prev) => revertTriage(prev, before, patch));
-        setTriage({ busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+        const errMsg = isAuthRedirect(e) ? null : (e as Error).message;
+        lastTriageErrorRef.current = errMsg;
+        setTriage({ busy: false, error: errMsg });
         return false;
       } finally {
         triageInFlight.current = false;
@@ -459,11 +472,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       duplicateTarget?: DuplicateTarget;
       toastTitle: string;
       toastDescription: string;
-    }) => {
-      if (!issue) return;
+    }): Promise<boolean> => {
+      if (!issue) return false;
       const undo = undoPatch(triageSnapshot(issue), patch);
       const ok = await changeTriage(patch, duplicateTarget ? { duplicateTarget } : undefined);
-      if (!ok) return;
+      if (!ok) return false;
       forgetMerge(issue.id, targetId);
       toast(toastTitle, {
         description: toastDescription,
@@ -476,6 +489,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           },
         },
       });
+      return true;
     },
     [issue, changeTriage],
   );
@@ -508,8 +522,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   /** Merge this report into `target`: advances the triage queue when opened
    *  from a list, or updates in place when opened directly, always with Undo. */
   const mergeInto = useCallback(
-    async (target: Issue) => {
-      if (!issue || triage.busy || leaving.current) return;
+    async (target: IssueListItem): Promise<{ ok: boolean; error: string | null }> => {
+      if (!issue || triage.busy || leaving.current) return { ok: false, error: null };
       const patch: IssueTriagePatch = { duplicateOf: target.id };
       const targetTitle = issueTitle(target);
       const duplicateTarget: DuplicateTarget = { id: target.id, title: targetTitle, status: target.status };
@@ -523,15 +537,17 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           onUndoSuccess: () => forgetMerge(issue.id, target.id),
         })
       ) {
-        return;
+        return { ok: true, error: null };
       }
-      await changeMergeInPlace({
+      const ok = await changeMergeInPlace({
         patch,
         targetId: target.id,
         duplicateTarget,
         toastTitle: "Merged into report",
         toastDescription: targetTitle,
       });
+      if (!ok) return { ok: false, error: lastTriageErrorRef.current };
+      return { ok: true, error: null };
     },
     [issue, triage.busy, triageAndAdvance, changeMergeInPlace],
   );
@@ -932,6 +948,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
+              onPickDuplicate={() => {
+                setMergeDialog({ issueId, open: true, error: null });
+              }}
               onProjectTagCreated={(tag) => {
                 // Not loaded yet: ask again, or this tag would pass for the whole list.
                 if (projectTagsResource.data === null) return projectTagsResource.reload();
@@ -951,6 +970,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             canMerge={triageOn}
             busy={triage.busy}
             onMergeInto={(target) => void mergeInto(target)}
+            onOpenMergePicker={() => {
+              setMergeDialog({ issueId, open: true, error: null });
+            }}
+            onSimilarChange={(items) => setSimilarState({ issueId, items })}
             onActivityChange={loadActivity}
           />
 
@@ -1021,6 +1044,43 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
+      <MergeReportDialog
+        open={mergeDialogOpen}
+        projectId={projectId}
+        excludeIds={[issue.id]}
+        similarIssues={similarIssues}
+        sourceCount={1}
+        busy={triage.busy}
+        error={mergeDialogError}
+        onCancel={() => {
+          setMergeDialog(null);
+        }}
+        onMerge={(target) => {
+          setMergeDialog({ issueId, open: true, error: null });
+          void mergeInto(target).then((res) => {
+            if (res.ok) {
+              setMergeDialog(null);
+            } else if (res.error) {
+              setMergeDialog({ issueId, open: true, error: res.error });
+            }
+          });
+        }}
+        onCloseWithoutLinking={() => {
+          setMergeDialog({ issueId, open: true, error: null });
+          const patch: IssueTriagePatch = {
+            status: "closed",
+            closeReason: "duplicate",
+            ...(issue.duplicateOf ? { duplicateOf: null } : {}),
+          };
+          void changeTriage(withNotify(issue, notifyReporter, patch)).then((ok) => {
+            if (ok) {
+              setMergeDialog(null);
+            } else if (lastTriageErrorRef.current) {
+              setMergeDialog({ issueId, open: true, error: lastTriageErrorRef.current });
+            }
+          });
+        }}
+      />
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this report?"
