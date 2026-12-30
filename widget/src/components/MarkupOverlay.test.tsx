@@ -1597,4 +1597,92 @@ describe("MarkupOverlay", () => {
     expect(onDone).toHaveBeenCalledWith([], { x: 100, y: 100, width: 150, height: 120 });
     expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
   });
+
+  describe("a picked-up crop corner", () => {
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const mount = () => {
+      const onDone = vi.fn();
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            initialCrop={{ x: 100, y: 100, width: 200, height: 150 }}
+            onDone={onDone}
+            onCancel={() => {}}
+          />,
+        );
+      });
+      const surface = container.firstElementChild as HTMLElement | null;
+      if (!surface) throw new Error("surface missing");
+      const press = (key: string) =>
+        act(() => {
+          surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true }));
+        });
+      const cropBox = () => {
+        const rect = surface.querySelector('g[data-tellfix-crop-box="true"] rect');
+        return rect ? ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a))) : null;
+      };
+      const seHandle = () => {
+        const handle = surface.querySelector('[data-crop-handle="se"]');
+        if (!handle) throw new Error("se handle missing");
+        return handle;
+      };
+      const anchored = () => surface.querySelector('[data-tellfix-anchor="true"]') !== null;
+      return { onDone, surface, press, cropBox, seHandle, anchored };
+    };
+
+    it.each([
+      ["Select", "v"],
+      ["Draw", "p"],
+    ])("can be put down from the keyboard with the %s tool", (name, key) => {
+      const { onDone, surface, press, seHandle, anchored } = mount();
+      press(key);
+      expect(surface.getAttribute("aria-label")).toContain(`${name} tool`);
+      pointerAs(seHandle(), "pointerdown", mouse, 300, 250);
+      pointerAs(surface, "pointerup", mouse, 300, 250);
+      expect(anchored()).toBe(true);
+
+      press("ArrowRight");
+      press("Enter");
+      expect(anchored()).toBe(false);
+      act(() => next()?.click());
+      // The reticle starts mid-viewport and moves 16px an arrow press.
+      const x = Math.round(window.innerWidth / 2) + 16;
+      const y = Math.round(window.innerHeight / 2);
+      expect(onDone).toHaveBeenCalledWith([], { x: 100, y: 100, width: x - 100, height: y - 100 });
+    });
+
+    it("is dropped when the crop is deleted", () => {
+      const { onDone, surface, press, cropBox, seHandle, anchored } = mount();
+      press("x");
+      pointerAs(seHandle(), "pointerdown", mouse, 300, 250);
+      pointerAs(surface, "pointerup", mouse, 300, 250);
+      press("Delete");
+      expect(anchored()).toBe(false);
+      pointerAs(surface, "pointermove", mouse, 360, 290);
+      expect(cropBox()).toBeNull();
+      act(() => next()?.click());
+      expect(onDone).toHaveBeenCalledWith([]);
+    });
+
+    it("takes a click that wobbles as a click, not a resize", () => {
+      const { surface, cropBox, seHandle, anchored } = mount();
+      pointerAs(seHandle(), "pointerdown", mouse, 300, 250);
+      pointerAs(surface, "pointermove", mouse, 302, 251);
+      expect(cropBox()).toEqual([100, 100, 200, 150]);
+      pointerAs(surface, "pointerup", mouse, 302, 251);
+      expect(anchored()).toBe(true);
+      expect(cropBox()).toEqual([100, 100, 200, 150]);
+    });
+
+    it("is not left anchored by a drag that ends where it began", () => {
+      const { surface, cropBox, seHandle, anchored } = mount();
+      pointerAs(seHandle(), "pointerdown", mouse, 300, 250);
+      pointerAs(surface, "pointermove", mouse, 340, 280);
+      expect(cropBox()).toEqual([100, 100, 240, 180]);
+      pointerAs(surface, "pointermove", mouse, 300, 250);
+      pointerAs(surface, "pointerup", mouse, 300, 250);
+      expect(anchored()).toBe(false);
+      expect(cropBox()).toEqual([100, 100, 200, 150]);
+    });
+  });
 });

@@ -41,6 +41,9 @@ const KEY_TO_TOOL: Record<string, Tool> = {
 };
 
 const MIN_CROP_SIZE = 6;
+/** How far a press on a crop corner may wander and still be a click: a hand is
+ *  never quite still, and a pixel of it must not resize the crop. */
+const CROP_CLICK_SLOP = 3;
 const CROP_START_STATUS =
   "Crop start corner set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.";
 const CROP_RESIZE_STATUS =
@@ -197,8 +200,15 @@ export function MarkupOverlay({
   const stageRef = useRef<HTMLDivElement>(null);
   /** Active pointer drag for drawing or resizing the crop box. `grab` is how
    *  far the dragged corner is from the pointer that took hold of it, kept for
-   *  the whole drag so the corner never jumps to the pointer. */
-  const cropDragRef = useRef<{ pointerId: number; anchor: Point; grab: Point; mode: CropInteractionMode } | null>(null);
+   *  the whole drag so the corner never jumps to the pointer. `clickFrom` is
+   *  where a corner was pressed, until the press moves enough to be a drag. */
+  const cropDragRef = useRef<{
+    pointerId: number;
+    anchor: Point;
+    grab: Point;
+    mode: CropInteractionMode;
+    clickFrom?: Point | null;
+  } | null>(null);
   /** The active crop anchor while a second press is down: a click finishes
    *  from this anchor, while a fresh drag past MIN_CROP_SIZE replaces it. */
   const cropPendingRef = useRef<CropAnchorState | null>(null);
@@ -384,7 +394,13 @@ export function MarkupOverlay({
   const reticleActive =
     !typing &&
     !blocked &&
-    (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur" || tool === "crop");
+    // A crop corner picked up with any tool can be put down from the keyboard.
+    (cropAnchor?.mode === "resize" ||
+      tool === "box" ||
+      tool === "arrow" ||
+      tool === "text" ||
+      tool === "blur" ||
+      tool === "crop");
 
   // The bar's rows depend on the window's width and on touch-sized buttons.
   const [toolbarClearance, setToolbarClearance] = useState(TOOLBAR_CLEARANCE);
@@ -554,10 +570,12 @@ export function MarkupOverlay({
       return;
     }
     if (tool === "crop" && crop) {
+      cancelCropInteraction();
       commitCrop(null);
       setStatusMessage("Crop cleared.");
     }
   }, [
+    cancelCropInteraction,
     clearPointerInteraction,
     commit,
     commitCrop,
@@ -656,6 +674,7 @@ export function MarkupOverlay({
         anchor: opposite,
         grab: { x: held.x - at.x, y: held.y - at.y },
         mode: "resize",
+        clickFrom: at,
       };
       setCropAnchor(null);
       setCropDraft(crop);
@@ -672,6 +691,17 @@ export function MarkupOverlay({
   const cropCornerAt = (e: React.PointerEvent, grab: Point): Point => {
     const p = toStagePoint(e);
     return clampPointToStage({ x: p.x + grab.x, y: p.y + grab.y }, stageSize());
+  };
+
+  /** Whether the press on a crop corner is still a click. Once it has moved
+   *  far enough to be a drag it stays one, even back where it started. */
+  const isCornerClick = (e: React.PointerEvent): boolean => {
+    const drag = cropDragRef.current;
+    if (!drag?.clickFrom) return false;
+    const p = toStagePoint(e);
+    if (Math.hypot(p.x - drag.clickFrom.x, p.y - drag.clickFrom.y) <= CROP_CLICK_SLOP) return true;
+    drag.clickFrom = null;
+    return false;
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -780,6 +810,7 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      if (isCornerClick(e)) return;
       const corner = cropCornerAt(e, activeCropDrag.grab);
       const dragBox = normalizeBox(activeCropDrag.anchor, corner);
       const pendingAnchor = cropPendingRef.current;
@@ -813,6 +844,7 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      const cornerClick = isCornerClick(e);
       cropDragRef.current = null;
       const pendingAnchor = cropPendingRef.current;
       cropPendingRef.current = null;
@@ -860,7 +892,7 @@ export function MarkupOverlay({
         return;
       }
 
-      if (activeCropDrag.mode === "resize" && cropsEqual(nextBox, crop)) {
+      if (cornerClick) {
         setCropAnchor({ point: activeCropDrag.anchor, mode: "resize" });
         setCropDraft(null);
         setStatusMessage(CROP_RESIZE_STATUS);
@@ -876,6 +908,7 @@ export function MarkupOverlay({
 
       setCropAnchor(null);
       setCropDraft(null);
+      // Let go where it was taken hold of: nothing to undo.
       if (cropsEqual(nextBox, crop)) return;
       if (isValidBox) {
         commitCrop(nextBox);
