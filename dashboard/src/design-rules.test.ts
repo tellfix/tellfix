@@ -182,6 +182,63 @@ function tabsTriggerTargetOffences(name: string, text: string): string[] {
   });
 }
 
+/** Every desktop `lg:overflow-y-auto` scroll pane must reserve its scrollbar
+ *  gutter with `lg:scrollbar-gutter-stable` so centered content does not shift
+ *  horizontally when vertical scrollbars toggle. */
+function scrollbarGutterOffences(name: string, text: string): string[] {
+  const scrollPane = /(?<![\w:-])lg:overflow-y-auto(?![\w-])/;
+  const stableGutter = /(?<![\w:-])lg:scrollbar-gutter-stable(?![\w-])/;
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (text[match.index - 1] === "`") return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!scrollPane.test(classes) || stableGutter.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
+/** `index.css` must not set `scrollbar-gutter` on `html`: ProjectLayout locks
+ *  root overflow with `lg:overflow-hidden`, so a root gutter leaves a permanent
+ *  dead strip beside the inner scroll panes. */
+function rootScrollbarGutterOffences(cssText: string): string[] {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...stripped.matchAll(/(?:^|[},;\s])(html\b[^{}]*)\{([^{}]*)\}/g)].flatMap((match) => {
+    const body = match[2] ?? "";
+    return /\bscrollbar-gutter\b/.test(body) ? [`${(match[1] ?? "html").trim()} sets scrollbar-gutter`] : [];
+  });
+}
+
+/** Extract the combined contents of every `@layer base { ... }` block in a CSS file. */
+function baseLayerCss(cssText: string): string {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks: string[] = [];
+  for (const match of stripped.matchAll(/@layer\s+base\s*\{/g)) {
+    let depth = 1;
+    let i = match.index + match[0].length;
+    const start = i;
+    while (i < stripped.length && depth > 0) {
+      if (stripped[i] === "{") depth += 1;
+      else if (stripped[i] === "}") depth -= 1;
+      i += 1;
+    }
+    if (depth === 0) blocks.push(stripped.slice(start, i - 1));
+  }
+  return blocks.join("\n");
+}
+
+function hasBaseLinkFocusRing(cssText: string): boolean {
+  const base = baseLayerCss(cssText);
+  const hasFocusOutline =
+    /a:focus-visible\s*\{[^{}]*outline\s*:[^;]*var\(--ring-focus\)/s.test(base) &&
+    /a:focus-visible\s*\{[^{}]*outline-offset\s*:[^;]*var\(--focus-ring-offset/s.test(base);
+  const hasForcedColors =
+    /@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{[\s\S]*?a:focus-visible\s*\{[^{}]*outline-color\s*:\s*Highlight\b/s.test(
+      base,
+    );
+  return hasFocusOutline && hasForcedColors;
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
@@ -256,6 +313,56 @@ describe("design rules", () => {
       <TabsTrigger value="f" className="h-auto px-0 text-xs">
       <TabsTrigger value="g">`;
     expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
+  });
+
+  it("every desktop lg:overflow-y-auto pane declares lg:scrollbar-gutter-stable", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => scrollbarGutterOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds a desktop lg:overflow-y-auto pane without lg:scrollbar-gutter-stable", () => {
+    const sample = `
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className={cn("min-h-0 flex-1", "lg:overflow-y-auto")}>
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
+      <div className={cn("min-h-0 flex-1 lg:overflow-y-auto", "lg:scrollbar-gutter-stable")}>
+      <div className="max-h-60 overflow-y-auto">`;
+    expect(scrollbarGutterOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3"]);
+  });
+
+  it("index.css does not set scrollbar-gutter on html", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")?.text ?? "";
+    expect(indexCss).not.toBe("");
+    expect(rootScrollbarGutterOffences(indexCss)).toEqual([]);
+  });
+
+  it("finds scrollbar-gutter on html in CSS", () => {
+    const sample = `
+      @layer base {
+        html {
+          overflow-x: hidden;
+          scrollbar-gutter: stable;
+        }
+        body {
+          overflow-x: hidden;
+        }
+      }
+      html, body { scrollbar-gutter: stable both-edges; }`;
+    expect(rootScrollbarGutterOffences(sample)).toEqual([
+      "html sets scrollbar-gutter",
+      "html, body sets scrollbar-gutter",
+    ]);
+  });
+
+  it("links inherit the focus ring from @layer base in index.css", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(hasBaseLinkFocusRing(indexCss)).toBe(true);
+    // Placing the rule outside @layer base would outrank @layer utilities.
+    expect(
+      hasBaseLinkFocusRing(
+        "a:focus-visible { outline: 3px solid var(--ring-focus); outline-offset: var(--focus-ring-offset, 0px); } @media (forced-colors: active) { a:focus-visible { outline-color: Highlight; } }",
+      ),
+    ).toBe(false);
   });
 
   it("gates hover: utilities to fine pointers", () => {

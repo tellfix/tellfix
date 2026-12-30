@@ -4,6 +4,7 @@ import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-rea
 import { toast } from "sonner";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
 import { Button } from "../components/ui/button";
@@ -59,7 +60,8 @@ function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId:
     <Link
       to={`/projects/${projectId}/features/${feature.id}`}
       state={{ back }}
-      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
+      // inset focus ring: the list's rounded box would clip one drawn outside
+      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 focus-ring-inset hover:bg-interactive-hover"
     >
       <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
       <span className="min-w-0 flex-1">
@@ -368,7 +370,7 @@ function FeaturesBoard({ project }: { project: Project }) {
   const admin = canAdmin(project.team.role);
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-3">
@@ -554,7 +556,11 @@ function FeaturesBoard({ project }: { project: Project }) {
                 ))}
               </ul>
             ) : (
-              <p className="pb-4 pt-10 text-center text-sm text-muted">No {active.label.toLowerCase()} features.</p>
+              <EmptyFilteredState
+                message={`No ${active.label.toLowerCase()} features.`}
+                onReset={filter !== "all" ? () => setFilter("all") : undefined}
+                resetLabel="Show all features"
+              />
             )}
           </section>
         )}
