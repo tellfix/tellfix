@@ -45,6 +45,8 @@ const sampleProject = (id = "p1"): Project =>
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
   }) as Project;

@@ -13,7 +13,9 @@ Setting up the Linear app on your own deployment: below, and the env table in
   OAuth 2.0 as an **app actor** (`actor=app`), so issues are created by the
   Tellfix app rather than by the person who connected it. Scopes: `read`,
   `issues:create`, and `comments:create` (connections created before comment
-  sync need to reconnect to grant `comments:create`). The connection is one
+  sync need to reconnect to grant `comments:create`: Add workspace, then
+  authorize the same workspace). Until then a public reply shows as failed to
+  sync, with a Retry, and reports go on being filed. The connection is one
   Linear workspace (organization id) per Tellfix Team; a Team can connect
   several.
 - **Tokens.** Linear's access tokens last 24 hours and come with a refresh

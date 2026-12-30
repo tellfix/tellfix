@@ -16,6 +16,13 @@ export { Composer, type ComposerProps } from "./components/Composer.tsx";
 export { FeatureComposer, type FeatureComposerProps } from "./components/FeatureComposer.tsx";
 export { Result, type ResultProps } from "./components/Result.tsx";
 export { clearStoredDraft } from "./lib/draft-storage.ts";
+export {
+  computeBrandPalette,
+  DEFAULT_LAUNCHER_LABEL,
+  HEX_COLOR_RE,
+  LAUNCHER_LABEL_MAX,
+  type BrandPalette,
+} from "./lib/branding.ts";
 export { VoiceNote, type VoiceNotePhase, type VoiceNoteProps } from "./components/VoiceNote.tsx";
 export { BarRow, type BarRowProps } from "./components/BarVisualizer.tsx";
 export { useMultibandVolume, type MultibandOptions } from "./lib/use-multiband.ts";
