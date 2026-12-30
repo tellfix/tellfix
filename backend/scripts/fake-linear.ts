@@ -74,6 +74,8 @@ interface Comment {
   author: string;
 }
 const comments: Comment[] = [];
+/** Answers a comment as Linear does a connection without `comments:create`. */
+let refuseComments = false;
 
 function grant() {
   const access = `lin_oauth_${randomBytes(12).toString("hex")}`;
@@ -162,6 +164,12 @@ function graphql(query: string, vars: Record<string, unknown>): unknown {
       return { data: { issueUpdate: { success: true } } };
     }
     case "CommentCreate": {
+      if (refuseComments) {
+        return {
+          data: null,
+          errors: [{ message: "Missing comments:create scope", extensions: { code: "FORBIDDEN" } }],
+        };
+      }
       const input = vars.input as Record<string, string>;
       const issue = issues.find((i) => i.id === input.issueId);
       if (!issue) return { data: null, errors: [{ message: "Entity not found: Issue" }] };
@@ -218,6 +226,7 @@ function issuesPage(res: ServerResponse, said = "") {
     res,
     `<!doctype html><title>Fake Linear</title><h1>Fake Linear: ${esc(ORG.name)}</h1>
     <p>${esc(said)}</p><table>${rows || "<tr><td>No issues yet.</td></tr>"}</table>
+    <form method="post" action="/comments/refuse"><button>${refuseComments ? "Allow" : "Refuse"} comments</button></form>
     <form method="post" action="/revoke"><button>Revoke Tellfix's access</button></form>`,
   );
 }
@@ -290,6 +299,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       data: { id: comment.id, issueId: issue.id, body: comment.body, user: { name: comment.author } },
     });
     return issuesPage(res, `Commented on ${issue.identifier}. ${said}`);
+  }
+  if (req.method === "POST" && url.pathname === "/comments/refuse") {
+    refuseComments = !refuseComments;
+    return issuesPage(res, `Comments from Tellfix are ${refuseComments ? "refused" : "allowed"}.`);
   }
   if (req.method === "POST" && url.pathname === "/revoke") {
     tokens.clear();
