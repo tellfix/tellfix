@@ -1,12 +1,21 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
+import {
+  INTEGRATION_PROVIDERS,
+  ISSUE_CLOSE_REASONS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type IssueStatus,
+  type IssueTriagePatch,
+  type SimilarIssue,
+} from "@tellfix/shared";
 
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
+import { notifySlackTriageBatch, notifySlackTriageUpdate } from "../integrations/slack-updates.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess, getAccessCache, inHistory } from "../lib/access.ts";
-import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues, loadCollaborationUsers } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
@@ -23,39 +32,16 @@ const featureLink = z.object({ featureId: z.string().min(1).nullable() });
  *  destinations only, `destinationId` to that one (one webhook of several). */
 const sendSchema = z
   .object({
-    provider: z
-      .enum([
-        "github",
-        "azure-devops",
-        "slack",
-        "linear",
-        "jira",
-        "webhook",
-        "teams",
-        "discord",
-        "shortcut",
-        "gitlab",
-        "clickup",
-        "trello",
-        "asana",
-        "notion",
-        "zendesk",
-        "intercom",
-        "monday",
-        "basecamp",
-        "wrike",
-        "teamwork",
-      ])
-      .optional(),
+    provider: z.enum(INTEGRATION_PROVIDERS).optional(),
     destinationId: z.string().min(1).optional(),
   })
   .nullable();
 
 const triageSchema = z
   .object({
-    status: z.enum(["new", "open", "in_progress", "resolved", "closed"]).optional(),
-    priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional(),
-    closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
+    status: z.enum(ISSUE_STATUSES).optional(),
+    priority: z.enum(ISSUE_PRIORITIES).optional(),
+    closeReason: z.enum(ISSUE_CLOSE_REASONS).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
     /** When resolving, set false to suppress the automated resolution email. */
@@ -308,6 +294,14 @@ export const triageRoute = new Hono<AppEnv>()
     runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row, undefined, { deliveriesByIssue }));
     runInBackground(
       c,
+      notifySlackTriageUpdate(deps, access.issue, row, {
+        actorId: access.uid,
+        project: access.project,
+        deliveriesByIssue,
+      }),
+    );
+    runInBackground(
+      c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
     );
     if (access.issue.status !== "resolved" && row.status === "resolved" && notifyReporter !== false) {
@@ -335,6 +329,7 @@ export const triageRoute = new Hono<AppEnv>()
     const access = await issuesAccess(c, unique);
     if (access instanceof Response) return access;
     const before = new Map<string, IssueStatus>();
+    const beforeIssues = new Map<string, IssueRecord>();
     const sentryOrgs = new Map<string, string | null>();
     const found: IssueRecord[] = [];
     const { notifyReporter, ...triageInput } = parsed.data.patch;
@@ -345,6 +340,7 @@ export const triageRoute = new Hono<AppEnv>()
       const error = triageError(issue, triageInput);
       if (error) return c.json({ error, id }, 400);
       before.set(id, issue.status);
+      beforeIssues.set(id, issue);
       const project = access.projects.get(issue.projectId);
       sentryOrgs.set(id, project?.sentryOrg ?? null);
       if (project) affectedProjects.push(project);
@@ -379,6 +375,14 @@ export const triageRoute = new Hono<AppEnv>()
       updated.map((row) => row.id),
     );
     runInBackground(c, pushStatusBatch(deps, moves, { deliveriesByIssue }));
+    runInBackground(
+      c,
+      notifySlackTriageBatch(
+        deps,
+        updated.map((row) => ({ before: beforeIssues.get(row.id) ?? row, after: row })),
+        { actorId: uid, deliveriesByIssue, projects: access.projects },
+      ),
+    );
     runInBackground(c, sendIssueStatusEvents(deps, moves, { type: "user", id: uid }));
     if (notifyReporter !== false) {
       const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
@@ -412,7 +416,6 @@ export const triageRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const store = c.get("store");
     const events = await requireModule(store, "triage").listEvents(access.issue.id);
-    const adapter = requireModule(store, "auth").adapter();
     const userIds = new Set<string>();
     for (const e of events) {
       if (e.actorId) userIds.add(e.actorId);
@@ -421,14 +424,16 @@ export const triageRoute = new Hono<AppEnv>()
         if (e.to) userIds.add(e.to);
       }
     }
+    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
+    const [users, targetRows] = await Promise.all([
+      loadCollaborationUsers(store, userIds, [access.project.teamId]),
+      targetIds.length > 0 ? store.issues.getMany(targetIds) : Promise.resolve([]),
+    ]);
     const names = new Map<string, string>();
-    for (const userId of userIds) {
-      const user = await adapter.getUser?.(userId);
-      const name = user?.name ?? user?.email;
+    for (const [userId, user] of users) {
+      const name = user.name ?? user.email;
       if (name) names.set(userId, name);
     }
-    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
-    const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
     const targetTitles = new Map(
       targetRows
         .filter((t) => t.projectId === access.issue.projectId && inHistory(t, access.benefits.since))

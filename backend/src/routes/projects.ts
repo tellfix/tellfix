@@ -1,5 +1,13 @@
-import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
+import {
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type CapturedMetadata,
+  type IssueCounts,
+  type ProjectTeam,
+} from "@tellfix/shared";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
 import { prepareProjectWebhookRemovers } from "../integrations/webhook-cleanup-registry.ts";
@@ -24,10 +32,13 @@ import { toInstallStatus } from "../lib/install-status.ts";
 import { exportById, exportMatching, streamExport } from "../lib/issue-export.ts";
 import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
+import { LOGO_MAX_BYTES, validateAndSanitizeLogo } from "../lib/logo.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
+import { publicFileUrl } from "../lib/public-files.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
+import { widgetTargetingSchema } from "../lib/targeting.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
@@ -67,6 +78,7 @@ const updateSchema = z
     name: z.string().min(1).max(100).optional(),
     allowedOrigins: z.array(origin).max(20).optional(),
     allowedApps: z.array(appId).max(20).optional(),
+    widgetTargeting: widgetTargetingSchema.optional(),
     /** The Sentry organization's slug, or null (or "") to clear it. */
     sentryOrg: z
       .union([
@@ -84,6 +96,30 @@ const updateSchema = z
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     nameCapture: z.boolean().optional(),
     widgetBrand: z.string().trim().max(60).nullable().optional(),
+    /** 6-digit #RRGGBB accent color; blank or null resets to default monochrome. */
+    widgetColor: z
+      .union([
+        z
+          .string()
+          .trim()
+          .regex(/^#[0-9A-Fa-f]{6}$/, "must be a 6-digit hex color like #4F46E5")
+          .transform((v) => v.toUpperCase()),
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    widgetLauncherStyle: z.enum(["circle", "pill", "tab"]).optional(),
+    /** Custom launcher text (max 24 chars); blank or null resets to default. */
+    widgetLauncherLabel: z
+      .string()
+      .max(24)
+      .nullable()
+      .transform((v) => v?.trim() || null)
+      .optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
     /** Optional Reply-To email address for automated reporter emails; blank or null clears it. */
@@ -125,17 +161,23 @@ const updateSchema = z
       ])
       .optional(),
     portalShowDeclined: z.boolean().optional(),
+    portalAllowSubmissions: z.boolean().optional(),
+    portalAllowComments: z.boolean().optional(),
   })
   .refine(
     (b) =>
       b.name !== undefined ||
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
+      b.widgetTargeting !== undefined ||
       b.sentryOrg !== undefined ||
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||
       b.nameCapture !== undefined ||
       b.widgetBrand !== undefined ||
+      b.widgetColor !== undefined ||
+      b.widgetLauncherStyle !== undefined ||
+      b.widgetLauncherLabel !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
       b.replyToEmail !== undefined ||
@@ -144,7 +186,9 @@ const updateSchema = z
       b.teamAlertEmails !== undefined ||
       b.portalEnabled !== undefined ||
       b.portalSlug !== undefined ||
-      b.portalShowDeclined !== undefined,
+      b.portalShowDeclined !== undefined ||
+      b.portalAllowSubmissions !== undefined ||
+      b.portalAllowComments !== undefined,
     { message: "nothing to update" },
   );
 
@@ -162,16 +206,16 @@ const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
+    .pipe(z.array(z.enum(ISSUE_STATUSES)))
     .optional(),
   priority: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .pipe(z.array(z.enum(ISSUE_PRIORITIES)))
     .optional(),
   filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
   sort: z.enum(["newest", "priority"]).optional(),
-  kind: z.enum(["bug", "feature"]).optional(),
+  kind: z.enum(ISSUE_KINDS).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
     .enum(["true", "false"])
@@ -233,10 +277,11 @@ const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
   }
 });
 
-function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
+function presentProject(c: Context<AppEnv>, row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
   const widgetBranding = benefits?.branding ?? "powered-by";
+  const logoUrl = row.widgetLogoKey ? publicFileUrl(c.get("deps").options, row.widgetLogoKey) : null;
   return {
-    ...toProject(row, team),
+    ...toProject(row, team, logoUrl),
     widgetBranding,
     widgetBrand: widgetBrand(row, widgetBranding),
     historyMonths: benefits?.historyMonths,
@@ -268,7 +313,12 @@ export async function listProjects(c: Context<AppEnv>, uid: string) {
   return rows.flatMap((r) => {
     const team = byId.get(r.teamId);
     if (!team) return [];
-    const project = presentProject(r, { id: team.id, name: team.name, role: team.role }, benefits.get(team.id) ?? null);
+    const project = presentProject(
+      c,
+      r,
+      { id: team.id, name: team.name, role: team.role },
+      benefits.get(team.id) ?? null,
+    );
     return [{ ...project, issueCount: r.issueCount, featureRequestCount: r.featureRequestCount }];
   });
 }
@@ -314,7 +364,7 @@ export async function createProject(
     allowedOrigins: input.allowedOrigins ?? [],
     allowedApps: input.allowedApps ?? [],
   });
-  return presentProject(row, team, await teamBenefits(c, team.id));
+  return presentProject(c, row, team, await teamBenefits(c, team.id));
 }
 
 export const projectsRoute = new Hono<AppEnv>()
@@ -387,12 +437,84 @@ export const projectsRoute = new Hono<AppEnv>()
       throw err;
     }
     if (!row) return c.json({ error: "Not found" }, 404);
-    return c.json(presentProject(row, teamOf(access), access.benefits));
+    return c.json(presentProject(c, row, teamOf(access), access.benefits));
+  })
+  .post(
+    "/:id/logo",
+    bodyLimit({
+      maxSize: LOGO_MAX_BYTES + 16 * 1024,
+      onError: (c) => c.json({ error: "Logo must be 256 KB or smaller." }, 413),
+    }),
+    async (c) => {
+      const access = await projectAccess(c, c.req.param("id"), "admin");
+      if (access instanceof Response) return access;
+
+      const contentType = c.req.header("content-type") ?? "";
+      let bytes: Uint8Array;
+      let declaredMime: string | undefined;
+
+      if (contentType.toLowerCase().includes("multipart/form-data")) {
+        const form = await c.req.formData().catch(() => null);
+        const file = form?.get("file");
+        if (!(file instanceof File)) {
+          return c.json({ error: "Missing logo file." }, 400);
+        }
+        bytes = new Uint8Array(await file.arrayBuffer());
+        declaredMime = file.type;
+      } else {
+        bytes = new Uint8Array(await c.req.arrayBuffer());
+        declaredMime = contentType;
+      }
+
+      const checked = validateAndSanitizeLogo(bytes, declaredMime);
+      if (!checked.ok) {
+        return c.json({ error: checked.error }, 400);
+      }
+
+      const { storage, store } = c.get("deps");
+      const key = `${access.project.id}/brand/${crypto.randomUUID()}.${checked.logo.ext}`;
+      await storage.put(key, checked.logo.bytes, checked.logo.mime);
+
+      let row: ProjectRecord | null;
+      try {
+        row = await store.projects.update(access.project.id, { widgetLogoKey: key });
+      } catch (err) {
+        await storage.delete?.([key]).catch(() => undefined);
+        throw err;
+      }
+      if (!row) {
+        await storage.delete?.([key]).catch(() => undefined);
+        return c.json({ error: "Not found" }, 404);
+      }
+
+      const oldKey = access.project.widgetLogoKey;
+      if (oldKey && oldKey !== key && storage.delete) {
+        await storage.delete([oldKey]).catch((err: unknown) => {
+          console.error(`[projects] removing previous logo ${oldKey} failed:`, err);
+        });
+      }
+
+      return c.json(presentProject(c, row, teamOf(access), access.benefits));
+    },
+  )
+  .delete("/:id/logo", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { storage, store } = c.get("deps");
+    const oldKey = access.project.widgetLogoKey;
+    const row = await store.projects.update(access.project.id, { widgetLogoKey: null });
+    if (!row) return c.json({ error: "Not found" }, 404);
+    if (oldKey && storage.delete) {
+      await storage.delete([oldKey]).catch((err: unknown) => {
+        console.error(`[projects] removing logo ${oldKey} failed:`, err);
+      });
+    }
+    return c.json(presentProject(c, row, teamOf(access), access.benefits));
   })
   .get("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    return c.json(presentProject(access.project, teamOf(access), access.benefits));
+    return c.json(presentProject(c, access.project, teamOf(access), access.benefits));
   })
   .get("/:id/install-status", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
@@ -459,6 +581,11 @@ export const projectsRoute = new Hono<AppEnv>()
     const deps = c.get("deps");
     const removeWebhooks = await prepareProjectWebhookRemovers(deps, access.project.id);
     await deps.store.projects.delete(access.project.id);
+    if (access.project.widgetLogoKey && deps.storage.delete) {
+      await deps.storage.delete([access.project.widgetLogoKey]).catch((err: unknown) => {
+        console.error(`[projects] removing project logo ${access.project.widgetLogoKey} failed:`, err);
+      });
+    }
     await removeWebhooks();
     return c.json({ ok: true });
   })

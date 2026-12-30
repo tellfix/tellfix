@@ -59,25 +59,27 @@ function keep(token: string): void {
   }
 }
 
-/** Where a project that hid the widget is remembered, per project key. Holds
- *  only that: nothing about the visitor. */
-const linkOnlyKey = (projectKey: string) => `tellfix:link-only:${projectKey}`;
+/** Where a project that hid the widget, or has targeting rules that may, is
+ *  remembered, per project key. Holds only that: nothing about the visitor. */
+const holdKey = (projectKey: string) => `tellfix:link-only:${projectKey}`;
 
-/** Whether this project hid the widget on the browser's last page load. */
-export function rememberedLinkOnly(projectKey: string): boolean {
+/** Whether this project hid the widget, or had targeting rules, on the
+ *  browser's last page load. */
+export function rememberedHold(projectKey: string): boolean {
   try {
-    return globalThis.localStorage?.getItem(linkOnlyKey(projectKey)) === "1";
+    return globalThis.localStorage?.getItem(holdKey(projectKey)) === "1";
   } catch {
     return false;
   }
 }
 
 /** Remembers the backend's latest answer, so the next page load of a
- *  link-only project holds its launcher back instead of flashing it up. */
-export function rememberLinkOnly(projectKey: string, linkOnly: boolean): void {
+ *  link-only or targeted project holds its launcher back instead of flashing
+ *  it up. */
+export function rememberHold(projectKey: string, hold: boolean): void {
   try {
-    if (linkOnly) globalThis.localStorage?.setItem(linkOnlyKey(projectKey), "1");
-    else globalThis.localStorage?.removeItem(linkOnlyKey(projectKey));
+    if (hold) globalThis.localStorage?.setItem(holdKey(projectKey), "1");
+    else globalThis.localStorage?.removeItem(holdKey(projectKey));
   } catch {
     // blocked site data: every page load shows the launcher until told not to
   }

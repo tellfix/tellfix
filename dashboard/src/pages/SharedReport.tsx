@@ -19,6 +19,7 @@ import { StatusBanner } from "../components/ui/status-banner";
 import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
@@ -27,13 +28,20 @@ type LoadResult =
   | { token: string; attempt: number; status: "unavailable" }
   | { token: string; attempt: number; status: "error"; message: string };
 
-function GuestBrand({ projectName }: { projectName?: string }) {
+/** Without `branded` the project's name stands where Tellfix's would. */
+function GuestBrand({ projectName, branded }: { projectName?: string; branded: boolean }) {
   return (
     <div className="mb-4 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
-        <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
-        {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+      <div className="flex min-h-5 items-center gap-2">
+        {branded ? (
+          <>
+            <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
+            <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
+            {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+          </>
+        ) : (
+          projectName && <span className="text-sm font-bold tracking-tight text-emphasis">{projectName}</span>
+        )}
       </div>
       <span className="text-xs text-muted">Shared report</span>
     </div>
@@ -283,9 +291,15 @@ export function SharedReport() {
   const unavailable = !token || current?.status === "unavailable";
   const loadError = current?.status === "error" ? current.message : null;
 
-  usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
+  // Until the report answers, nothing says whether it may carry Tellfix's
+  // name, so it doesn't. A link that leads nowhere belongs to no plan.
+  const branded = issue ? !issue.whiteLabel : unavailable;
+
+  usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : "Shared report", { branded });
 
   const appEvents = useAppEvents(issue?.events, "omit");
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(token && issue ? `${token}:${issue.id}` : token, issue?.metadata);
 
   useEffect(() => {
     if (!token) return;
@@ -325,7 +339,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Report unavailable</h1>
           <p className="mt-2 text-sm text-default">
             This share link is invalid, expired, or has been revoked by the team.
@@ -340,7 +354,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <LoadError variant="section" message={loadError} onRetry={retry} />
         </div>
       </main>
@@ -352,7 +366,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-6 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-6xl">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <Loading />
         </div>
       </main>
@@ -367,7 +381,7 @@ export function SharedReport() {
       <GuestHead />
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
-          <GuestBrand projectName={issue.projectName} />
+          <GuestBrand projectName={issue.projectName} branded={branded} />
           <h1
             title={!noteIsTitle ? issueTitle(issue) : undefined}
             className={cn(
@@ -381,7 +395,16 @@ export function SharedReport() {
         </header>
 
         <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit">
+          <ReportMediaColumn
+            issue={issue}
+            appEvents={appEvents}
+            onZoom={setZoomUrl}
+            replayCredentials="omit"
+            replayRef={replayRef}
+            onReplayMeta={handleReplayMeta}
+            onReplayTimeChange={handleReplayTime}
+            replayMarkers={replayMarkers}
+          >
             {issue.allowGuestComments && token && <GuestCommentsSection token={token} />}
           </ReportMediaColumn>
 
@@ -394,7 +417,13 @@ export function SharedReport() {
 
             <ReportEnvironment issue={issue} wrap />
 
-            <IssueTrail metadata={m} />
+            <IssueTrail
+              metadata={m}
+              reportedAt={issue.createdAt}
+              replayStart={replayMeta?.startTime}
+              replayTime={replayMeta ? replayTime : undefined}
+              onSeek={replayMeta ? seekReplayTo : undefined}
+            />
           </aside>
         </div>
 
