@@ -534,6 +534,14 @@ export const remove = serverMutation({
       if (budget.exhausted()) return { done: false };
     }
 
+    budget.query();
+    for await (const rule of ctx.db.query("triageRules").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(rule);
+      await ctx.db.delete("triageRules", rule._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
     await ctx.db.delete("projects", row._id);
     return { done: true };
   },
