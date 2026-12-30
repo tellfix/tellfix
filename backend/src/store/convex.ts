@@ -12,6 +12,7 @@ import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
+  CommentSyncRecord,
   ConnectionRecord,
   DeliveryRecord,
   DestinationRecord,
@@ -616,6 +617,24 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async hasExternalComment(provider, destinationId, externalCommentId) {
         return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
+      },
+      async claimCommentSync({ staleBefore, ...input }) {
+        return convex.mutation(api.collaboration.claimCommentSync, { ...input, staleBefore: staleBefore.getTime() });
+      },
+      async finishCommentSync({ errorCode = null, ...input }) {
+        await convex.mutation(api.collaboration.finishCommentSync, { ...input, errorCode });
+      },
+      async listCommentSyncs(commentIds) {
+        const unique = [...new Set(commentIds)];
+        const out = new Map<string, CommentSyncRecord[]>();
+        if (unique.length === 0) return out;
+        const rows = await convex.query(api.collaboration.listCommentSyncs, { commentIds: unique });
+        for (const row of rows) {
+          const list = out.get(row.commentId) ?? [];
+          list.push({ ...row, updatedAt: new Date(row.updatedAt) });
+          out.set(row.commentId, list);
+        }
+        return out;
       },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(
