@@ -405,6 +405,16 @@ export const remove = serverMutation({
           if (budget.exhausted()) return { done: false };
         }
 
+        budget.query();
+        for await (const sync of ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))) {
+          budget.read(sync);
+          await ctx.db.delete("issueCommentSyncs", sync._id);
+          budget.write();
+          if (budget.exhausted()) return { done: false };
+        }
+
         await ctx.db.delete("issueComments", comment._id);
         budget.write();
         if (budget.exhausted()) return { done: false };
