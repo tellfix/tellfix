@@ -4,6 +4,8 @@ import { v } from "convex/values";
 import {
   apiTokenKind,
   billingPeriod,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   deliveryStatus,
@@ -22,6 +24,7 @@ import {
   waitlistEmailStatus,
   webhookAutoPause,
   widgetLauncherStyle,
+  widgetTargeting,
 } from "./validators.ts";
 
 const statusCounts = v.object({
@@ -135,6 +138,8 @@ export default defineSchema({
     allowedOrigins: v.array(v.string()),
     // Absent on projects from before app projects: any app.
     allowedApps: v.optional(v.array(v.string())),
+    // Client-side widget visibility rules (URL paths, devices, user segments).
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     // The Sentry organization's slug; absent or null when unset.
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     // The project's own OpenAI key, sealed by the backend, for duplicate
@@ -340,6 +345,21 @@ export default defineSchema({
   })
     .index("by_provider_dest_external_id", ["provider", "destinationId", "externalCommentId"])
     .index("by_comment", ["commentId"])
+    .index("by_destination", ["destinationId"]),
+
+  // Per-destination outbound sync status for public Tellfix comments.
+  issueCommentSyncs: defineTable({
+    commentId: v.string(),
+    destinationId: v.string(),
+    provider,
+    status: commentSyncStatus,
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+    attempts: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_comment", ["commentId"])
+    .index("by_comment_dest", ["commentId", "destinationId"])
     .index("by_destination", ["destinationId"]),
 
   // Teammates @mentioned in comments.

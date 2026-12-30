@@ -7,6 +7,29 @@ import { v, type Infer, type Validator } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+export const widgetTargetingDevice = v.union(v.literal("desktop"), v.literal("tablet"), v.literal("mobile"));
+
+export const widgetTargetingSegmentOperator = v.union(
+  v.literal("equals"),
+  v.literal("not_equals"),
+  v.literal("contains"),
+);
+
+export const widgetTargeting = v.object({
+  includePaths: v.optional(v.array(v.string())),
+  excludePaths: v.optional(v.array(v.string())),
+  devices: v.optional(v.array(widgetTargetingDevice)),
+  segments: v.optional(
+    v.array(
+      v.object({
+        field: v.string(),
+        operator: widgetTargetingSegmentOperator,
+        value: v.string(),
+      }),
+    ),
+  ),
+});
+
 export const widgetLauncherStyle = v.union(v.literal("circle"), v.literal("pill"), v.literal("tab"));
 
 export const componentInfo = v.object({
@@ -541,3 +564,5 @@ export type IssueDoc = Infer<typeof issueDoc>;
 
 export const teamRole = v.union(v.literal("owner"), v.literal("admin"), v.literal("member"));
 export const inviteRole = v.union(v.literal("admin"), v.literal("member"));
+export const commentSyncStatus = v.union(v.literal("pending"), v.literal("synced"), v.literal("failed"));
+export const commentSyncErrorCode = v.literal("needs_reauth");

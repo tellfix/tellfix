@@ -39,6 +39,7 @@ import type {
 } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
+import { useConfirm } from "../components/confirm-context";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
@@ -767,6 +768,7 @@ export function Reports() {
   } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
+  const confirm = useConfirm();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
@@ -1938,11 +1940,25 @@ export function Reports() {
   // project isn't empty any more, and the import has to stay on screen.
   if (project && onboardingImportProjectId === project.id && canAdmin(project.team.role)) {
     const close = () => {
+      setImporting(false);
       setOnboardingImportProjectId(null);
       retryAll();
     };
+    const handleBackToSetup = async () => {
+      if (importing) {
+        const leave = await confirm({
+          title: "Stop the import and leave?",
+          description: "Reports already imported stay. To import the rest later, upload the same file again.",
+          confirmLabel: "Stop and leave",
+          cancelLabel: "Keep importing",
+          tone: "neutral",
+        });
+        if (!leave) return;
+      }
+      close();
+    };
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
@@ -1951,7 +1967,7 @@ export function Reports() {
                 Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
               </p>
             </div>
-            <Button type="button" variant="secondary" size="sm" disabled={importing} onClick={close}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void handleBackToSetup()}>
               Back to setup
             </Button>
           </header>
@@ -1959,6 +1975,7 @@ export function Reports() {
             key={`onboarding-import:${project.id}`}
             projectId={project.id}
             admin
+            featuresEnabled={featuresOn}
             onRunningChange={setImporting}
             onImported={(added) => {
               forgetIssueLists();
@@ -2045,7 +2062,7 @@ export function Reports() {
     };
 
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">
@@ -2407,7 +2424,7 @@ export function Reports() {
   const hasActiveFilters = isNarrowed || sort !== "newest";
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-3">

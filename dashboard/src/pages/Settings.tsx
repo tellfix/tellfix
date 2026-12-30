@@ -10,6 +10,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
+import { WidgetTargetingEditor } from "../components/WidgetTargetingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
@@ -234,6 +235,7 @@ export function Settings() {
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
+  const featuresOn = has("features");
   // Back from a tool's OAuth screen (`?github=connected`): read once, when
   // the list mounts, to open that tool's form. The card clears the param.
   const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
@@ -354,6 +356,22 @@ export function Settings() {
               </div>
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Widget targeting"
+            hint={
+              admin
+                ? "Control which URL paths, devices, and user segments see the floating widget."
+                : "Control which URL paths, devices, and user segments see the floating widget. Team admins change settings."
+            }
+          >
+            <WidgetTargetingEditor
+              key={`targeting:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
 
           {/* Hidden, like the install tabs, until an SDK can send an app
               report; shown anyway once a project has apps listed (set
@@ -595,6 +613,7 @@ export function Settings() {
               key={`import:${project.id}`}
               projectId={project.id}
               admin={admin}
+              featuresEnabled={featuresOn}
               onImported={(added) => {
                 forgetIssueLists();
                 setProject(withImported(project, added));
