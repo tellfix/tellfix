@@ -49,6 +49,8 @@ export const FAKE_WRIKE_PORT = 8808;
 export const PARTS_API_PORT = 8796;
 /** A webhook receiver the webhook test runs itself (tests/webhook.spec.ts). */
 export const WEBHOOK_RECEIVER_PORT = 8795;
+/** The one the triage rules test runs (tests/automations.spec.ts). */
+export const RULES_RECEIVER_PORT = 8790;
 /** A stand-in for Teams' Workflows and Discord the chat test runs itself
  *  (tests/chat.spec.ts). */
 export const CHAT_RECEIVER_PORT = 8794;

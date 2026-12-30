@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Pencil, Plus, Trash2, X } from "lucide-react";
 import type {
   CreateTriageRuleInput,
@@ -286,16 +286,18 @@ export function TriageRulesSettings({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const orderQueue = useRef<Promise<void>>(Promise.resolve());
+  const orderTurn = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     Promise.all([
       api.listTriageRules(projectId),
-      api.listMembers(teamId).catch(() => [] as TeamMember[]),
-      collaborationEnabled ? api.listProjectTags(projectId).catch(() => [] as ProjectTag[]) : Promise.resolve([]),
-      integrationsEnabled
-        ? api.listDestinations(projectId).catch(() => [] as ProjectDestination[])
-        : Promise.resolve([]),
+      // A list that fails to load must not look like deleted members, tags or
+      // destinations: editing a rule drops the ones that are gone.
+      api.listMembers(teamId),
+      collaborationEnabled ? api.listProjectTags(projectId) : Promise.resolve([]),
+      integrationsEnabled ? api.listDestinations(projectId) : Promise.resolve([]),
     ])
       .then(([ruleList, memberList, tagList, destList]) => {
         if (cancelled) return;
@@ -336,7 +338,15 @@ export function TriageRulesSettings({
 
   function openEditRule(rule: TriageRule) {
     setError(null);
-    setDraft(draftFromRule(rule));
+    // Without the ones deleted since: the API refuses them, and the form has
+    // no row for a deleted destination to uncheck.
+    const saved = draftFromRule(rule);
+    setDraft({
+      ...saved,
+      assigneeId: members.some((m) => m.userId === saved.assigneeId) ? saved.assigneeId : "",
+      tagIds: saved.tagIds.filter((id) => tags.some((t) => t.id === id)),
+      destinationIds: saved.destinationIds.filter((id) => destinations.some((d) => d.id === id)),
+    });
     setEditorMode(rule.id);
   }
 
@@ -424,18 +434,24 @@ export function TriageRulesSettings({
     });
   }
 
-  async function commitOrder(nextList: TriageRule[]) {
+  // One save at a time, newest order last: two at once could land in either
+  // order, and quick clicks on an arrow would keep the older one.
+  function commitOrder(nextList: TriageRule[]) {
     if (!canManage || busy) return;
-    const prevList = rules;
+    const turn = ++orderTurn.current;
     setRules(nextList.map((r, i) => ({ ...r, position: i })));
     setError(null);
-    try {
-      const saved = await api.reorderTriageRules(projectId, { ruleIds: nextList.map((r) => r.id) });
-      setRules(saved);
-    } catch (err) {
-      setRules(prevList);
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    }
+    orderQueue.current = orderQueue.current.then(async () => {
+      if (turn !== orderTurn.current) return;
+      try {
+        await api.reorderTriageRules(projectId, { ruleIds: nextList.map((r) => r.id) });
+      } catch (err) {
+        if (turn !== orderTurn.current) return;
+        if (!isAuthRedirect(err)) setError((err as Error).message);
+        // Back to the order the server has.
+        setReload((n) => n + 1);
+      }
+    });
   }
 
   function moveRule(index: number, delta: -1 | 1) {
@@ -446,7 +462,7 @@ export function TriageRulesSettings({
     const [moved] = next.splice(index, 1);
     if (!moved) return;
     next.splice(target, 0, moved);
-    void commitOrder(next);
+    commitOrder(next);
   }
 
   function onDragStart(ruleId: string, e: DragEvent<HTMLLIElement>) {
@@ -467,7 +483,7 @@ export function TriageRulesSettings({
     const [moved] = next.splice(fromIdx, 1);
     if (!moved) return;
     next.splice(toIdx, 0, moved);
-    void commitOrder(next);
+    commitOrder(next);
   }
 
   return (
@@ -478,6 +494,9 @@ export function TriageRulesSettings({
           <p className="mt-1 text-sm text-muted">
             Rules run in order on every new report before it is sent to destinations.
             {!canManage && " Team admins manage automations."}
+            {canManage &&
+              activeCount >= MAX_ACTIVE_RULES &&
+              ` Limit of ${MAX_ACTIVE_RULES} active rules reached: turn one off to add another.`}
           </p>
         </div>
         {canManage && (
@@ -496,18 +515,16 @@ export function TriageRulesSettings({
 
       {canManage && editorMode !== "closed" && (
         <form onSubmit={(e) => void saveDraft(e)} className="rounded-xl bg-elevated p-5 space-y-5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-emphasis">{editorMode === "new" ? "New rule" : "Edit rule"}</h3>
-            {activeCount >= MAX_ACTIVE_RULES && editorMode === "new" && (
-              <span className="text-xs text-muted">Limit of {MAX_ACTIVE_RULES} active rules reached.</span>
-            )}
-          </div>
+          <h3 className="text-sm font-bold text-emphasis">{editorMode === "new" ? "New rule" : "Edit rule"}</h3>
 
           <div className="space-y-1.5">
             <label htmlFor={nameInputId} className="block text-xs font-bold text-default">
               Rule name
             </label>
             <Input
+              // The form opens above the list, which may be scrolled away.
+              key={editorMode}
+              autoFocus
               id={nameInputId}
               value={draft.name}
               onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}

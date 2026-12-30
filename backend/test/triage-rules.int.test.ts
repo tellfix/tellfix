@@ -5,11 +5,14 @@ import { app } from "../src/app.ts";
 import * as dispatchModule from "../src/integrations/dispatch.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
+import { fakeGithub } from "./github-fake.ts";
+import { stored, testDeps } from "./harness.ts";
 import {
   addMember,
   authCookie,
   makeConnection,
   makeDestination,
+  makeIssue,
   makeProject,
   makeSlackConnection,
   makeSlackDestination,
@@ -40,7 +43,6 @@ function ingestReport(
   const payload = {
     projectKey,
     kind: over.kind ?? "bug",
-    region: { x: 1, y: 2, width: 3, height: 4 },
     text: over.text ?? "Checkout failed",
     metadata: {
       url: "https://app.acme.test/checkout/pay",
@@ -64,6 +66,7 @@ function ingestReport(
 describe("project triage rules", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("supports CRUD, reordering, and enforces admin-only writes with read-only access for members", async () => {
@@ -423,6 +426,30 @@ describe("project triage rules", () => {
       expect(deliverSpy).toHaveBeenCalledTimes(1);
     });
     expect(deliverSpy.mock.calls[0]?.[2]).toEqual({ allowedDestinationIds: [slackDest.id] });
+  });
+
+  it("sends an automatic delivery only to the allowed destinations, and a manual one anywhere", async () => {
+    const owner = await makeUser("owner@acme.test");
+    const project = await makeProject(owner.id);
+    const github = await makeDestination(project.id, (await makeConnection(owner.id)).id);
+    const issue = await makeIssue(project.id);
+    const gh = fakeGithub();
+
+    for (const allowedDestinationIds of [[], ["deleted-destination"]]) {
+      expect(await dispatchModule.deliverIssue(testDeps, issue.id, { allowedDestinationIds })).toEqual([]);
+    }
+    // The retry job finds nothing to pick up either.
+    expect(await dispatchModule.deliverIssue(testDeps, issue.id, { scheduled: true })).toEqual([]);
+    expect(await stored.deliveries(issue.id)).toEqual([]);
+    expect(gh.issueCalls()).toHaveLength(0);
+
+    const forced = await dispatchModule.deliverIssue(testDeps, issue.id, { force: true, allowedDestinationIds: [] });
+    expect(forced).toMatchObject([{ destinationId: github.id, status: "sent" }]);
+    expect(gh.issueCalls()).toHaveLength(1);
+
+    const second = await makeIssue(project.id);
+    const allowed = await dispatchModule.deliverIssue(testDeps, second.id, { allowedDestinationIds: [github.id] });
+    expect(allowed).toMatchObject([{ destinationId: github.id, status: "sent" }]);
   });
 
   it("safely skips deleted assignees, tags, and destinations at ingest time without failing report creation", async () => {

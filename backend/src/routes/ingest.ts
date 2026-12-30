@@ -743,23 +743,19 @@ export async function acceptReport(
   // background transcription or cropping still runs.
   const deliveryOverride = triageResult?.delivery ?? { mode: "default" as const };
   const deliverOpts =
-    deliveryOverride.mode === "suppress"
-      ? { allowedDestinationIds: [] as const }
-      : deliveryOverride.mode === "only"
-        ? { allowedDestinationIds: deliveryOverride.destinationIds }
-        : undefined;
-  const shouldDeliver = Boolean(store.integrations) && deliveryOverride.mode !== "suppress";
-  if (preDelivery.length > 0 || shouldDeliver || embedding) {
+    deliveryOverride.mode === "only" ? { allowedDestinationIds: deliveryOverride.destinationIds } : undefined;
+  const suppressed = deliveryOverride.mode === "suppress";
+  if (preDelivery.length > 0 || (store.integrations && !suppressed) || embedding) {
     runInBackground(
       c,
       Promise.allSettled(preDelivery).then(() =>
         Promise.all([
           embedding?.(),
-          shouldDeliver
-            ? deliverIssue(deps, issueId, deliverOpts).catch((err: unknown) =>
+          suppressed
+            ? undefined
+            : deliverIssue(deps, issueId, deliverOpts).catch((err: unknown) =>
                 console.error(`[ingest] delivery failed for ${issueId}:`, err),
-              )
-            : undefined,
+              ),
         ]),
       ),
     );

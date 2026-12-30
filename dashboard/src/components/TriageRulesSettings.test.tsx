@@ -212,4 +212,83 @@ describe("TriageRulesSettings", () => {
     ) as HTMLButtonElement;
     expect(toggleBtn.disabled).toBe(true);
   });
+
+  it("drops a deleted member, tag and destination when a rule is edited, so it can be saved", async () => {
+    setupMocks([
+      {
+        ...SAMPLE_RULES[1]!,
+        actions: { priority: "urgent", assigneeId: "gone", tagIds: ["t2", "gone"] },
+        delivery: { mode: "only", destinationIds: ["gone", "d1"] },
+      },
+    ]);
+    updateTriageRuleMock.mockImplementation((_p, _id, body) => Promise.resolve({ ...SAMPLE_RULES[1], ...body }));
+    const host = await mount(
+      <TriageRulesSettings projectId="p1" teamId="team1" canManage integrationsEnabled collaborationEnabled />,
+    );
+    expect(host.textContent).toContain("Send to deleted destination, GitHub (acme/web)");
+
+    await act(async () => {
+      (host.querySelector('button[aria-label="Edit Mobile crashes urgent"]') as HTMLButtonElement).click();
+    });
+    expect(document.activeElement).toBe(host.querySelector('input[placeholder="Checkout bugs to Payments"]'));
+    await act(async () => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save rule")!.click();
+    });
+    expect(updateTriageRuleMock).toHaveBeenCalledWith(
+      "p1",
+      "r2",
+      expect.objectContaining({
+        actions: { assigneeId: null, priority: "urgent", tagIds: ["t2"] },
+        delivery: { mode: "only", destinationIds: ["d1"] },
+      }),
+    );
+  });
+
+  it("offers a retry when the destinations fail to load, rather than calling them deleted", async () => {
+    setupMocks();
+    listDestinationsMock.mockRejectedValue(new Error("Server unavailable"));
+    const host = await mount(
+      <TriageRulesSettings projectId="p1" teamId="team1" canManage integrationsEnabled collaborationEnabled />,
+    );
+    expect(host.textContent).toContain("Server unavailable");
+    expect(host.textContent).not.toContain("deleted destination");
+  });
+
+  it("saves quick moves one at a time, ending on the newest order", async () => {
+    const third = { ...SAMPLE_RULES[0]!, id: "r3", name: "Third", position: 2 };
+    setupMocks([...SAMPLE_RULES, third]);
+    const finish: Array<() => void> = [];
+    reorderTriageRulesMock.mockImplementation(() => new Promise<void>((resolve) => finish.push(resolve)));
+    const host = await mount(
+      <TriageRulesSettings projectId="p1" teamId="team1" canManage integrationsEnabled collaborationEnabled />,
+    );
+    const up = async () =>
+      act(async () => {
+        (host.querySelector('button[aria-label="Move Third up"]') as HTMLButtonElement).click();
+      });
+    await up();
+    await up();
+    expect(reorderTriageRulesMock.mock.calls).toEqual([["p1", { ruleIds: ["r1", "r3", "r2"] }]]);
+    await act(async () => finish[0]!());
+    expect(reorderTriageRulesMock.mock.calls[1]).toEqual(["p1", { ruleIds: ["r3", "r1", "r2"] }]);
+    await act(async () => finish[1]!());
+    expect(host.querySelector("ol")?.textContent?.indexOf("Third")).toBeLessThan(
+      host.querySelector("ol")!.textContent!.indexOf("Keep feature requests"),
+    );
+  });
+
+  it("goes back to the server's order when a move fails", async () => {
+    setupMocks();
+    reorderTriageRulesMock.mockRejectedValue(new Error("Could not reorder"));
+    const host = await mount(
+      <TriageRulesSettings projectId="p1" teamId="team1" canManage integrationsEnabled collaborationEnabled />,
+    );
+    await act(async () => {
+      (host.querySelector('button[aria-label="Move Mobile crashes urgent up"]') as HTMLButtonElement).click();
+    });
+    expect(host.textContent).toContain("Could not reorder");
+    expect(listTriageRulesMock).toHaveBeenCalledTimes(2);
+    const list = host.querySelector("ol")!.textContent!;
+    expect(list.indexOf("Keep feature requests")).toBeLessThan(list.indexOf("Mobile crashes urgent"));
+  });
 });
