@@ -308,6 +308,9 @@ export function groupUndoPatches(
 /** Concise confirmation copy for a bulk triage toast. */
 export function describeBulkPatch(count: number, patch: IssueTriagePatch): string {
   const target = count === 1 ? "1 report" : `${count} reports`;
+  if (typeof patch.duplicateOf === "string") {
+    return `Merged ${target}`;
+  }
   if (patch.status !== undefined) {
     if (patch.status === "closed" && patch.closeReason) {
       return `Closed ${target} as ${closeReasonLabel(patch.closeReason)}`;

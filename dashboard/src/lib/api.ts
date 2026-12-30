@@ -102,6 +102,7 @@ import type {
   UpdateSavedViewInput,
   WebhookEndpoint,
   WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
@@ -471,6 +472,7 @@ export const api = {
       portalShowDeclined?: boolean;
       portalAllowSubmissions?: boolean;
       portalAllowComments?: boolean;
+      widgetTargeting?: WidgetTargeting | null;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
