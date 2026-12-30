@@ -112,13 +112,18 @@ export async function removeDestination(db: DatabaseWriter, destinationId: strin
     .withIndex("by_destination", (q) => q.eq("destinationId", destinationId))
     .collect();
   for (const link of commentLinks) await db.delete("issueCommentLinks", link._id);
+  const commentSyncs = await db
+    .query("issueCommentSyncs")
+    .withIndex("by_destination", (q) => q.eq("destinationId", destinationId))
+    .collect();
+  for (const sync of commentSyncs) await db.delete("issueCommentSyncs", sync._id);
   await db.delete("destinations", destination._id);
 }
 
 /**
- * Bounded, resumable version of `removeDestination`: drains deliveries and
- * comment links before deleting the destination row, returning `false` as soon
- * as the mutation budget is exhausted.
+ * Bounded, resumable version of `removeDestination`: drains deliveries,
+ * comment links, and comment syncs before deleting the destination row,
+ * returning `false` as soon as the mutation budget is exhausted.
  */
 export async function removeDestinationBounded(
   db: DatabaseWriter,
@@ -140,6 +145,15 @@ export async function removeDestinationBounded(
     .withIndex("by_destination", (q) => q.eq("destinationId", destination.id))) {
     budget.read(link);
     await db.delete("issueCommentLinks", link._id);
+    budget.write();
+    if (budget.exhausted()) return false;
+  }
+  budget.query();
+  for await (const sync of db
+    .query("issueCommentSyncs")
+    .withIndex("by_destination", (q) => q.eq("destinationId", destination.id))) {
+    budget.read(sync);
+    await db.delete("issueCommentSyncs", sync._id);
     budget.write();
     if (budget.exhausted()) return false;
   }

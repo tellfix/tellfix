@@ -87,6 +87,7 @@ function TriageMenu({
   disabled,
   triggerContent,
   className,
+  onCloseAutoFocus,
   children,
 }: {
   tip: string;
@@ -94,6 +95,8 @@ function TriageMenu({
   disabled?: boolean;
   triggerContent: ReactNode;
   className: string;
+  /** The menu has closed; focus goes back to the trigger right after. */
+  onCloseAutoFocus?: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -137,7 +140,12 @@ function TriageMenu({
           <ChevronDown className="size-3 text-muted" />
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent align="start" className={className} onKeyDown={pickByNumber}>
+      <DropdownMenuContent
+        align="start"
+        className={className}
+        onKeyDown={pickByNumber}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -158,6 +166,7 @@ export function StatusMenu({
   status,
   closeReason,
   onChange,
+  onPickDuplicate,
   disabled,
   label,
   shortcut,
@@ -165,6 +174,8 @@ export function StatusMenu({
   status?: IssueStatus;
   closeReason?: IssueCloseReason;
   onChange: (patch: IssueTriagePatch) => void;
+  /** Intercepts "Close as -> Duplicate" to prompt for a canonical target report. */
+  onPickDuplicate?: () => void;
   disabled?: boolean;
   /** Trigger text when there is no single current status (bulk edit). */
   label?: string;
@@ -173,12 +184,28 @@ export function StatusMenu({
 }) {
   const open = STATUSES.filter((s) => s.value !== "closed");
   const radioValue = status === "closed" ? (closeReason ? `closed:${closeReason}` : "") : status;
+  // The picker opens once the menu has closed: opened sooner, the menu's
+  // closing would take the focus back off it, and the picker couldn't return
+  // it to the trigger when it closes.
+  const duplicatePicked = useRef(false);
+  function selectCloseReason(reason: IssueCloseReason) {
+    if (reason === "duplicate" && onPickDuplicate) {
+      duplicatePicked.current = true;
+    } else {
+      onChange({ status: "closed", closeReason: reason });
+    }
+  }
   return (
     <TriageMenu
       tip={status ? "Change status" : (label ?? "Set status")}
       shortcut={shortcut}
       disabled={disabled}
       className="min-w-52"
+      onCloseAutoFocus={() => {
+        if (!duplicatePicked.current) return;
+        duplicatePicked.current = false;
+        onPickDuplicate?.();
+      }}
       triggerContent={
         <>
           {status && <StatusDot status={status} />}
@@ -200,7 +227,7 @@ export function StatusMenu({
             <DropdownMenuRadioItem
               key={r.value}
               value={`closed:${r.value}`}
-              onSelect={() => onChange({ status: "closed", closeReason: r.value })}
+              onSelect={() => selectCloseReason(r.value)}
             >
               <StatusDot status="closed" />
               {r.label}
@@ -219,7 +246,7 @@ export function StatusMenu({
           ))}
           <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
           {CLOSE_REASONS.map((r, i) => (
-            <DropdownMenuItem key={r.value} onSelect={() => onChange({ status: "closed", closeReason: r.value })}>
+            <DropdownMenuItem key={r.value} onSelect={() => selectCloseReason(r.value)}>
               <StatusDot status="closed" />
               {r.label}
               <ItemEnd n={open.length + i + 1} />
