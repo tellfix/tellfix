@@ -245,12 +245,16 @@ describe("DestinationsList unconfigured card dismissal", () => {
     let reject: (error: Error) => void = () => {};
     vi.spyOn(api, method).mockImplementation(() => new Promise<never>((_, r) => (reject = r)));
 
-    const { button, group } = mountList();
+    const { button, findButton, group } = mountList();
     await flush();
     await act(async () => button(name).click());
     await flush();
     const card = await waitFor(() => group(name));
-    if (open) await act(async () => button(open, card).click());
+    if (open) {
+      // The card's code loads on first use: until then the group is a placeholder.
+      const openButton = await waitFor(() => findButton(open, card));
+      await act(async () => openButton.click());
+    }
     const form = await waitFor(() => card.querySelector("form"));
     expect(button("Cancel", card).disabled).toBe(false);
 

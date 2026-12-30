@@ -23,6 +23,7 @@ import type {
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  TriageRule,
 } from "@tellfix/shared";
 
 import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
@@ -51,6 +52,7 @@ import type {
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
+  TriageRuleRecord as TriageRuleRow,
 } from "../store/types.ts";
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
@@ -92,6 +94,9 @@ function issueAttachmentKeys(row: IssueRow): string[] {
   if (row.eventsKey) keys.push(row.eventsKey);
   if (row.crash && row.crashKey) keys.push(row.crashKey);
   if (row.audioKey) keys.push(row.audioKey);
+  if (row.attachments) {
+    for (const att of row.attachments) keys.push(att.key);
+  }
   return keys;
 }
 
@@ -133,6 +138,13 @@ function buildIssue(
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
       }
     : undefined;
+  const attachments =
+    row.attachments && row.attachments.length > 0
+      ? row.attachments.flatMap((att) => {
+          const url = urls.get(att.key);
+          return url !== undefined ? [{ ...att, url }] : [];
+        })
+      : undefined;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -155,6 +167,7 @@ function buildIssue(
     events,
     crash,
     audio,
+    ...(attachments && attachments.length > 0 && { attachments }),
     region: row.region ?? undefined,
     metadata: row.metadata,
     ...(sentry && { sentry }),
@@ -304,8 +317,25 @@ export function toIssueEvent(
     from: row.from,
     to: row.to,
     ...(targetTitle && { targetTitle }),
+    ...(row.ruleName && { ruleName: row.ruleName }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toTriageRule(row: TriageRuleRow): TriageRule {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    enabled: row.enabled,
+    position: row.position,
+    conditions: row.conditions,
+    actions: row.actions,
+    delivery: row.delivery,
+    stopOnMatch: row.stopOnMatch,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -629,6 +659,7 @@ export function toSharedIssue(
   includeReporter: boolean,
   allowGuestComments = false,
   whiteLabel = false,
+  attachmentUrl?: (attachmentId: string) => string,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -681,6 +712,15 @@ export function toSharedIssue(
           transcriptStatus: row.audioTranscriptStatus ?? undefined,
         }
       : undefined,
+    ...(row.attachments &&
+      row.attachments.length > 0 &&
+      attachmentUrl && {
+        attachments: row.attachments.map((att) => ({
+          ...att,
+          key: att.id,
+          url: attachmentUrl(att.id),
+        })),
+      }),
     region: row.region ?? undefined,
     metadata,
     ...(sentry && { sentry }),

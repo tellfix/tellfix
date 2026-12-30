@@ -358,6 +358,20 @@
       "when": 1798569735963,
       "tag": "0050_comment_sync_state",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798569736000,
+      "tag": "0051_issue_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798569737000,
+      "tag": "0052_triage_rules",
+      "breakpoints": true
     }
   ]
 }

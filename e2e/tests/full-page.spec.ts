@@ -124,6 +124,31 @@ test("a cropped screenshot sends only what was kept", async ({ page }) => {
   expect(shot.region).toBeUndefined();
 });
 
+test("a crop is drawn, and its corner moved, by clicks alone", async ({ page }) => {
+  await page.goto(`${WIDGET_URL}/tall.html`);
+  await choose(page, /^Screenshot/);
+  await expect(snapshot(page)).toBeVisible({ timeout: 4_000 });
+  await page.keyboard.press("x");
+  await page.mouse.click(100, 210);
+  await page.mouse.click(400, 350);
+
+  // The corner is picked up with another tool on, by a click that wobbles.
+  await page.keyboard.press("v");
+  await page.mouse.move(400, 350);
+  await page.mouse.down();
+  await page.mouse.move(401, 351);
+  await page.mouse.up();
+  await page.mouse.click(500, 390);
+  await send(page);
+
+  const shot = await sentShot(page, [
+    [10, 10],
+    [10, 170],
+  ]);
+  expect(shot.size).toEqual([400, 180]);
+  expect(shot.blue).toEqual([1, 2]);
+});
+
 test("cancelling a full-page capture gives the page straight back", async ({ page }) => {
   await page.goto(`${WIDGET_URL}/tall.html`);
   await page.evaluate(() => window.scrollTo({ top: 900, behavior: "instant" }));

@@ -10,7 +10,14 @@ import {
   type IngestResult,
   type RasterImageMime,
 } from "@tellfix/server";
-import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, Region, WidgetAccess } from "@tellfix/shared";
+import type {
+  CapturedMetadata,
+  FixedReportsAnswer,
+  ProjectKey,
+  Region,
+  StoredAttachment,
+  WidgetAccess,
+} from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -29,6 +36,7 @@ import { isOriginAllowed } from "../lib/origins.ts";
 import { publicFileUrl } from "../lib/public-files.ts";
 import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
+import { evaluateTriageRules, type TriageEvaluationResult } from "../lib/triage-rules.ts";
 import { runInBackground } from "../runtime/background.ts";
 import type { Storage } from "../storage/types.ts";
 import {
@@ -40,6 +48,42 @@ import {
 } from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
+
+async function resolveIngestTriage(
+  store: Store,
+  project: ProjectRecord,
+  kind: "bug" | "feature",
+  metadata: CapturedMetadata,
+  issueId: string,
+): Promise<{ result: TriageEvaluationResult | null; assigneeId: string | undefined; tagIds: string[] }> {
+  if (!store.triage) return { result: null, assigneeId: undefined, tagIds: [] };
+  try {
+    const rules = await store.triage.listRules(project.id);
+    if (!rules.some((r) => r.enabled)) return { result: null, assigneeId: undefined, tagIds: [] };
+    const evaluated = evaluateTriageRules(rules, { kind, metadata });
+    if (evaluated.matchedRuleIds.length === 0) return { result: null, assigneeId: undefined, tagIds: [] };
+
+    let assigneeId: string | undefined;
+    if (evaluated.assigneeId) {
+      let valid = true;
+      if (store.teams) valid = (await store.teams.membership(project.teamId, evaluated.assigneeId)) !== null;
+      else if (store.auth) valid = (await store.auth.adapter().getUser?.(evaluated.assigneeId)) != null;
+      if (valid) assigneeId = evaluated.assigneeId;
+    }
+
+    let tagIds: string[] = [];
+    if (evaluated.tagIds.length > 0 && store.collaboration) {
+      const existingTags = await store.collaboration.listTags(project.id);
+      const validIds = new Set(existingTags.map((t) => t.id));
+      tagIds = evaluated.tagIds.filter((id) => validIds.has(id));
+    }
+
+    return { result: evaluated, assigneeId, tagIds };
+  } catch (err) {
+    console.error(`[ingest] triage rule evaluation failed for ${issueId}:`, err);
+    return { result: null, assigneeId: undefined, tagIds: [] };
+  }
+}
 
 const SCREENSHOT_EXT: Record<RasterImageMime, string> = {
   "image/png": "png",
@@ -474,6 +518,7 @@ export async function acceptReport(
   let audioKey: string | null = null;
   let audioMime: string | null = null;
   let audioBytes: Uint8Array | null = null;
+  const attachments: StoredAttachment[] = [];
   try {
     if (screenshot) {
       const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
@@ -531,6 +576,24 @@ export async function acceptReport(
       files.put(audioKey, audioBytes, resolvedMime);
     }
 
+    if (parsed.attachments) {
+      // One at a time, unlike the rest: up to 25 MB of them, and a Worker has
+      // 128 MB for the upload and every copy of it.
+      for (const att of parsed.attachments) {
+        const attachmentId = crypto.randomUUID();
+        const key = `${base}/attachments/${attachmentId}.${att.ext}`;
+        const bytes = new Uint8Array(await att.file.arrayBuffer());
+        await files.put(key, bytes, att.mime);
+        attachments.push({
+          id: attachmentId,
+          key,
+          filename: att.filename,
+          mime: att.mime,
+          sizeBytes: bytes.byteLength,
+        });
+      }
+    }
+
     await files.settled();
   } catch (err) {
     await files.discard();
@@ -551,10 +614,22 @@ export async function acceptReport(
   // The video's mic audio track; whisper takes the webm/mp4 container as-is.
   const willTranscribeVideo = videoBytes !== null && slot?.allowed === true;
 
+  // Evaluate enabled project triage rules synchronously in memory before
+  // inserting the issue and before scheduling delivery. Invalid or deleted
+  // assignees/tags/destinations are safely skipped without failing ingest.
+  const reportKind = feedback.kind ?? "bug";
+  const {
+    result: triageResult,
+    assigneeId: resolvedAssigneeId,
+    tagIds: resolvedTagIds,
+  } = await resolveIngestTriage(store, project, reportKind, metadata, issueId);
+
   const record: NewIssue = {
     id: issueId,
     projectId: project.id,
-    kind: feedback.kind ?? "bug",
+    kind: reportKind,
+    ...(triageResult?.priority !== undefined && { priority: triageResult.priority }),
+    ...(resolvedAssigneeId !== undefined && { assigneeId: resolvedAssigneeId }),
     importance: feedback.kind === "feature" ? (feedback.importance ?? null) : null,
     text: feedback.text ?? null,
     screenshotKey,
@@ -569,6 +644,7 @@ export async function acceptReport(
     audioMime,
     audioTranscriptStatus: willTranscribeAudio ? "pending" : null,
     videoTranscriptStatus: willTranscribeVideo ? "pending" : null,
+    attachments: attachments.length > 0 ? attachments : null,
     region: feedback.region ?? null,
     metadata,
   };
@@ -585,6 +661,45 @@ export async function acceptReport(
       );
     }
     return { id: storedId, created: false };
+  }
+
+  // Record automated triage audit events (actorId: null) and attach governed
+  // tags for newly created reports without failing ingest on secondary errors.
+  if (triageResult && store.triage) {
+    const automatedEvents: Array<{
+      kind: "priority" | "assignee";
+      from: string | null;
+      to: string | null;
+      ruleName?: string | null;
+    }> = [];
+    if (triageResult.priority !== undefined) {
+      automatedEvents.push({
+        kind: "priority",
+        from: "none",
+        to: triageResult.priority,
+        ruleName: triageResult.priorityRuleName ?? null,
+      });
+    }
+    if (resolvedAssigneeId !== undefined) {
+      automatedEvents.push({
+        kind: "assignee",
+        from: null,
+        to: resolvedAssigneeId,
+        ruleName: triageResult.assigneeRuleName ?? null,
+      });
+    }
+    if (automatedEvents.length > 0) {
+      await store.triage.recordEvents(issueId, automatedEvents, null).catch((err: unknown) => {
+        console.error(`[ingest] recording automated triage events for ${issueId} failed:`, err);
+      });
+    }
+    if (resolvedTagIds.length > 0 && store.collaboration) {
+      await store.collaboration
+        .setIssueTags(issueId, resolvedTagIds, null, { ruleName: triageResult.tagsRuleName ?? null })
+        .catch((err: unknown) => {
+          console.error(`[ingest] attaching automated tags for ${issueId} failed:`, err);
+        });
+    }
   }
 
   // Counts toward the paying Owner's allowance: usage emails, and Dodo's
@@ -626,15 +741,21 @@ export async function acceptReport(
   const embedding = ai && project.aiKey ? () => embedIssue(ai, store, project, issueId) : null;
   // Without the integrations module there is nowhere to deliver to, but
   // background transcription or cropping still runs.
-  if (preDelivery.length > 0 || store.integrations || embedding) {
+  const deliveryOverride = triageResult?.delivery ?? { mode: "default" as const };
+  const deliverOpts =
+    deliveryOverride.mode === "only" ? { allowedDestinationIds: deliveryOverride.destinationIds } : undefined;
+  const suppressed = deliveryOverride.mode === "suppress";
+  if (preDelivery.length > 0 || (store.integrations && !suppressed) || embedding) {
     runInBackground(
       c,
       Promise.allSettled(preDelivery).then(() =>
         Promise.all([
           embedding?.(),
-          deliverIssue(deps, issueId).catch((err: unknown) =>
-            console.error(`[ingest] delivery failed for ${issueId}:`, err),
-          ),
+          suppressed
+            ? undefined
+            : deliverIssue(deps, issueId, deliverOpts).catch((err: unknown) =>
+                console.error(`[ingest] delivery failed for ${issueId}:`, err),
+              ),
         ]),
       ),
     );

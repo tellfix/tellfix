@@ -761,7 +761,9 @@ export function App({
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
-                onSubmit={(text, audio, email, name) => void send({ text, audio, email, name })}
+                onSubmit={(text, audio, email, name, attachments) =>
+                  void send({ text, audio, email, name, attachments })
+                }
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
                 active={!parked}
@@ -790,8 +792,8 @@ export function App({
                 onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
-                onSubmit={(text, audio, importance, email, name) =>
-                  void send({ text, audio, kind: "feature", importance, email, name })
+                onSubmit={(text, audio, importance, email, name, attachments) =>
+                  void send({ text, audio, kind: "feature", importance, email, name, attachments })
                 }
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
@@ -874,14 +876,14 @@ function DiscardConfirmPanel({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           Keep editing
         </button>
         <button
           type="button"
           onClick={onDiscard}
-          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
         >
           Discard
         </button>
