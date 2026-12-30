@@ -39,6 +39,9 @@ import { Team } from "../../pages/Team";
 import { Tokens } from "../../pages/Tokens";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom has no matchMedia, which the public portal asks how wide the window is.
+window.matchMedia = () =>
+  ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
 
 const roots: Root[] = [];
 const FULL_MODULES: ReadonlySet<BackendModule> = new Set(EVERY_MODULE);
@@ -73,6 +76,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -528,6 +533,8 @@ describe("dashboard form accessibility", () => {
       projectName: "Acme Web",
       slug: "acme-web",
       showDeclined: false,
+      allowSubmissions: false,
+      allowComments: false,
       notifies: true,
       whiteLabel: false,
       features: [
@@ -539,6 +546,7 @@ describe("dashboard form accessibility", () => {
           requestCount: 3,
           voteCount: 5,
           demandCount: 8,
+          commentCount: 0,
           voted: false,
           createdAt: "2026-06-01T00:00:00.000Z",
           updatedAt: "2026-07-02T00:00:00.000Z",
@@ -572,13 +580,13 @@ describe("dashboard form accessibility", () => {
     const restDescribedBy = (emailInput.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
     expect(restDescribedBy).toHaveLength(1);
     const hintEl = document.getElementById(restDescribedBy[0] ?? "");
-    expect(hintEl?.textContent).toContain("Optional. Add your email before upvoting");
+    expect(hintEl?.textContent).toContain("Optional. Add your email");
 
     // Enter invalid email and click upvote: should mark field invalid and link both hint + error
     await act(async () => {
       setInputValue(emailInput, "not-an-email");
     });
-    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="8 votes, upvote Dark mode"]');
     expect(upvoteBtn).not.toBeNull();
     await act(async () => {
       upvoteBtn?.click();
@@ -595,9 +603,11 @@ describe("dashboard form accessibility", () => {
     expect(errorEl?.getAttribute("aria-live")).toBe("assertive");
     expect(errorEl?.textContent).toContain("Enter a valid email address");
 
-    // Editing the input clears the field error and persists valid email to localStorage
+    // Editing the input clears the field error and persists valid email to localStorage on blur
     await act(async () => {
       setInputValue(emailInput, "visitor@example.com");
+      emailInput.focus();
+      emailInput.blur();
     });
     expect(emailInput.hasAttribute("aria-invalid")).toBe(false);
     expect(emailInput.getAttribute("aria-describedby")).toBe(hintEl?.id);
@@ -626,6 +636,7 @@ describe("dashboard form accessibility", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -801,12 +812,17 @@ describe("dashboard form accessibility", () => {
   });
 
   it("links slug hintAbove and separates slug errors from toggle errors in PortalSettingsEditor.tsx", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
     vi.spyOn(api, "updateProject").mockRejectedValue(new Error("Toggle save failed"));
     const project = makeProject({ portalEnabled: false, portalSlug: "acme-web", portalShowDeclined: false });
 
     const { host, root } = mountHost();
     act(() => {
-      root.render(<PortalSettingsEditor project={project} admin onChange={vi.fn()} />);
+      root.render(
+        <MemoryRouter>
+          <PortalSettingsEditor project={project} admin onChange={vi.fn()} />
+        </MemoryRouter>,
+      );
     });
 
     const slugInput = host.querySelector<HTMLInputElement>("#portal-slug-p1");
@@ -852,7 +868,7 @@ describe("dashboard form accessibility", () => {
       root.render(<WidgetBrandingEditor project={project} admin onChange={vi.fn()} />);
     });
 
-    const brandInput = host.querySelector<HTMLInputElement>('input:not([type="checkbox"])');
+    const brandInput = host.querySelector<HTMLInputElement>('input[maxlength="60"]');
     expect(brandInput).not.toBeNull();
     const label = assertVisibleLabel(host, brandInput!, "Brand name");
     const restDescribed = describedElements(brandInput!);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PublicPortal, PublicVoteResult } from "@tellfix/shared";
 
 import { createApp } from "../create-app.ts";
@@ -50,6 +50,8 @@ describe("public voting portal routes", () => {
       portalEnabled: true,
       portalSlug: "acme-app",
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       sendResolutionEmail: true,
       ...over,
     });
@@ -153,12 +155,14 @@ describe("public voting portal routes", () => {
       voteCount: 0,
       demandCount: 1,
       voted: false,
+      commentCount: 0,
       createdAt: publicFeature.createdAt.toISOString(),
       updatedAt: publicFeature.updatedAt.toISOString(),
     });
 
     // Strict privacy boundary: zero leakage of projectId, issues, PII, screenshots, or private features
     expect(Object.keys(body.features[0]!).sort()).toEqual([
+      "commentCount",
       "createdAt",
       "demandCount",
       "description",
@@ -342,5 +346,235 @@ describe("public voting portal routes", () => {
       expect((await read(at(i))).status).toBe(200);
     }
     expect((await read("198.51.100.7")).status).toBe(429);
+  });
+
+  it("gates guest idea submissions behind portalAllowSubmissions and stores them privately", async () => {
+    const { app, store, project, read } = await seed();
+
+    // Disabled by default
+    const initialPortal = (await (await read()).json()) as PublicPortal;
+    expect(initialPortal.allowSubmissions).toBe(false);
+    expect(initialPortal.allowComments).toBe(false);
+
+    const blocked = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Offline mode" }),
+    });
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers.get("cache-control")).toBe("no-store");
+    expect(blocked.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+    // Opt in
+    await store.projects.update(project.id, { portalAllowSubmissions: true });
+    const openPortal = (await (await read()).json()) as PublicPortal;
+    expect(openPortal.allowSubmissions).toBe(true);
+
+    const created = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Offline mode",
+        description: "Cache recent reports for flights.",
+        guestName: "Maya",
+        guestEmail: "Maya@Example.com",
+      }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.headers.get("cache-control")).toBe("no-store");
+    expect(created.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const payload = (await created.json()) as Record<string, unknown>;
+    expect(payload).toEqual({ submitted: true });
+    expect(JSON.stringify(payload)).not.toContain("maya@example.com");
+
+    // Stored privately as an unattached feature request, never shown on the public portal
+    const afterPortal = (await (await read()).json()) as PublicPortal;
+    expect(afterPortal.features.map((f) => f.title)).toEqual(["Dark mode"]);
+    const unattached = await store.issues.listForProject(project.id, { kind: "feature", featureId: null });
+    const submittedIssue = unattached.find((i) => i.text === "Offline mode\n\nCache recent reports for flights.");
+    expect(submittedIssue).toBeDefined();
+    expect(submittedIssue?.featureId).toBeNull();
+    expect(submittedIssue?.metadata.identity).toEqual({ name: "Maya", email: "maya@example.com" });
+
+    // Rejects invalid payloads
+    const badEmail = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Valid title", guestEmail: "not-an-email" }),
+    });
+    expect(badEmail.status).toBe(400);
+
+    // Rate-limits per network
+    for (let i = 0; i < PORTAL_RATE_LIMIT.submitIp.max; i++) {
+      const r = await app.request("/api/portal/acme-app/submissions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.10" },
+        body: JSON.stringify({ title: `Idea ${i}` }),
+      });
+      expect(r.status).toBe(201);
+    }
+    const limited = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.10" },
+      body: JSON.stringify({ title: "One too many" }),
+    });
+    expect(limited.status).toBe(429);
+  });
+
+  it("gates public feature comments, enforces 1-level replies, hides guest emails, and counts comments", async () => {
+    const { app, store, project, publicFeature, privateFeature, read } = await seed();
+
+    // Disabled by default
+    expect((await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`)).status).toBe(403);
+    expect(
+      (
+        await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ guestName: "Maya", body: "Hello" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    await store.projects.update(project.id, { portalAllowComments: true });
+
+    // Private feature returns 404
+    expect((await app.request(`/api/portal/acme-app/features/${privateFeature.id}/comments`)).status).toBe(404);
+
+    // Guest creates top-level comment
+    const firstRes = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        guestName: "Maya K.",
+        guestEmail: "maya@secret.example",
+        body: "Would save us two hours every Friday.",
+      }),
+    });
+    expect(firstRes.status).toBe(201);
+    expect(firstRes.headers.get("cache-control")).toBe("no-store");
+    expect(firstRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const first = (await firstRes.json()) as Record<string, unknown>;
+    expect(first).toMatchObject({
+      authorName: "Maya K.",
+      authorKind: "guest",
+      body: "Would save us two hours every Friday.",
+    });
+    expect(first).not.toHaveProperty("guestEmail");
+    expect(JSON.stringify(first)).not.toContain("maya@secret.example");
+
+    // 1-level reply succeeds
+    const replyRes = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        guestName: "Sam R.",
+        body: "Seconding this!",
+        parentCommentId: first.id,
+      }),
+    });
+    expect(replyRes.status).toBe(201);
+    const reply = (await replyRes.json()) as { id: string; parentCommentId?: string };
+    expect(reply.parentCommentId).toBe(first.id);
+
+    // 2-level reply is rejected
+    const nestedRes = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        guestName: "Too Deep",
+        body: "Nested reply",
+        parentCommentId: reply.id,
+      }),
+    });
+    expect(nestedRes.status).toBe(400);
+
+    // Portal feature list exposes accurate commentCount
+    const portalData = (await (await read()).json()) as PublicPortal;
+    expect(portalData.allowComments).toBe(true);
+    expect(portalData.features[0]?.commentCount).toBe(2);
+
+    // GET comments lists both without leaking emails
+    const listRes = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`);
+    expect(listRes.status).toBe(200);
+    const listed = (await listRes.json()) as Array<{ id: string }>;
+    expect(listed.map((c) => c.id)).toEqual([first.id, reply.id]);
+    expect(JSON.stringify(listed)).not.toContain("maya@secret.example");
+  });
+
+  it("keeps an idea as any report is kept: the team's alert goes out, from the portal", async () => {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    const { store } = await seed({ portalAllowSubmissions: true, teamAlertEmails: ["team@acme.test"] });
+    const app = createApp({
+      store,
+      storage,
+      emailer: {
+        send: async (email) => {
+          sent.push(email);
+          return { id: "msg_1" };
+        },
+      },
+      options: baseOptions,
+      auth: authOptions,
+    });
+    const res = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "x".repeat(5000) },
+      body: JSON.stringify({ title: "Offline mode", guestName: "Maya" }),
+    });
+    expect(res.status).toBe(201);
+    await vi.waitFor(() => expect(sent.map((email) => email.to)).toEqual(["team@acme.test"]));
+    expect(sent[0]!.text).toContain("Offline mode");
+    expect(sent[0]!.text).toContain("Maya");
+    const project = await store.projects.getByPortalSlug("acme-app");
+    const [idea] = await store.issues.listForProject(project!.id, { kind: "feature", featureId: null });
+    expect(idea!.metadata.userAgent).toHaveLength(1000);
+  });
+
+  it("lets no one network, and no refused request, use up a project's ideas or comments for the day", async () => {
+    const { app, publicFeature } = await seed({ portalAllowSubmissions: true, portalAllowComments: true });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [path, body, day] of [
+        ["submissions", { title: "Idea" }, "submitIpDay"],
+        [`features/${publicFeature.id}/comments`, { guestName: "Maya", body: "Hello" }, "commentIpDay"],
+      ] as const) {
+        const post = (ip: string, sent: unknown) =>
+          app.request(`/api/portal/acme-app/${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-forwarded-for": ip },
+            body: JSON.stringify(sent),
+          });
+        // Refused bodies, from enough networks to spend the whole project's day
+        for (let i = 0; i < 101; i++) expect((await post(`10.1.0.${i + 1}`, {})).status).toBe(400);
+        // One network, a minute apart each time so only the day's rule can stop it
+        for (let i = 0; i < PORTAL_RATE_LIMIT[day].max; i++) {
+          vi.setSystemTime(new Date(Date.now() + 61_000));
+          expect((await post("192.0.2.1", body)).status).toBe(201);
+        }
+        vi.setSystemTime(new Date(Date.now() + 61_000));
+        const over = await post("192.0.2.1", body);
+        expect(over.status).toBe(429);
+        expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
+        expect((await post("198.51.100.7", body)).status).toBe(201);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing of earlier comments once they are off, and keeps no commenter's email", async () => {
+    const { app, store, project, publicFeature, read } = await seed({ portalAllowComments: true });
+    const posted = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Maya", guestEmail: "maya@example.com", body: "Hello" }),
+    });
+    expect(posted.status).toBe(201);
+    expect((await store.features.listComments(publicFeature.id)).map((row) => row.guestEmail)).toEqual([null]);
+    expect(((await (await read()).json()) as PublicPortal).features[0]!.commentCount).toBe(1);
+
+    await store.projects.update(project.id, { portalAllowComments: false });
+    expect(((await (await read()).json()) as PublicPortal).features[0]!.commentCount).toBe(0);
   });
 });
