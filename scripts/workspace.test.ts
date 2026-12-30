@@ -114,7 +114,7 @@ describe("publishing", () => {
 });
 
 describe("what each library may depend on", () => {
-  it("shared is types only and depends on nothing", () => {
+  it("shared has zero runtime dependencies", () => {
     expect(deps("packages/shared")).toEqual([]);
   });
 
@@ -155,8 +155,8 @@ describe("what each library may depend on", () => {
     };
     for (const [name, peers] of Object.entries(frameworks)) {
       const dir = `packages/${name}`;
-      // Only core, for its types: web bundles these packages, so depending
-      // on web would be a cycle.
+      // Only core, for its types and the helpers in core/bindings: web
+      // bundles these packages, so depending on web would be a cycle.
       expect(deps(dir), dir).toEqual(["@tellfix/core"]);
       expect(Object.keys(manifest(dir).peerDependencies ?? {}).toSorted(), dir).toEqual(peers);
       expect(read(`${dir}/src/index.ts`), dir).not.toMatch(/from "@tellfix\/web/);
@@ -195,8 +195,8 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli and integrations have no runtime dependencies beyond shared's types and the CLI's timeline, environment, crash and Sentry links", () => {
-    // The CLI is published, so shared (types only, erased by tsc) is a dev dependency.
+  it("cli and integrations have no runtime dependencies beyond shared and the CLI's timeline, environment, crash and Sentry links", () => {
+    // The CLI is published, so shared (bundled into dist/bin.js) is a dev dependency.
     expect(deps("packages/cli")).toEqual([]);
     expect(deps("packages/integrations").toSorted()).toEqual(["@tellfix/cli", "@tellfix/shared"]);
     // Integrations takes four Node-free modules from the CLI, so a ticket words a
@@ -239,7 +239,7 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli imports only bundled @tellfix/import at runtime and shared as types, so the published CLI never needs them", () => {
+  it("cli imports only bundled @tellfix/import and @tellfix/shared at runtime, so the published CLI never needs them", () => {
     const files = execFileSync("git", ["ls-files", "packages/cli/src/*.ts"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -249,7 +249,7 @@ describe("what each library may depend on", () => {
     expect(files.length).toBeGreaterThan(10);
     const valueImports = files.flatMap((file) =>
       [...read(file).matchAll(/^(import|export)(?! type)[^;]*from "(@tellfix\/[^"]+)"/gm)]
-        .filter((m) => m[2] !== "@tellfix/import")
+        .filter((m) => m[2] !== "@tellfix/import" && m[2] !== "@tellfix/shared")
         .map((m) => `${file}: ${m[0]}`),
     );
     expect(valueImports).toEqual([]);
@@ -499,6 +499,69 @@ esac
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("emits release-cli outputs.new for brand-new and resumed releases and gates cli-live on it", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const releaseCli = jobs.find((j) => j.id === "release-cli");
+    expect(releaseCli?.outputs.get("new")).toBe("${{ steps.version.outputs.new }}");
+
+    const script = releaseCli?.steps.find((step) => step.id === "version")?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const { version } = manifest("packages/cli");
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-release-cli-"));
+    try {
+      // tellfix.app, as curl sees it: SHA256SUMS' status, and what /cli/latest says ("" is an error).
+      writeFileSync(
+        join(dir, "curl"),
+        `#!/bin/sh
+for url; do :; done
+case "$url" in
+  "https://tellfix.app/cli/v${version}/SHA256SUMS?run=7") printf '%s' "$SUMS" ;;
+  "https://tellfix.app/cli/latest?run=7") [ -n "$LATEST" ] || exit 22; echo "$LATEST" ;;
+  *) echo "unexpected $url" >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const output = join(dir, "output");
+      const probe = (sums: string, latest: string) => {
+        writeFileSync(output, "");
+        // Actions runs a step's script with `bash -e`
+        const ran = spawnSync("bash", ["-e", "-c", script], {
+          cwd: fileURLToPath(ROOT),
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            GITHUB_OUTPUT: output,
+            GITHUB_RUN_ID: "7",
+            SUMS: sums,
+            LATEST: latest,
+          },
+          encoding: "utf8",
+        });
+        return ran.status === 0 ? readFileSync(output, "utf8").trim() : "failed";
+      };
+      expect(probe("404", "0.0.1")).toBe("new=true");
+      expect(probe("200", version)).toBe("new=false");
+      // a rerun of an older release
+      expect(probe("200", "999.0.0")).toBe("new=false");
+      // uploaded, but the release stopped before it moved latest
+      expect(probe("200", "0.0.1")).toBe("new=true");
+      // tellfix.app not answering is not an answer
+      expect(probe("503", version)).toBe("failed");
+      expect(probe("200", "")).toBe("failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const cliLive = jobs.find((j) => j.id === "cli-live");
+    expect(cliLive?.needs).toEqual(["release-cli"]);
+    const condition = cliLive?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.release-cli.result == 'success'",
+      "(needs.release-cli.outputs.new == 'true' || github.event_name == 'workflow_dispatch')",
+    ]);
   });
 
   it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
@@ -1290,19 +1353,68 @@ describe("GitHub Actions", () => {
     expect([constant, stable]).toEqual([header, header]);
   });
 
-  it("keeps the token out of git config in the WordPress release, whose publish job holds the SVN password", () => {
-    const lines = read(".github/workflows/wordpress.yml").split("\n");
-    const checkouts = lines.flatMap((line, i) => (/^\s*-\s+uses:\s*actions\/checkout@/.test(line) ? [i] : []));
-    expect(checkouts.length).toBe(3);
-    for (const at of checkouts) {
-      const indent = (/^\s*/.exec(lines[at] ?? "")?.[0].length ?? 0) + 2;
-      const step: string[] = [];
-      for (const line of lines.slice(at + 1)) {
-        if (line.trim() !== "" && (/^\s*/.exec(line)?.[0].length ?? 0) < indent) break;
-        step.push(line);
-      }
-      expect(step.some((line) => /^\s*persist-credentials:\s*false\s*$/.test(line))).toBe(true);
+  it("sets persist-credentials: false on every workflow actions/checkout step", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences: string[] = [];
+    for (const file of files) {
+      const result = findWorkflowCheckoutCredentialOffences(file, read(file));
+      checked.push(...result.checked);
+      offences.push(...result.offences);
     }
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.deploy-app",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/ci.yml: jobs.publish-npm",
+        ".github/workflows/cli-install.yml: jobs.build",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.publish",
+        ".github/workflows/jetbrains.yml: jobs.publish",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("checks persist-credentials on actions/checkout steps even when another key precedes uses", () => {
+    const missing = findWorkflowCheckoutCredentialOffences(
+      "test.yml",
+      `
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+`,
+    );
+    expect(missing.checked).toEqual(["test.yml: jobs.scope"]);
+    expect(missing.offences).toEqual(["test.yml: jobs.scope (persist-credentials: missing)"]);
+
+    const configured = findWorkflowCheckoutCredentialOffences(
+      "test.yml",
+      `
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false # keep token out of .git/config
+`,
+    );
+    expect(configured.checked).toEqual(["test.yml: jobs.scope"]);
+    expect(configured.offences).toEqual([]);
   });
 
   it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {
@@ -1634,6 +1746,93 @@ describe("Self-hosted support links", () => {
   });
 });
 
+describe("Docker build caching", () => {
+  it("copies workspace package.json manifests and runs pnpm install before copying full source", () => {
+    const dockerfile = read("Dockerfile");
+    const buildStage = dockerfile.split(/^FROM base AS build$/m)[1]?.split(/^FROM /m)[0] ?? "";
+    expect(buildStage).not.toBe("");
+
+    const installAt = buildStage.search(/^\s*pnpm install --frozen-lockfile --offline\b/m);
+    const copyAllAt = buildStage.search(/^COPY \. \.$/m);
+    const buildAt = buildStage.indexOf('RUN pnpm --filter "@tellfix/backend..."');
+
+    expect(installAt).toBeGreaterThan(0);
+    expect(copyAllAt).toBeGreaterThan(installAt);
+    expect(buildAt).toBeGreaterThan(copyAllAt);
+
+    // Every Docker-relevant workspace manifest must be copied before pnpm install.
+    const beforeInstall = buildStage.slice(0, installAt);
+    const dockerWorkspaceDirs = [
+      "backend",
+      "dashboard",
+      "widget",
+      ...readdirSync(new URL("packages/", ROOT), { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => `packages/${d.name}`)
+        .toSorted(),
+    ];
+    for (const dir of dockerWorkspaceDirs) {
+      expect(beforeInstall, `${dir}/package.json`).toContain(`COPY ${dir}/package.json ./${dir}/package.json`);
+    }
+  });
+
+  it("excludes non-Docker directories from .dockerignore", () => {
+    const lines = new Set(
+      read(".dockerignore")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== "" && !line.startsWith("#")),
+    );
+    for (const dir of [".github", "docs", "e2e", "extension", "integrations", "mobile", "scripts"]) {
+      expect(lines.has(dir), `.dockerignore should exclude ${dir}`).toBe(true);
+    }
+  });
+
+  it("path-filters docker on main, bounds BuildKit GHA cache exports, and scopes actions: write to main pruning", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const jobs = parseWorkflowWiring(ci);
+
+    // Workflow-level permissions stay read-only.
+    expect(ci).toMatch(/^permissions:\n {2}contents: read\n\njobs:/m);
+
+    // scope: docker filter includes ci.yml and pick follows the path-filtered pattern on main.
+    const scope = jobs.find((j) => j.id === "scope");
+    const dockerFilter = scope?.steps.find((s) => s.filters !== undefined)?.filters?.get("docker") ?? [];
+    expect(dockerFilter).toContain(".github/workflows/ci.yml");
+
+    const pick = scope?.steps.find((s) => s.id === "pick");
+    expect(pick?.env.get("DOCKER")).toBe(
+      "${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.everything == 'true' || steps.filter.outputs.docker == 'true' }}",
+    );
+    expect(pick?.run).not.toContain('echo "docker=true"');
+    expect(pick?.run?.match(/echo "docker=\$DOCKER"/g)).toHaveLength(2);
+
+    // docker job: mode=max on migrate only, mode=min on api and web, read-only on PRs, no write permissions.
+    const docker = jobs.find((j) => j.id === "docker");
+    expect(docker?.text).not.toContain("actions: write");
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate'",
+    );
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=min,scope=docker-api'",
+    );
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=min,scope=docker-web'",
+    );
+
+    // prune-docker-cache: main-only, needs docker, only job with actions: write.
+    const prune = jobs.find((j) => j.id === "prune-docker-cache");
+    expect(prune?.needs).toEqual(["docker"]);
+    expect(prune?.if).toBe("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'");
+    expect(prune?.text).toContain("actions: write");
+    expect(jobs.filter((j) => j.text.includes("actions: write")).map((j) => j.id)).toEqual(["prune-docker-cache"]);
+
+    // deploy-gate remains independent of docker and prune-docker-cache.
+    const deployGate = jobs.find((j) => j.id === "deploy-gate");
+    expect(deployGate?.needs).toEqual(["checks", "test", "build", "e2e", "frameworks"]);
+  });
+});
+
 describe("Node version parity", () => {
   it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
     const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);
@@ -1892,6 +2091,26 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
     });
   }
   return jobs;
+}
+
+function findWorkflowCheckoutCredentialOffences(
+  file: string,
+  source: string,
+): { checked: string[]; offences: string[] } {
+  const checked: string[] = [];
+  const offences: string[] = [];
+  for (const job of parseWorkflowWiring(source)) {
+    for (const step of job.steps) {
+      if (!step.uses?.startsWith("actions/checkout@")) continue;
+      checked.push(`${file}: jobs.${job.id}`);
+      const raw = step.with.get("persist-credentials");
+      const value = raw?.replace(/\s+#.*$/, "").trim();
+      if (value !== "false") {
+        offences.push(`${file}: jobs.${job.id} (persist-credentials: ${value || "missing"})`);
+      }
+    }
+  }
+  return { checked, offences };
 }
 
 /** What a step writes to its outputs, when this can tell: a paths filter's

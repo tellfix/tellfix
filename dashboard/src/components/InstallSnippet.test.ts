@@ -1,5 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { setAnalyticsClientForTest } from "../lib/analytics";
@@ -19,11 +20,19 @@ afterEach(() => {
   setAnalyticsClientForTest(null);
 });
 
-function mount(props: Partial<InstallSnippetProps> = {}) {
+function mount(props: Partial<InstallSnippetProps> = {}, initialEntry = "/") {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(InstallSnippet, { projectKey: "pk_abc123", ...props })));
+  act(() =>
+    root.render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [initialEntry] },
+        createElement(InstallSnippet, { projectKey: "pk_abc123", ...props }),
+      ),
+    ),
+  );
   return host;
 }
 
@@ -334,5 +343,62 @@ describe("InstallSnippet", () => {
     expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
     expect(radios[1]?.tabIndex).toBe(0);
     expect(radios[0]?.tabIndex).toBe(-1);
+  });
+
+  it("navigates to mobile install guides client-side with ?project and router state (never putting projectKey in URL)", () => {
+    function CaptureLocation() {
+      const loc = useLocation();
+      return createElement(
+        "output",
+        null,
+        JSON.stringify({ pathname: loc.pathname, search: loc.search, state: loc.state }),
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/projects/p-1/settings?tab=install"] },
+          createElement(
+            Routes,
+            null,
+            createElement(Route, {
+              path: "/projects/:projectId/settings",
+              element: createElement(InstallSnippet, {
+                projectKey: "pk_live_secret",
+                projectId: "p-1",
+                projectName: "Acme iOS",
+              }),
+            }),
+            createElement(Route, { path: "/install/*", element: createElement(CaptureLocation) }),
+          ),
+        ),
+      ),
+    );
+
+    selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "iOS"));
+    const link = host.querySelector<HTMLAnchorElement>('a[href="/install/ios?project=p-1"]');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).not.toContain("pk_live_secret");
+
+    act(() => {
+      link?.dispatchEvent(new MouseEvent("click", { button: 0, bubbles: true, cancelable: true }));
+    });
+
+    expect(JSON.parse(host.querySelector("output")?.textContent ?? "null")).toEqual({
+      pathname: "/install/ios",
+      search: "?project=p-1",
+      state: {
+        projectId: "p-1",
+        projectKey: "pk_live_secret",
+        projectName: "Acme iOS",
+        returnTo: "/projects/p-1/settings?tab=install",
+        returnLabel: "Back to Settings",
+      },
+    });
   });
 });

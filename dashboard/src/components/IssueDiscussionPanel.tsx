@@ -1,17 +1,29 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, CircleCheck, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useInRouterContext } from "react-router";
+import {
+  Check,
+  CircleAlert,
+  CircleCheck,
+  MessageSquare,
+  Pencil,
+  RotateCcw,
+  RotateCw,
+  Send,
+  Trash2,
+} from "lucide-react";
 import type {
   CommentVisibility,
   IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
+  ProjectDestination,
   PublicReplyAudience,
   TeamMember,
 } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { PROVIDER_NAME } from "../lib/integrations";
+import { PROVIDER_NAME, syncsComments } from "../lib/integrations";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
@@ -19,6 +31,7 @@ import { useConfirm } from "./confirm-context";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { StatusBanner } from "./ui/status-banner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -45,6 +58,91 @@ function CommentBody({ body }: { body: string }) {
         ),
       )}
     </p>
+  );
+}
+
+/** Renders a link to project destination settings, falling back to a plain anchor outside a router (e.g. unit tests). */
+function SettingsLink({ to, className, children }: { to: string; className: string; children: ReactNode }) {
+  const inRouter = useInRouterContext();
+  return inRouter ? (
+    <Link to={to} className={className}>
+      {children}
+    </Link>
+  ) : (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  );
+}
+
+/** Inline failure notices for outbound tracker comment syncs, with reconnect and retry controls. */
+function CommentSyncFailures({
+  comment,
+  projectId,
+  destinations,
+  retryingSyncKey,
+  disabled,
+  onRetry,
+}: {
+  comment: IssueComment;
+  projectId: string;
+  destinations: readonly ProjectDestination[];
+  retryingSyncKey: string | null;
+  disabled: boolean;
+  onRetry: (commentId: string, destinationId: string, button: HTMLButtonElement) => void;
+}) {
+  // Once comment sync is turned off for the destination, a retry sends nothing.
+  const failed =
+    comment.outboundSyncs?.filter((s) => {
+      const config = destinations.find((d) => d.id === s.destinationId)?.config;
+      return s.status === "failed" && (!config || ("syncComments" in config && syncsComments(config)));
+    }) ?? [];
+  if (failed.length === 0) return null;
+  const settingsPath = `/projects/${projectId}/settings?tab=destinations`;
+  return (
+    <div className="space-y-1 pt-0.5">
+      {failed.map((sync) => {
+        const dest = destinations.find((d) => d.id === sync.destinationId);
+        const needsReauth = sync.errorCode === "needs_reauth" || dest?.connectionStatus === "needs_reauth";
+        const providerName = PROVIDER_NAME[sync.provider];
+        const key = `${comment.id}:${sync.destinationId}`;
+        const retrying = retryingSyncKey === key;
+        return (
+          <div key={sync.destinationId} className="flex items-start justify-between gap-2 text-xs text-error">
+            <span className="flex min-w-0 flex-1 items-start gap-1.5 wrap-anywhere">
+              <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+              <span className="min-w-0">
+                Failed to sync to {providerName}
+                {sync.error ? `: ${sync.error}` : ""}
+                {needsReauth && (
+                  <>
+                    {" "}
+                    <SettingsLink
+                      to={settingsPath}
+                      className="font-bold underline underline-offset-2 focus-ring hover:text-emphasis"
+                    >
+                      Reconnect {providerName}
+                    </SettingsLink>
+                  </>
+                )}
+              </span>
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled || retryingSyncKey !== null}
+              onClick={(e) => onRetry(comment.id, sync.destinationId, e.currentTarget)}
+              aria-label={`Retry syncing comment to ${providerName}`}
+              className="h-6 shrink-0 px-2 text-xs text-default hover:text-emphasis"
+            >
+              <RotateCw className="size-3" aria-hidden />
+              {retrying ? "Retrying…" : "Retry"}
+            </Button>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -227,9 +325,13 @@ function MentionPopover({
   if (menu.query === null || menu.dismissed) return null;
   if (membersLoading && membersEmpty) {
     return (
-      <div className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted">
+      <StatusBanner
+        variant="status"
+        as="div"
+        className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted"
+      >
         Loading teammates...
-      </div>
+      </StatusBanner>
     );
   }
   if (membersError && membersEmpty) {
@@ -289,6 +391,22 @@ function publicReplyHint(
   return `Public. ${email} ${link}${trackerNote}`;
 }
 
+/** A browser drops focus from a control disabled while it saves. Name the
+ *  control as the save starts and it gets focus back once `busy` clears,
+ *  unless the person has gone on to something else. */
+function useRefocusAfterSave(busy: boolean) {
+  const controlRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    const control = controlRef.current;
+    controlRef.current = null;
+    if (control?.isConnected && document.activeElement === document.body) control.focus();
+  }, [busy]);
+  return useCallback((control: HTMLElement | null | undefined) => {
+    controlRef.current = control ?? null;
+  }, []);
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
  * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
@@ -312,7 +430,9 @@ export function IssueDiscussionPanel({
   teamAdmin,
   collaborationOn,
   commentSyncProviders = [],
+  destinations = [],
   onCommentsChange,
+  onSyncRetried,
 }: {
   issue: Issue;
   comments: readonly IssueComment[];
@@ -333,9 +453,14 @@ export function IssueDiscussionPanel({
   collaborationOn: boolean;
   /** Trackers linked to this report with comment sync enabled. */
   commentSyncProviders?: readonly IntegrationProvider[];
+  /** Project destinations with connection status, used to surface reconnect links on failed syncs. */
+  destinations?: readonly ProjectDestination[];
   onCommentsChange: (next: IssueComment[]) => void;
+  /** Called after an inline comment sync retry completes so destination health can refresh. */
+  onSyncRetried?: () => void;
 }) {
   const confirm = useConfirm();
+  const { announce } = useLiveAnnouncer();
   const baseId = useId();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -359,6 +484,15 @@ export function IssueDiscussionPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const [retryingSyncKey, setRetryingSyncKey] = useState<string | null>(null);
+  const refocusAfterSave = useRefocusAfterSave(busy);
+  const refocusAfterRetry = useRefocusAfterSave(retryingSyncKey !== null);
+  // A sync retry waits on the tracker while people go on commenting, so what
+  // comes back is applied to the comments as they are then.
+  const latestComments = useRef(comments);
+  useEffect(() => {
+    latestComments.current = comments;
+  }, [comments]);
   const [error, setError] = useState<string | null>(null);
 
   const [audience, setAudience] = useState<Audience>(undefined);
@@ -587,6 +721,7 @@ export function IssueDiscussionPanel({
     if (!body || busy) return;
     // The first comment changes the default tab. Keep the tab we posted from.
     setManualTab(effectiveTab);
+    refocusAfterSave(composerRef.current);
     setBusy(true);
     setError(null);
     try {
@@ -596,11 +731,12 @@ export function IssueDiscussionPanel({
         visibility,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
-      onCommentsChange([...comments, created]);
+      onCommentsChange([...latestComments.current, created]);
       setDraft("");
       setMentionedIds([]);
       setComposerMentionState(INITIAL_MENTION_STATE);
       setVisibility("internal");
+      announce(visibility === "public" ? "Public reply posted" : "Comment posted", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -611,6 +747,7 @@ export function IssueDiscussionPanel({
   async function postReply(parentId: string) {
     const body = (replyDrafts[parentId] ?? "").trim();
     if (!body || busy) return;
+    refocusAfterSave(replyInputRefs.current[parentId]);
     setBusy(true);
     setError(null);
     try {
@@ -620,10 +757,11 @@ export function IssueDiscussionPanel({
         parentCommentId: parentId,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
-      onCommentsChange([...comments, created]);
+      onCommentsChange([...latestComments.current, created]);
       setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
       setReplyMentionedIds((prev) => ({ ...prev, [parentId]: [] }));
       setReplyMentionState((prev) => ({ ...prev, [parentId]: INITIAL_MENTION_STATE }));
+      announce(created.visibility === "public" ? "Public reply posted" : "Reply posted", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -631,13 +769,16 @@ export function IssueDiscussionPanel({
     }
   }
 
-  async function toggleResolve(comment: IssueComment) {
+  async function toggleResolve(comment: IssueComment, button: HTMLButtonElement) {
     if (busy) return;
+    refocusAfterSave(button);
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.resolveIssueComment(issue.id, comment.id, !comment.resolvedAt);
+      const nextResolved = !comment.resolvedAt;
+      const updated = await api.resolveIssueComment(issue.id, comment.id, nextResolved);
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      announce(nextResolved ? "Thread resolved" : "Thread reopened", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -653,6 +794,8 @@ export function IssueDiscussionPanel({
     try {
       const updated = await api.updateIssueComment(issue.id, commentId, { body });
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      const isReply = Boolean(updated.parentCommentId ?? comments.find((c) => c.id === commentId)?.parentCommentId);
+      announce(isReply ? "Reply updated" : "Comment updated", "polite");
       // Unless they have gone on to something else while it saved.
       const stayed = document.activeElement === document.body || editorRef.current?.contains(document.activeElement);
       closeEdit();
@@ -661,6 +804,33 @@ export function IssueDiscussionPanel({
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function retryCommentSync(commentId: string, destinationId: string, button: HTMLButtonElement) {
+    if (busy || retryingSyncKey !== null) return;
+    const key = `${commentId}:${destinationId}`;
+    refocusAfterRetry(button);
+    setRetryingSyncKey(key);
+    setError(null);
+    try {
+      const updated = await api.retryIssueCommentSync(issue.id, commentId, destinationId);
+      const sync = updated.outboundSyncs?.find((s) => s.destinationId === destinationId);
+      // The notice and its button are about to go: the focus moves to the tab.
+      if (sync?.status !== "failed") refocusAfterRetry(openTab());
+      onCommentsChange(latestComments.current.map((c) => (c.id === updated.id ? updated : c)));
+      onSyncRetried?.();
+      if (sync && sync.status !== "pending") {
+        const name = PROVIDER_NAME[sync.provider];
+        announce(
+          sync.status === "synced" ? `Comment synced to ${name}` : `Comment failed to sync to ${name}`,
+          "polite",
+        );
+      }
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setRetryingSyncKey(null);
     }
   }
 
@@ -688,6 +858,7 @@ export function IssueDiscussionPanel({
           setEditingId(null);
           setEditBody("");
         }
+        announce(isReply ? "Reply deleted" : replyCount > 0 ? "Thread deleted" : "Comment deleted", "polite");
       },
     });
   }
@@ -720,7 +891,9 @@ export function IssueDiscussionPanel({
         {collaborationOn && (
           <TabsContent value="discussion" className="space-y-3">
             {commentsLoading && comments.length === 0 ? (
-              <p className="px-1 py-2 text-xs text-muted">Loading discussion...</p>
+              <StatusBanner variant="status" className="px-1 py-2 text-xs text-muted">
+                Loading discussion...
+              </StatusBanner>
             ) : commentsError && comments.length === 0 ? (
               <div className="rounded-xl bg-elevated px-4 py-3">
                 <InlineRetryError
@@ -800,9 +973,9 @@ export function IssueDiscussionPanel({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void toggleResolve(root)}
+                            onClick={(e) => void toggleResolve(root, e.currentTarget)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                           >
                             {resolved ? (
                               <>
@@ -869,7 +1042,17 @@ export function IssueDiscussionPanel({
                           </div>
                         </div>
                       ) : (
-                        <CommentBody body={root.body} />
+                        <>
+                          <CommentBody body={root.body} />
+                          <CommentSyncFailures
+                            comment={root}
+                            projectId={issue.projectId}
+                            destinations={destinations}
+                            retryingSyncKey={retryingSyncKey}
+                            disabled={busy}
+                            onRetry={(...args) => void retryCommentSync(...args)}
+                          />
+                        </>
                       )}
 
                       {resolved && (
@@ -955,7 +1138,17 @@ export function IssueDiscussionPanel({
                                     </div>
                                   </div>
                                 ) : (
-                                  <CommentBody body={reply.body} />
+                                  <>
+                                    <CommentBody body={reply.body} />
+                                    <CommentSyncFailures
+                                      comment={reply}
+                                      projectId={issue.projectId}
+                                      destinations={destinations}
+                                      retryingSyncKey={retryingSyncKey}
+                                      disabled={busy}
+                                      onRetry={(...args) => void retryCommentSync(...args)}
+                                    />
+                                  </>
                                 )}
                               </div>
                             );
@@ -1032,7 +1225,7 @@ export function IssueDiscussionPanel({
                                 type="submit"
                                 disabled={busy || !replyDraft.trim()}
                                 aria-label="Send reply"
-                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
                               >
                                 <Send className="size-3" />
                               </button>
@@ -1109,7 +1302,11 @@ export function IssueDiscussionPanel({
               ),
             )}
           </ol>
-          {eventsLoading && events.length === 0 && <p className="px-1 text-xs text-muted">Loading activity...</p>}
+          {eventsLoading && events.length === 0 && (
+            <StatusBanner variant="status" className="px-1 text-xs text-muted">
+              Loading activity...
+            </StatusBanner>
+          )}
           {eventsError && (
             <InlineRetryError
               message={`Couldn't load activity: ${eventsError}`}
@@ -1118,7 +1315,9 @@ export function IssueDiscussionPanel({
             />
           )}
           {collaborationOn && commentsLoading && comments.length === 0 && (
-            <p className="px-1 text-xs text-muted">Loading discussion...</p>
+            <StatusBanner variant="status" className="px-1 text-xs text-muted">
+              Loading discussion...
+            </StatusBanner>
           )}
           {collaborationOn && commentsError && (
             <InlineRetryError

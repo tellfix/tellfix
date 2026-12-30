@@ -24,6 +24,7 @@ export function BulkBar({
   members,
   tags,
   onApply,
+  onPickDuplicate,
   onExport,
   exporting = false,
   exportDisabled = false,
@@ -41,6 +42,8 @@ export function BulkBar({
   members?: readonly TeamMember[];
   tags?: readonly ProjectTag[];
   onApply: (patch: IssueTriagePatch) => void;
+  /** Opens the canonical target picker when closing selected reports as Duplicate. */
+  onPickDuplicate?: () => void;
   /** Export only the selected reports as CSV. */
   onExport?: () => void;
   exporting?: boolean;
@@ -97,13 +100,19 @@ export function BulkBar({
             type="button"
             onClick={allSelected ? onClear : onSelectAll}
             disabled={busy}
-            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
           >
             {allSelected ? "Deselect all" : "Select all"}
           </button>
         )}
         <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto sm:flex-nowrap">
-          <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
+          <StatusMenu
+            label="Set status"
+            onChange={onApply}
+            onPickDuplicate={onPickDuplicate}
+            disabled={busy || !open}
+            shortcut="s"
+          />
           <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
           {members && members.length > 0 && (
             <AssigneeMenu label="Assign" members={members} onChange={onApply} disabled={busy || !open} shortcut="u" />
@@ -118,7 +127,7 @@ export function BulkBar({
               disabled={busy || !open}
               // not `disabled`, which would drop the focus of whoever pressed it
               aria-disabled={exporting || exportDisabled}
-              className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
+              className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:text-muted aria-disabled:hover:bg-transparent"
             >
               <Download aria-hidden className="size-3.5 shrink-0" />
               {exporting ? (
@@ -135,7 +144,7 @@ export function BulkBar({
               type="button"
               onClick={onDelete}
               disabled={busy || !open}
-              className="flex h-7 items-center gap-1.5 rounded-md border border-error bg-error px-2 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+              className="flex h-7 items-center gap-1.5 rounded-md border border-error bg-error px-2 text-xs text-error focus-ring enabled:hover:bg-error-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
             >
               <Trash2 aria-hidden className="size-3.5 shrink-0" />
               Delete
@@ -155,7 +164,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
+          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60 sm:order-4"
         >
           Clear
         </button>

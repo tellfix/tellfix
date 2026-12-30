@@ -4,7 +4,7 @@ import type { SlackChannel } from "@tellfix/shared";
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { SLACK_INSTALL_NOTICE, slackChannelOptions, slackInstallResult } from "../lib/integrations";
 import { useDestinationSettings } from "../lib/use-destination-settings";
-import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
 import { InlineRetryError } from "./ui/inline-retry-error";
@@ -66,8 +66,10 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
+  const [interactiveActions, setInteractiveActions] = useState(saved?.interactiveActions ?? false);
+  const [threadUpdates, setThreadUpdates] = useState(saved?.threadUpdates ?? true);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const draftKey = JSON.stringify([channel, featureChannel]);
+  const draftKey = JSON.stringify([channel, featureChannel, interactiveActions, threadUpdates]);
   const options = channels ? slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]) : [];
   const picked = options.find((o) => o.value === channel);
   const { save: saveDestination, footerProps } = useDestinationSettings({
@@ -114,6 +116,8 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
     saveDestination({
       channelId: channel,
       ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }),
+      interactiveActions,
+      threadUpdates,
     });
   }
 
@@ -168,7 +172,7 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
             <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
             <button
               type="button"
-              className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
+              className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
               disabled={busy}
               onClick={() => setRefresh((n) => n + 1)}
             >
@@ -176,6 +180,14 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
             </button>
             .
           </p>
+          <div className="space-y-2 pt-1">
+            <Checkbox checked={interactiveActions} onChange={setInteractiveActions} disabled={busy}>
+              Interactive triage controls in Slack (status, priority, and open link)
+            </Checkbox>
+            <Checkbox checked={threadUpdates} onChange={setThreadUpdates} disabled={busy}>
+              Post thread updates for triage changes and public replies
+            </Checkbox>
+          </div>
           <DestinationSettingsFooter {...footerProps} />
         </form>
       )}

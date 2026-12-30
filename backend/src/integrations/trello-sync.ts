@@ -7,14 +7,12 @@ import {
   type TrelloCardNow,
   type TrelloCardRef,
 } from "@tellfix/integrations";
-import type { IssueStatus, TrelloDestinationConfig } from "@tellfix/shared";
+import type { TrelloDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
@@ -22,7 +20,6 @@ import {
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import { apiUrlOf, appUrlOf, syncs, trelloAccess } from "./trello.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -90,42 +87,26 @@ function moveFor(card: TrelloCardNow, o: Opened, done: boolean): { listId?: stri
   };
 }
 
-export const trelloSync: StatusSync = {
+export const trelloSync: StatusSync = createStatusSync({
   provider: "trello",
-  available: (deps) => deps.integrations.configured("trello"),
-  async setter(deps, target, item) {
-    const o = await openForSetter("trello", item, () => opened(deps, target, item));
-    if (!o) return null;
-    const ref = o.ref;
-    return async (status: IssueStatus) => {
-      const now = await getTrelloCard(ref);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, o.credentials);
-        return { ok: false, error: now.error };
-      }
-      // Moved to a board this destination doesn't know: left where it is.
-      if (now.card.boardId !== o.config.board.id) return { ok: true };
-      const move = moveFor(now.card, o, isDone(status));
-      if (!move) return { ok: true };
-      const moved = await moveTrelloCard(ref, move);
-      if (!moved.ok && moved.status === 401)
-        await markConnectionRejected(deps.store.integrations, target.connection, o.credentials);
-      return moved.ok ? { ok: true } : { ok: false, error: moved.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  credentialsOf: (o) => o.credentials,
+  fetch: (o) => getTrelloCard(o.ref),
+  toSide: (o, now) => (now.card.boardId === o.config.board.id ? sideOf(now.card, o.config) : null),
+  write: async ({ ctx, item, done, check }) => {
+    // Moved to a board this destination doesn't know: left where it is.
+    if (item.card.boardId !== ctx.config.board.id) return { ok: true };
+    const move = moveFor(item.card, ctx, done);
+    if (!move) return { ok: true };
+    return check(await moveTrelloCard(ctx.ref, move));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const now = await getTrelloCard(o.ref);
-    if (now.ok) return now.card.boardId === o.config.board.id ? sideOf(now.card, o.config) : null;
-    // Sending the event again won't bring back a token or a deleted card.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: o.credentials,
-      permanent: "404",
-      toError: () => new Error(`could not read card ${o.ref.card}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted card.
+  readFailure: {
+    permanent: "404",
+    toError: (o, now) => new Error(`could not read card ${o.ref.card}: ${now.error}`),
   },
-};
+});
 
 /** The links a card Tellfix filed may be stored under. */
 function cardUrls(deps: Deps, shortLink: string): string[] {

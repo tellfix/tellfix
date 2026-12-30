@@ -60,8 +60,8 @@ export function LinearDestination({
       selectLabel="Linear workspace"
       addLabel="Add workspace"
       showStatusBadge
-      reauthMessage={(label) =>
-        `Linear no longer accepts Tellfix in ${label}: its access was revoked, or has expired. Reports aren't being filed. Connect Linear again; the team and labels you picked stay as they are.`
+      reauthMessage={(label, dest) =>
+        `Linear no longer accepts Tellfix in ${label}: its access was revoked, or has expired. Reports aren't being filed${dest && syncsComments(dest.config) ? " and comments aren't syncing" : ""}. Connect Linear again; the team and labels you picked stay as they are.`
       }
       reauthLabel="Reconnect Linear"
       renderSettings={(props) => <TeamSettings {...props} />}
@@ -121,7 +121,8 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
           </Checkbox>
           <p className="mt-0.5 pl-6 text-xs text-muted">
             Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay
-            on the side where they were made. Existing Linear connections must reconnect to grant comment permission.
+            on the side where they were made. A Linear connection from before comment sync has to grant comment
+            permission first: press Add workspace and authorize the same workspace again.
           </p>
         </div>
       </div>
@@ -341,7 +342,7 @@ function KindSettings({
           <DropdownMenuTrigger
             disabled={disabled || labels.length === 0}
             aria-label={`${title}: labels`}
-            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring open-ring enabled:hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring open-ring enabled:hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
           >
             <span
               className="truncate"

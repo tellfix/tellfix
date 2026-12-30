@@ -1,10 +1,35 @@
 import { v } from "convex/values";
 
+import {
+  compareTags,
+  planBulkSetIssueTags,
+  planBulkUpdateIssueTags,
+  planSetIssueTags,
+} from "../src/store/issue-tags.ts";
 import type { Doc } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
 import { serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { nullable, provider } from "./validators.ts";
+import { commentSyncErrorCode, nullable, provider } from "./validators.ts";
 
 // Store.collaboration. See src/store/types.ts for the contract.
+
+type StrippedTag = Omit<Doc<"projectTags">, "_id" | "_creationTime">;
+
+/** Caches `projectTags` lookups by tag id within a single query or mutation. */
+function createTagLookup(db: DatabaseReader) {
+  const cache = new Map<string, StrippedTag | null>();
+  return async (tagId: string): Promise<StrippedTag | null> => {
+    const cached = cache.get(tagId);
+    if (cached !== undefined) return cached;
+    const found = await db
+      .query("projectTags")
+      .withIndex("with_id", (q) => q.eq("id", tagId))
+      .unique();
+    const tag = found ? strip(found) : null;
+    cache.set(tagId, tag);
+    return tag;
+  };
+}
 
 /** A comment as the store returns it: without Convex's fields or the
  *  projectId kept only for the unresolved-threads index. */
@@ -30,7 +55,7 @@ export const listTags = serverQuery({
       .query("projectTags")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect();
-    return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(strip);
+    return rows.sort(compareTags).map(strip);
   },
 });
 
@@ -117,35 +142,36 @@ export const tagsForIssues = serverQuery({
   handler: async (ctx, { issueIds }) => {
     const unique = [...new Set(issueIds)];
     if (unique.length === 0) return [];
-    type StrippedTag = {
-      id: string;
-      projectId: string;
-      name: string;
-      slug: string;
-      description: string | null;
-      createdAt: number;
-    };
-    const tagCache = new Map<string, StrippedTag | null>();
+    const linkGroups = await Promise.all(
+      unique.map(async (issueId) => ({
+        issueId,
+        links: await ctx.db
+          .query("issueTags")
+          .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+          .collect(),
+      })),
+    );
+    const distinctTagIds = [...new Set(linkGroups.flatMap(({ links }) => links.map((link) => link.tagId)))];
+    const tagRows = await Promise.all(
+      distinctTagIds.map((tagId) =>
+        ctx.db
+          .query("projectTags")
+          .withIndex("with_id", (q) => q.eq("id", tagId))
+          .unique(),
+      ),
+    );
+    const tagById = new Map<string, StrippedTag>();
+    for (const row of tagRows) {
+      if (row) tagById.set(row.id, strip(row));
+    }
     const out: Array<{ issueId: string; tags: StrippedTag[] }> = [];
-    for (const issueId of unique) {
-      const links = await ctx.db
-        .query("issueTags")
-        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
-        .collect();
+    for (const { issueId, links } of linkGroups) {
       const tags: StrippedTag[] = [];
       for (const link of links) {
-        let tag = tagCache.get(link.tagId);
-        if (tag === undefined) {
-          const found = await ctx.db
-            .query("projectTags")
-            .withIndex("with_id", (q) => q.eq("id", link.tagId))
-            .unique();
-          tag = found ? strip(found) : null;
-          tagCache.set(link.tagId, tag);
-        }
+        const tag = tagById.get(link.tagId);
         if (tag) tags.push(tag);
       }
-      tags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      tags.sort(compareTags);
       if (tags.length > 0) out.push({ issueId, tags });
     }
     return out;
@@ -156,51 +182,34 @@ export const setIssueTags = serverMutation({
   args: { issueId: v.string(), tagIds: v.array(v.string()), actorId: nullable(v.string()) },
   handler: async (ctx, { issueId, tagIds, actorId }) => {
     const unique = [...new Set(tagIds)];
+    const getTag = createTagLookup(ctx.db);
     const existingLinks = await ctx.db
       .query("issueTags")
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
-    const beforeTags = [];
+    const beforeTags: StrippedTag[] = [];
     for (const link of existingLinks) {
-      const t = await ctx.db
-        .query("projectTags")
-        .withIndex("with_id", (q) => q.eq("id", link.tagId))
-        .unique();
-      if (t) beforeTags.push(strip(t));
+      const tag = await getTag(link.tagId);
+      if (tag) beforeTags.push(tag);
     }
-    beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const tagsById = new Map<string, StrippedTag>();
+    for (const tagId of unique) {
+      const tag = await getTag(tagId);
+      if (tag) tagsById.set(tag.id, tag);
+    }
 
-    const beforeIds = beforeTags.map((t) => t.id).sort();
-    const afterIds = [...unique].sort();
-    if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-      return beforeTags;
-    }
+    const plan = planSetIssueTags({ issueId, beforeTags, tagIds: unique, tagsById, actorId });
+    if (!plan.changed) return plan.afterTags;
 
     for (const link of existingLinks) await ctx.db.delete("issueTags", link._id);
     const now = Date.now();
-    const afterTags = [];
-    for (const tagId of unique) {
-      const t = await ctx.db
-        .query("projectTags")
-        .withIndex("with_id", (q) => q.eq("id", tagId))
-        .unique();
-      if (t) {
-        await ctx.db.insert("issueTags", { issueId, tagId, createdAt: now });
-        afterTags.push(strip(t));
-      }
+    for (const link of plan.inserts) {
+      await ctx.db.insert("issueTags", { issueId: link.issueId, tagId: link.tagId, createdAt: now });
     }
-    afterTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-
-    await ctx.db.insert("issueEvents", {
-      id: crypto.randomUUID(),
-      issueId,
-      actorId,
-      kind: "tags",
-      from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
-      to: afterTags.length > 0 ? afterTags.map((t) => t.name).join(", ") : null,
-      createdAt: now,
-    });
-    return afterTags;
+    if (plan.event) {
+      await ctx.db.insert("issueEvents", { id: crypto.randomUUID(), ...plan.event, createdAt: now });
+    }
+    return plan.afterTags;
   },
 });
 
@@ -214,64 +223,44 @@ export const bulkSetIssueTags = serverMutation({
     const uniqueIssues = [...new Set(issueIds)];
     if (uniqueIssues.length === 0) return;
     const uniqueTags = [...new Set(tagIds)];
+    const getTag = createTagLookup(ctx.db);
 
-    const now = Date.now();
-    const tagById = new Map<string, { id: string; name: string }>();
-    const targetTags: Array<{ id: string; name: string }> = [];
+    const targetTags: StrippedTag[] = [];
     for (const tagId of uniqueTags) {
-      const t = await ctx.db
-        .query("projectTags")
-        .withIndex("with_id", (q) => q.eq("id", tagId))
-        .unique();
-      if (t) {
-        const info = { id: t.id, name: t.name };
-        tagById.set(t.id, info);
-        targetTags.push(info);
-      }
+      const tag = await getTag(tagId);
+      if (tag) targetTags.push(tag);
     }
-    targetTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    const afterIds = targetTags.map((t) => t.id).sort();
-    const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
 
+    const linksByIssue = new Map<string, Doc<"issueTags">[]>();
+    const beforeByIssue = new Map<string, StrippedTag[]>();
     for (const issueId of uniqueIssues) {
       const links = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", issueId))
         .collect();
-      const beforeTags: Array<{ id: string; name: string }> = [];
+      linksByIssue.set(issueId, links);
+      const before: StrippedTag[] = [];
       for (const link of links) {
-        let info = tagById.get(link.tagId);
-        if (!info) {
-          const t = await ctx.db
-            .query("projectTags")
-            .withIndex("with_id", (q) => q.eq("id", link.tagId))
-            .unique();
-          if (t) {
-            info = { id: t.id, name: t.name };
-            tagById.set(t.id, info);
-          }
-        }
-        if (info) beforeTags.push(info);
+        const tag = await getTag(link.tagId);
+        if (tag) before.push(tag);
       }
-      beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-      const beforeIds = beforeTags.map((t) => t.id).sort();
-      if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-        continue;
-      }
+      beforeByIssue.set(issueId, before);
+    }
 
-      for (const link of links) await ctx.db.delete("issueTags", link._id);
-      for (const tag of targetTags) {
-        await ctx.db.insert("issueTags", { issueId, tagId: tag.id, createdAt: now });
+    const plan = planBulkSetIssueTags({ issueIds: uniqueIssues, beforeByIssue, targetTags, actorId });
+    if (plan.changedIssueIds.length === 0) return;
+
+    const now = Date.now();
+    for (const issueId of plan.changedIssueIds) {
+      for (const link of linksByIssue.get(issueId) ?? []) {
+        await ctx.db.delete("issueTags", link._id);
       }
-      await ctx.db.insert("issueEvents", {
-        id: crypto.randomUUID(),
-        issueId,
-        actorId,
-        kind: "tags",
-        from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
-        to: toVal,
-        createdAt: now,
-      });
+    }
+    for (const link of plan.inserts) {
+      await ctx.db.insert("issueTags", { issueId: link.issueId, tagId: link.tagId, createdAt: now });
+    }
+    for (const event of plan.events) {
+      await ctx.db.insert("issueEvents", { id: crypto.randomUUID(), ...event, createdAt: now });
     }
   },
 });
@@ -289,69 +278,58 @@ export const bulkUpdateIssueTags = serverMutation({
     const toRemove = new Set(removeTagIds);
     if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
 
-    const now = Date.now();
-    const tagById = new Map<string, { id: string; name: string }>();
+    const getTag = createTagLookup(ctx.db);
+    const addedById = new Map<string, StrippedTag>();
     for (const tagId of toAdd) {
-      const t = await ctx.db
-        .query("projectTags")
-        .withIndex("with_id", (q) => q.eq("id", tagId))
-        .unique();
-      if (t) tagById.set(t.id, { id: t.id, name: t.name });
+      const tag = await getTag(tagId);
+      if (tag) addedById.set(tag.id, tag);
     }
 
+    const linksByIssue = new Map<string, Doc<"issueTags">[]>();
+    const beforeByIssue = new Map<string, StrippedTag[]>();
     for (const issueId of uniqueIssues) {
       const links = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", issueId))
         .collect();
-      const beforeTags: Array<{ id: string; name: string }> = [];
+      linksByIssue.set(issueId, links);
+      const before: StrippedTag[] = [];
       for (const link of links) {
-        let info = tagById.get(link.tagId);
-        if (!info) {
-          const t = await ctx.db
-            .query("projectTags")
-            .withIndex("with_id", (q) => q.eq("id", link.tagId))
-            .unique();
-          if (t) {
-            info = { id: t.id, name: t.name };
-            tagById.set(t.id, info);
-          }
-        }
-        if (info) beforeTags.push(info);
+        const tag = await getTag(link.tagId);
+        if (tag) before.push(tag);
       }
-      beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      beforeByIssue.set(issueId, before);
+    }
 
-      const nextMap = new Map(beforeTags.map((t) => [t.id, t]));
-      let changed = false;
-      for (const link of links) {
-        if (toRemove.has(link.tagId)) {
-          await ctx.db.delete("issueTags", link._id);
-          nextMap.delete(link.tagId);
-          changed = true;
-        }
+    const plan = planBulkUpdateIssueTags({
+      issueIds: uniqueIssues,
+      beforeByIssue,
+      addTagIds: toAdd,
+      removeTagIds: [...toRemove],
+      addedById,
+      actorId,
+    });
+
+    const now = Date.now();
+    const removalsByIssue = new Map<string, Set<string>>();
+    for (const { issueId, tagId } of plan.removes) {
+      let set = removalsByIssue.get(issueId);
+      if (!set) {
+        set = new Set();
+        removalsByIssue.set(issueId, set);
       }
-      for (const tagId of toAdd) {
-        const info = tagById.get(tagId);
-        if (info && !nextMap.has(tagId)) {
-          await ctx.db.insert("issueTags", { issueId, tagId, createdAt: now });
-          nextMap.set(tagId, info);
-          changed = true;
-        }
+      set.add(tagId);
+    }
+    for (const [issueId, tagIds] of removalsByIssue) {
+      for (const link of linksByIssue.get(issueId) ?? []) {
+        if (tagIds.has(link.tagId)) await ctx.db.delete("issueTags", link._id);
       }
-      if (changed) {
-        const afterTags = [...nextMap.values()].sort(
-          (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-        );
-        await ctx.db.insert("issueEvents", {
-          id: crypto.randomUUID(),
-          issueId,
-          actorId,
-          kind: "tags",
-          from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
-          to: afterTags.length > 0 ? afterTags.map((t) => t.name).join(", ") : null,
-          createdAt: now,
-        });
-      }
+    }
+    for (const link of plan.inserts) {
+      await ctx.db.insert("issueTags", { issueId: link.issueId, tagId: link.tagId, createdAt: now });
+    }
+    for (const event of plan.events) {
+      await ctx.db.insert("issueEvents", { id: crypto.randomUUID(), ...event, createdAt: now });
     }
   },
 });
@@ -572,6 +550,87 @@ export const hasExternalComment = serverQuery({
   },
 });
 
+export const claimCommentSync = serverMutation({
+  args: {
+    commentId: v.string(),
+    destinationId: v.string(),
+    provider,
+    staleBefore: v.number(),
+  },
+  handler: async (ctx, { commentId, destinationId, provider: extProvider, staleBefore }) => {
+    const existing = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment_dest", (q) => q.eq("commentId", commentId).eq("destinationId", destinationId))
+      .unique();
+    const links = await ctx.db
+      .query("issueCommentLinks")
+      .withIndex("by_comment", (q) => q.eq("commentId", commentId))
+      .collect();
+    const linked = links.some((l) => l.destinationId === destinationId);
+    if (!linked && existing?.status === "synced") return false;
+    if (!linked && existing?.status === "pending" && existing.updatedAt >= staleBefore) return false;
+    const next = {
+      status: linked ? ("synced" as const) : ("pending" as const),
+      error: null,
+      errorCode: null,
+      updatedAt: Date.now(),
+    };
+    if (existing) {
+      const attempts = linked ? existing.attempts : existing.attempts + 1;
+      await ctx.db.patch("issueCommentSyncs", existing._id, { ...next, attempts });
+      return !linked;
+    }
+    // Deleted before its push began: a row for it would never be cleaned up.
+    const comment = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", commentId))
+      .unique();
+    if (!comment) return false;
+    await ctx.db.insert("issueCommentSyncs", {
+      commentId,
+      destinationId,
+      provider: extProvider,
+      attempts: 1,
+      ...next,
+    });
+    return !linked;
+  },
+});
+
+export const finishCommentSync = serverMutation({
+  args: {
+    commentId: v.string(),
+    destinationId: v.string(),
+    status: v.union(v.literal("synced"), v.literal("failed")),
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+  },
+  handler: async (ctx, { commentId, destinationId, status, error, errorCode }) => {
+    const existing = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment_dest", (q) => q.eq("commentId", commentId).eq("destinationId", destinationId))
+      .unique();
+    if (!existing) return;
+    await ctx.db.patch("issueCommentSyncs", existing._id, { status, error, errorCode, updatedAt: Date.now() });
+  },
+});
+
+export const listCommentSyncs = serverQuery({
+  args: { commentIds: v.array(v.string()) },
+  handler: async (ctx, { commentIds }) => {
+    const perComment = await Promise.all(
+      [...new Set(commentIds)].map(async (commentId) => {
+        const rows = await ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", commentId))
+          .collect();
+        return rows.sort((a, b) => a.destinationId.localeCompare(b.destinationId)).map(strip);
+      }),
+    );
+    return perComment.flat();
+  },
+});
+
 export const updateComment = serverMutation({
   args: {
     id: v.string(),
@@ -624,6 +683,11 @@ export const deleteComment = serverMutation({
         .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
         .collect();
       for (const l of replyLinks) await ctx.db.patch("issueCommentLinks", l._id, { commentId: null });
+      const replySyncs = await ctx.db
+        .query("issueCommentSyncs")
+        .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
+        .collect();
+      for (const s of replySyncs) await ctx.db.delete("issueCommentSyncs", s._id);
       await ctx.db.delete("issueComments", reply._id);
     }
     const mentions = await ctx.db
@@ -637,6 +701,11 @@ export const deleteComment = serverMutation({
       .collect();
     // Preserve tombstones so webhook redeliveries never recreate deleted comments.
     for (const l of links) await ctx.db.patch("issueCommentLinks", l._id, { commentId: null });
+    const syncs = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    for (const s of syncs) await ctx.db.delete("issueCommentSyncs", s._id);
     await ctx.db.delete("issueComments", row._id);
     return true;
   },
@@ -674,15 +743,160 @@ export const unresolvedThreadCounts = serverQuery({
   args: { issueIds: v.array(v.string()) },
   handler: async (ctx, { issueIds }) => {
     const unique = [...new Set(issueIds)];
-    const out: Array<{ issueId: string; count: number }> = [];
-    for (const issueId of unique) {
-      const comments = await ctx.db
-        .query("issueComments")
-        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
-        .collect();
-      const n = comments.filter((c) => c.parentCommentId === null && c.resolvedAt === null).length;
-      if (n > 0) out.push({ issueId, count: n });
-    }
-    return out;
+    if (unique.length === 0) return [];
+    const counts = await Promise.all(
+      unique.map(async (issueId) => ({
+        issueId,
+        count: (
+          await ctx.db
+            .query("issueComments")
+            .withIndex("by_issue_open", (q) =>
+              q.eq("issueId", issueId).eq("parentCommentId", null).eq("resolvedAt", null),
+            )
+            .collect()
+        ).length,
+      })),
+    );
+    return counts.filter((entry) => entry.count > 0);
+  },
+});
+
+const savedViewVisibility = v.union(v.literal("personal"), v.literal("team"));
+
+/** The saved views `userId` sees in a project, or across All projects (null):
+ *  their own personal ones, and the team ones of the project or of `teamIds`. */
+async function visibleSavedViews(
+  db: DatabaseReader,
+  projectId: string | null,
+  userId: string,
+  teamIds: readonly string[],
+): Promise<Doc<"savedViews">[]> {
+  if (projectId !== null) {
+    const rows = await db
+      .query("savedViews")
+      .withIndex("by_project_creator", (q) => q.eq("projectId", projectId))
+      .collect();
+    return rows.filter((view) => view.visibility === "team" || view.createdBy === userId);
+  }
+  const [own, ...shared] = await Promise.all([
+    db
+      .query("savedViews")
+      .withIndex("by_project_creator", (q) => q.eq("projectId", null).eq("createdBy", userId))
+      .collect(),
+    ...[...new Set(teamIds)].map((teamId) =>
+      db
+        .query("savedViews")
+        .withIndex("by_project_team", (q) => q.eq("projectId", null).eq("teamId", teamId))
+        .collect(),
+    ),
+  ]);
+  return [
+    ...own.filter((view) => view.visibility === "personal"),
+    ...shared.flat().filter((view) => view.visibility === "team"),
+  ];
+}
+
+export const listSavedViews = serverQuery({
+  args: {
+    projectId: nullable(v.string()),
+    userId: v.string(),
+    teamIds: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, { projectId, userId, teamIds }) => {
+    const rows = await visibleSavedViews(ctx.db, projectId, userId, teamIds ?? []);
+    return rows
+      .sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) ||
+          a.name.localeCompare(b.name) ||
+          a.createdAt - b.createdAt ||
+          a.id.localeCompare(b.id),
+      )
+      .map(strip);
+  },
+});
+
+export const getSavedView = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("savedViews")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    return row ? strip(row) : null;
+  },
+});
+
+export const countSavedViews = serverQuery({
+  args: {
+    projectId: nullable(v.string()),
+    userId: v.string(),
+    teamId: nullable(v.string()),
+  },
+  handler: async (ctx, { projectId, userId, teamId }) =>
+    (await visibleSavedViews(ctx.db, projectId, userId, teamId === null ? [] : [teamId])).length,
+});
+
+export const createSavedView = serverMutation({
+  args: {
+    projectId: nullable(v.string()),
+    teamId: nullable(v.string()),
+    createdBy: v.string(),
+    name: v.string(),
+    visibility: savedViewVisibility,
+    pinned: v.boolean(),
+    filters: v.any(),
+  },
+  handler: async (ctx, input) => {
+    const now = Date.now();
+    const record = {
+      id: crypto.randomUUID(),
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await ctx.db.insert("savedViews", record);
+    return record;
+  },
+});
+
+export const updateSavedView = serverMutation({
+  args: {
+    id: v.string(),
+    name: v.optional(v.string()),
+    visibility: v.optional(savedViewVisibility),
+    teamId: v.optional(nullable(v.string())),
+    pinned: v.optional(v.boolean()),
+    filters: v.optional(v.any()),
+  },
+  handler: async (ctx, { id, name, visibility, teamId, pinned, filters }) => {
+    const row = await ctx.db
+      .query("savedViews")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    await ctx.db.patch("savedViews", row._id, {
+      ...(name !== undefined && { name }),
+      ...(visibility !== undefined && { visibility }),
+      ...(teamId !== undefined && { teamId }),
+      ...(pinned !== undefined && { pinned }),
+      ...(filters !== undefined && { filters }),
+      updatedAt: Date.now(),
+    });
+    const updated = await ctx.db.get("savedViews", row._id);
+    return updated ? strip(updated) : null;
+  },
+});
+
+export const deleteSavedView = serverMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("savedViews")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return false;
+    await ctx.db.delete("savedViews", row._id);
+    return true;
   },
 });

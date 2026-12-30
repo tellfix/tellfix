@@ -478,16 +478,21 @@ describe("email capture & lifecycle emails integration", () => {
       kind: "feature",
     });
     const attached = new Set<string>([id1, id2, id3, other]);
+    const listForProjectSpy = vi.spyOn(base.issues, "listForProject");
     const store: Store = {
       ...base,
       issues: {
         ...base.issues,
-        async listForProject(projectId, filter) {
-          if (filter?.featureId === feature.id) {
+        async listFeatureRecipients(projectId, featureId) {
+          if (featureId === feature.id) {
             const all = await base.issues.listForProject(projectId);
-            return all.filter((i) => attached.has(i.id));
+            return all
+              .filter((i) => attached.has(i.id))
+              .flatMap((i) =>
+                typeof i.metadata.identity?.email === "string" ? [{ id: i.id, email: i.metadata.identity.email }] : [],
+              );
           }
-          return base.issues.listForProject(projectId, filter);
+          return base.issues.listFeatureRecipients(projectId, featureId);
         },
       },
     };
@@ -498,6 +503,7 @@ describe("email capture & lifecycle emails integration", () => {
     const { emailer, sent } = fakeEmailer();
     const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
     await sendFeatureShippedEmails(deps, project, feature);
+    expect(listForProjectSpy).toHaveBeenCalledTimes(1); // only from our test stub, never directly by sendFeatureShippedEmails
 
     expect(sent.map((message) => message.to).sort()).toEqual(["alice@example.com", "eve@example.com"]);
     for (const message of sent) {
@@ -542,7 +548,10 @@ describe("email capture & lifecycle emails integration", () => {
       kind: "feature",
     });
     const list = store.issues.listForProject.bind(store.issues);
-    store.issues.listForProject = (projectId) => list(projectId);
+    store.issues.listFeatureRecipients = async (projectId) =>
+      (await list(projectId)).flatMap((i) =>
+        typeof i.metadata.identity?.email === "string" ? [{ id: i.id, email: i.metadata.identity.email }] : [],
+      );
     const feature = { id: "feat_race" };
     const { emailer, sent } = fakeEmailer();
     const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
@@ -575,6 +584,40 @@ describe("email capture & lifecycle emails integration", () => {
     await store.issues.create({ ...issueInput("iss_late", project.id, "ALICE@example.com"), kind: "feature" });
     await sendFeatureShippedEmails(deps, project, feature);
     expect(sent).toHaveLength(1);
+  });
+
+  it("queries listFeatureRecipients instead of listForProject when sending shipped emails", async () => {
+    const store = createMemoryStore();
+    const project = await store.projects.create({
+      teamId: "t1",
+      name: "Acme",
+      key: "pk_ship_lean",
+      allowedOrigins: [],
+      sendResolutionEmail: true,
+    });
+    if (!store.features) throw new Error("expected features module");
+    const feature = await store.features.create({
+      projectId: project.id,
+      title: "Lean Shipped Query",
+      description: null,
+    });
+    const issueId = await store.issues.create({
+      ...issueInput("iss_lean", project.id, "  Alice@Example.com  "),
+      kind: "feature",
+    });
+    await store.features.attach(issueId, feature.id);
+
+    const listForProjectSpy = vi.spyOn(store.issues, "listForProject");
+    const listRecipientsSpy = vi.spyOn(store.issues, "listFeatureRecipients");
+
+    const { emailer, sent } = fakeEmailer();
+    const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
+    await sendFeatureShippedEmails(deps, project, feature);
+
+    expect(listRecipientsSpy).toHaveBeenCalledTimes(1);
+    expect(listRecipientsSpy).toHaveBeenCalledWith(project.id, feature.id);
+    expect(listForProjectSpy).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.to)).toEqual(["alice@example.com"]);
   });
 
   describe("portal voters", () => {
@@ -704,6 +747,63 @@ describe("email capture & lifecycle emails integration", () => {
       expect(sent.map((m) => m.to).sort()).toEqual(["last-in@example.com", "reporter@example.com"]);
       expect(warn).toHaveBeenCalled();
       warn.mockRestore();
+    });
+
+    it("batches unsubscribe lookups once for multi-recipient fan-out and handles mixed case, empty, and all-unsubscribed lists", async () => {
+      const { store, project, vote, request, ship } = await shipped();
+      const singleSpy = vi.spyOn(store.projects, "isEmailUnsubscribed");
+      const batchSpy = vi.spyOn(store.projects, "listUnsubscribedEmails");
+
+      // Empty recipient list skips unsubscribe lookup entirely.
+      const emptyMailer = fakeEmailer();
+      await ship(emptyMailer.emailer);
+      expect(emptyMailer.sent).toHaveLength(0);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).not.toHaveBeenCalled();
+
+      // Full unsubscribe case performs one batched lookup and sends nothing.
+      await vote("only-unsub", "  OnlyUnsub@Example.com ");
+      await store.projects.unsubscribeEmail(project.id, "onlyunsub@example.com");
+      const allUnsubMailer = fakeEmailer();
+      await ship(allUnsubMailer.emailer);
+      expect(allUnsubMailer.sent).toHaveLength(0);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).toHaveBeenCalledTimes(1);
+
+      // Multi-recipient fan-out across reporters and voters performs one batched lookup.
+      batchSpy.mockClear();
+      await request("iss_r1", "Alice@Example.com");
+      await request("iss_r2", "Bob@Example.com");
+      for (let i = 0; i < 25; i++) {
+        await vote(`v${i}`, i % 5 === 0 ? `V${i}@Example.com` : `v${i}@example.com`);
+      }
+      await store.projects.unsubscribeEmail(project.id, "bob@example.com");
+      await store.projects.unsubscribeEmail(project.id, "v5@example.com");
+      await store.projects.unsubscribeEmail(project.id, "v20@example.com");
+
+      const { emailer, sent } = fakeEmailer();
+      await ship(emailer);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).toHaveBeenCalledTimes(1);
+      expect(sent).toHaveLength(24);
+      expect(sent.map((m) => m.to)).not.toContain("bob@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("v5@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("v20@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("onlyunsub@example.com");
+      expect(sent.map((m) => m.to)).toContain("alice@example.com");
+      expect(sent.map((m) => m.to)).toContain("v0@example.com");
+    });
+
+    it("logs and stays non-throwing when listUnsubscribedEmails fails", async () => {
+      const { store, vote, ship } = await shipped();
+      await vote("v1", "v1@example.com");
+      vi.spyOn(store.projects, "listUnsubscribedEmails").mockRejectedValueOnce(new Error("db offline"));
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { emailer, sent } = fakeEmailer();
+      await expect(ship(emailer)).resolves.toBeUndefined();
+      expect(sent).toHaveLength(0);
+      expect(errSpy).toHaveBeenCalled();
+      errSpy.mockRestore();
     });
   });
 });

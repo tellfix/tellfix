@@ -30,6 +30,8 @@ function project(id: string, teamId: string): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: teamId, name: "Team", role: "member" },
     createdAt: "2026-07-01T00:00:00Z",
   };
