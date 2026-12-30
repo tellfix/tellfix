@@ -227,8 +227,8 @@ describe("RadioGroup", () => {
       const classes = radio.className.split(/\s+/);
       expect(classes).toEqual(
         expect.arrayContaining([
-          "data-[state=unchecked]:active:bg-interactive-hover",
-          "data-[state=checked]:active:opacity-80",
+          "enabled:not-aria-disabled:data-[state=unchecked]:active:bg-interactive-hover",
+          "enabled:not-aria-disabled:data-[state=checked]:active:opacity-80",
           "data-[state=checked]:bg-brand",
         ]),
       );

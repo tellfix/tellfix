@@ -11,6 +11,12 @@ function defaultRadius(className?: string): string {
   return className && /\brounded(?:-[\w[\]-]+)?\b/.test(className) ? "" : " rounded-md";
 }
 
+/** The pressed fill, unless the caller has its own: two `active:bg-*` classes
+ *  would leave the winner to the stylesheet's order, not to the caller. */
+function defaultPressed(className?: string): string {
+  return className && /(?:^|\s)active:bg-/.test(className) ? "" : " active:bg-interactive-hover";
+}
+
 /** Shared icon-only button enforcing a 24x24 CSS px minimum hit target
  *  (WCAG 2.2 SC 2.5.8 / Technique C42). */
 export function IconButton({ type = "button", className, ...props }: IconButtonProps) {
@@ -19,7 +25,7 @@ export function IconButton({ type = "button", className, ...props }: IconButtonP
       type={type}
       className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] shrink-0 items-center justify-center${defaultRadius(
         className,
-      )} focus-ring active:bg-interactive-hover ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
+      )} focus-ring${defaultPressed(className)} ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
       {...props}
     />
   );
@@ -35,7 +41,7 @@ export function CompactActionButton({ type = "button", className, ...props }: Co
       type={type}
       className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center gap-1.5${defaultRadius(
         className,
-      )} text-xs focus-ring active:bg-interactive-hover ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
+      )} text-xs focus-ring${defaultPressed(className)} ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
       {...props}
     />
   );

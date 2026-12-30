@@ -369,7 +369,7 @@ export function VoiceNote({
           aria-label={live ? "Stop recording" : label}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
             live
-              ? "bg-error text-error ring-2 ring-error focus-visible:ring-0 active:bg-error-hover"
+              ? "bg-error text-error ring-2 ring-error focus-visible:ring-0 enabled:active:bg-error-hover"
               : "bg-brand text-on-brand shadow-button hover:bg-brand-hover active:bg-brand-hover"
           }`}
         >
