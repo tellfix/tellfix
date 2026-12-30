@@ -1,5 +1,5 @@
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { EmailCaptureMode, ProjectKey } from "@tellfix/shared";
+import type { EmailCaptureMode, ProjectKey, WidgetLauncherStyle, WidgetTargeting } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -21,6 +21,9 @@ export const projects = pgTable(
     // Bundle IDs and package names whose reports it takes (empty = any app).
     // A filter against mistakes: an app's ID is only a string in the report.
     allowedApps: jsonb("allowed_apps").$type<string[]>().notNull().default([]),
+    // Client-side widget visibility rules (URL paths, devices, user segments).
+    // Null when unrestricted.
+    widgetTargeting: jsonb("widget_targeting").$type<WidgetTargeting | null>(),
     // The Sentry organization's slug, for links from a report to its Sentry
     // event, replay and trace. Null when unset.
     sentryOrg: text("sentry_org"),
@@ -33,6 +36,10 @@ export const projects = pgTable(
     // Whether the widget asks unauthenticated visitors for an email address.
     emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
     widgetBrand: text("widget_brand"),
+    widgetColor: text("widget_color"),
+    widgetLauncherStyle: text("widget_launcher_style").$type<WidgetLauncherStyle>().notNull().default("circle"),
+    widgetLauncherLabel: text("widget_launcher_label"),
+    widgetLogoKey: text("widget_logo_key"),
     // Whether the widget asks unauthenticated visitors for an optional name.
     nameCapture: boolean("name_capture").notNull().default(false),
     // Automated confirmation email sent to reporters who supply an email.
@@ -51,6 +58,8 @@ export const projects = pgTable(
     portalEnabled: boolean("portal_enabled").notNull().default(false),
     portalSlug: text("portal_slug").unique(),
     portalShowDeclined: boolean("portal_show_declined").notNull().default(false),
+    portalAllowSubmissions: boolean("portal_allow_submissions").notNull().default(false),
+    portalAllowComments: boolean("portal_allow_comments").notNull().default(false),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins, at most one write a minute each
     // (lib/install-status.ts). Overwritten in place: never more than one each.

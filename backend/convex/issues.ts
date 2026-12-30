@@ -14,6 +14,7 @@ import {
   searchTermsForIssue,
 } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { adjustUsageBucket, isCountedByUsageIndex } from "./lib/usageBuckets.ts";
 import {
   type IssueDoc,
   issueCloseReason,
@@ -469,6 +470,9 @@ export const create = serverMutation({
     const issue = await ctx.db.insert("issues", row);
     const { issueIndex } = project;
     if (issueIndex) await indexIssue(ctx.db, issueIndex, issue, row);
+    if (row.importSource == null && isCountedByUsageIndex(project.usageIndex, row.createdAt, row.id)) {
+      await adjustUsageBucket(ctx.db, row.projectId, row.createdAt, 1);
+    }
     await ctx.db.patch("projects", project._id, {
       issueIndex,
       issueCount: project.issueCount + 1,
@@ -836,6 +840,11 @@ export const removeMany = serverMutation({
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
         for (const l of links) await ctx.db.delete("issueCommentLinks", l._id);
+        const syncs = await ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const s of syncs) await ctx.db.delete("issueCommentSyncs", s._id);
         await ctx.db.delete("issueComments", comment._id);
       }
       const ingestKeyRows = await ctx.db
@@ -855,6 +864,9 @@ export const removeMany = serverMutation({
       if (project) {
         const { issueIndex } = project;
         if (indexed && issueIndex) changeCount(issueIndex, issue, -1);
+        if (issue.importSource == null && isCountedByUsageIndex(project.usageIndex, issue.createdAt, issue.id)) {
+          await adjustUsageBucket(ctx.db, issue.projectId, issue.createdAt, -1);
+        }
         await ctx.db.patch("projects", project._id, {
           issueIndex,
           issueCount: Math.max(0, project.issueCount - 1),
