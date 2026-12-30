@@ -237,6 +237,7 @@ export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
   const triageOn = has("triage");
+  const featuresOn = has("features");
   // Back from a tool's OAuth screen (`?github=connected`): read once, when
   // the list mounts, to open that tool's form. The card clears the param.
   const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
@@ -632,6 +633,7 @@ export function Settings() {
               key={`import:${project.id}`}
               projectId={project.id}
               admin={admin}
+              featuresEnabled={featuresOn}
               onImported={(added) => {
                 forgetIssueLists();
                 setProject(withImported(project, added));
