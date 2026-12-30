@@ -121,7 +121,8 @@ test("public replies and Linear comments sync both ways, and internal ones stay 
   await expect(page.getByText("Comments synced")).toBeVisible();
   await page.getByRole("radio", { name: "Public reply" }).click();
   await reply.fill("It ships on Friday");
-  await page.getByRole("button", { name: "Send reply" }).click();
+  // The public threads above have a Send reply of their own.
+  await page.getByRole("button", { name: "Send reply" }).last().click();
   await expect(page.getByText(/Failed to sync to Linear: Missing comments:create scope/)).toBeVisible();
   await expect(page.getByText("Comment sync failed")).toBeVisible();
   await expect(page.getByText("Comments synced")).toHaveCount(0);
