@@ -259,7 +259,8 @@ const mine: Transport = {
 ```
 
 `Report` carries `text`, `region`, `metadata` (`CapturedMetadata` from
-`@tellfix/shared`), and the `screenshot`, `session` and `audio` blobs.
+`@tellfix/shared`), the `screenshot`, `session` and `audio` blobs, and `attachments`, the files
+the user picked: a transport of your own has to send those too.
 The optional second argument is an `AbortSignal`. Pass it to `fetch` and
 check it before retrying so `draft.cancel()` can stop the upload.
 

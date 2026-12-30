@@ -230,16 +230,17 @@ function CardSettings(props: OAuthSettingsRenderProps<"trello">) {
           checked={syncStatus && done !== NO_DONE_LIST}
           onChange={setSyncStatus}
           disabled={busy || done === NO_DONE_LIST}
+          description={
+            done === NO_DONE_LIST
+              ? "Pick the list resolved reports move to, and a card moved there (or archived) resolves its report."
+              : syncStatus
+                ? "Each new card gets a webhook, so Trello tells Tellfix when it moves list or is archived."
+                : "Cards and reports stay where they are on each side."
+          }
+          descriptionClassName="mt-2 text-xs text-muted"
         >
           Move cards and reports to done, and back, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {done === NO_DONE_LIST
-            ? "Pick the list resolved reports move to, and a card moved there (or archived) resolves its report."
-            : syncStatus
-              ? "Each new card gets a webhook, so Trello tells Tellfix when it moves list or is archived."
-              : "Cards and reports stay where they are on each side."}
-        </p>
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

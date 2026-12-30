@@ -377,8 +377,8 @@ instance, so it works outside our flow.
 | `Chooser` | screenshot, record, or suggest a feature | `onScreenshot`, `onRecord`, `onFeature?`, `onMove?`, `onCancel` |
 | `MarkupOverlay` | drawing on the frozen page | `onDone(marks)`, `onCancel` |
 | `RecordOverlay` | the bar while a session records | `onStop` |
-| `Composer` | a bug report's words and voice | `onSubmit(text, audio)`, `onCancel` |
-| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
+| `Composer` | a bug report's words and voice | `onSubmit(text, audio, email?, name?, attachments?)`, `onCancel` |
+| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance, email?, name?, attachments?)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
 | `Result` | sending, sent or failed | `onClose` |
 
 Their props are exported as `LauncherProps`, `ChooserProps` and so on, with

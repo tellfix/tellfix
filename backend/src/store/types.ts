@@ -1,5 +1,6 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
+  AnalyticsRange,
   ApiTokenKind,
   AppInfo,
   BillingPeriod,
@@ -29,11 +30,13 @@ import type {
   IssueTriagePatch,
   IssueKind,
   PlanId,
+  ProjectAnalytics,
   ProjectKey,
   Region,
   ReportPlatform,
   SavedViewFilters,
   SavedViewVisibility,
+  StoredAttachment,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
@@ -303,6 +306,8 @@ export interface IssueRecord {
   audioMime: string | null;
   audioTranscript: string | null;
   audioTranscriptStatus: TranscriptStatus | null;
+  /** User-uploaded supporting file attachments; null when none were attached. */
+  attachments: StoredAttachment[] | null;
   region: Region | null;
   metadata: CapturedMetadata;
   /** For an issue imported from another tool: the tool, and the issue's id
@@ -432,6 +437,7 @@ export type NewIssue = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -443,7 +449,15 @@ export type NewIssue = Omit<
   Partial<
     Pick<
       IssueRecord,
-      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+      | "status"
+      | "priority"
+      | "closeReason"
+      | "importSource"
+      | "importId"
+      | "eventsKey"
+      | "crashKey"
+      | "crash"
+      | "attachments"
     >
   > & {
     createdAt?: Date;
@@ -853,6 +867,12 @@ export interface IssueStore {
   /** How many of the project's issues that match the filter are in each
    *  status (every status listed, 0 for none): one read, not one per status. */
   countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
+  /** On-demand feedback analytics rollups for a single project, clamped to
+   *  `query.since` when provided. */
+  getAnalytics(
+    projectId: string,
+    query: { range: AnalyticsRange; kind?: IssueKind; since?: number; now?: Date },
+  ): Promise<ProjectAnalytics>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[], since?: number): Promise<Map<string, number>>;

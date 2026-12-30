@@ -1477,3 +1477,18 @@ describe("attachReplay", () => {
     }
   });
 });
+
+describe("Draft attachments", () => {
+  it("forwards attachments on submit and omits them when empty", async () => {
+    const fileA = new File(["hello"], "console.log", { type: "text/plain" });
+    const fileB = new File(["{}"], "trace.har", { type: "application/json" });
+
+    const draftWithFiles = bb.draft();
+    await draftWithFiles.submit({ text: "bug with logs", attachments: [fileA, fileB] });
+    expect(sent[0]?.attachments).toEqual([fileA, fileB]);
+
+    const draftEmpty = bb.draft();
+    await draftEmpty.submit({ text: "bug without logs", attachments: [] });
+    expect(sent[1]?.attachments).toBeUndefined();
+  });
+});

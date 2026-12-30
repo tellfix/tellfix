@@ -24,10 +24,12 @@ export type PopupMessage =
 
 /** A report as the content script passes it on: runtime messages carry
  *  JSON, so each file travels as a `data:` URL. */
-export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio"> & {
+export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio" | "attachments"> & {
   screenshot?: string;
   session?: string;
   audio?: string;
+  /** A `data:` URL has no room for a file's name, so it goes beside it. */
+  attachments?: { name: string; data: string }[];
 };
 
 /** From a tab's content script, for the widget the extension put there,

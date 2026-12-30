@@ -3,6 +3,12 @@ import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import {
+  computeAnalyticsFromRows,
+  resolveAnalyticsWindow,
+  type AnalyticsIssueRow,
+  type AnalyticsTagMeta,
+} from "../lib/analytics.ts";
 import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
 import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
@@ -414,6 +420,32 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async countByStatus(projectId, filter) {
         return (await readIssues(projectId, filter, { countOnly: true })).counts;
+      },
+      async getAnalytics(projectId, query) {
+        const window = resolveAnalyticsWindow(query.range, query.now ?? new Date(), query.since);
+        const minCreatedAt = Math.min(window.previousStart.getTime(), window.windowStart.getTime());
+        const maxCreatedAt = window.windowEnd.getTime();
+        const rows: AnalyticsIssueRow[] = [];
+        let projectTags: AnalyticsTagMeta[] = [];
+        let after: { createdAt: number; id: string } | undefined;
+        let first = true;
+        do {
+          const page = await convex.query(api.issues.analyticsPage, {
+            projectId,
+            minCreatedAt,
+            maxCreatedAt,
+            ...(query.kind !== undefined && { kind: query.kind }),
+            ...(after && { after }),
+            includeTags: first,
+          });
+          if (first) {
+            projectTags = page.projectTags;
+            first = false;
+          }
+          rows.push(...page.rows);
+          after = page.next ?? undefined;
+        } while (after);
+        return computeAnalyticsFromRows(rows, projectTags, window, query.kind ?? null);
       },
       mergedCounts: (projectId, ids, since) => relatedCounts(projectId, ids, "duplicateOf", since),
       async get(id) {
@@ -1370,6 +1402,7 @@ type IssueDoc = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -1389,6 +1422,7 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    attachments?: IssueRecord["attachments"];
     receiptEmailSentAt?: number | null;
     resolutionEmailSentAt?: number | null;
   };
@@ -1421,6 +1455,7 @@ function toIssue({
     eventsKey: row.eventsKey ?? null,
     crashKey: row.crashKey ?? null,
     crash: row.crash ?? null,
+    attachments: row.attachments ?? null,
     status: status ?? "open",
     priority: priority ?? "none",
     closeReason: closeReason ?? null,

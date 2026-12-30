@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { ReportField } from "@tellfix/shared";
+import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { Camera, ImageOff, Pencil } from "./icons.tsx";
@@ -35,6 +36,7 @@ export interface FeatureComposerProps extends ComposerBaseProps {
     importance: Importance | undefined,
     email?: string,
     name?: string,
+    attachments?: File[],
     formFields?: ReportField[],
   ) => void;
 }
@@ -70,6 +72,7 @@ export function FeatureComposer({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
   const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hasShot = !!screenshotUrl || !!capturePending;
 
@@ -78,6 +81,7 @@ export function FeatureComposer({
       text.trim().length > 0 ||
       audio !== null ||
       importance !== undefined ||
+      attachments.length > 0 ||
       hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: hasShot,
     onDirtyChange,
@@ -128,7 +132,9 @@ export function FeatureComposer({
       block={block}
       onContentBlocked={() => textareaRef.current?.focus()}
       onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
-        if (reportFormFields) onSubmit(text, audio, importance, trimmedEmail, trimmedName, reportFormFields);
+        const files = attachments.length > 0 ? attachments : undefined;
+        if (reportFormFields) onSubmit(text, audio, importance, trimmedEmail, trimmedName, files, reportFormFields);
+        else if (files) onSubmit(text, audio, importance, trimmedEmail, trimmedName, files);
         else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
         else onSubmit(text, audio, importance);
@@ -220,6 +226,14 @@ export function FeatureComposer({
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </CompactActionButton>
       )}
+
+      <AttachmentPicker
+        files={attachments}
+        onChange={(next) => {
+          setAttachments(next);
+          if (draft.showConfirm) draft.keepEditing();
+        }}
+      />
     </ComposerShell>
   );
 }

@@ -1,3 +1,4 @@
+import type { Issue, SharedIssue } from "@tellfix/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
@@ -123,6 +124,61 @@ describe("POST /ingest", () => {
     const cookie = await authCookie(user.id);
     const issue = await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json();
     expect(issue).toMatchObject({ kind: "feature", importance: "important", text: "Export invoices to CSV" });
+  });
+
+  it("stores attached files, serves them to the team and a guest link only as safe downloads, and rejects others", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const har = '{"log":{"entries":[]}}';
+    const fd = form(payload(project.key));
+    fd.append("attachments", new File([har], "../checkout trace.har", { type: "" }));
+    fd.append("attachments", new File([PNG], "error.png", { type: "image/png" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0]!;
+    expect(row.attachments).toEqual([
+      expect.objectContaining({ filename: "checkout trace.har", mime: "application/json", sizeBytes: har.length }),
+      expect.objectContaining({ filename: "error.png", mime: "image/png", sizeBytes: PNG.length }),
+    ]);
+
+    const cookie = await authCookie(user.id);
+    const issue = (await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json()) as Issue;
+    const [trace, image] = issue.attachments!;
+    const download = await app.request(new URL(trace!.url!).pathname, { headers: { cookie } });
+    expect(download.status).toBe(200);
+    expect(await download.text()).toBe(har);
+    expect(download.headers.get("content-disposition")).toBe("attachment");
+    expect(download.headers.get("x-content-type-options")).toBe("nosniff");
+    const inline = await app.request(new URL(image!.url!).pathname, { headers: { cookie } });
+    expect(inline.headers.get("content-type")).toBe("image/png");
+    expect(inline.headers.get("content-disposition")).toBeNull();
+    // no session, no file
+    expect((await app.request(new URL(trace!.url!).pathname)).status).toBe(401);
+
+    // A guest gets them through the link alone, never by storage key, and not once it is revoked.
+    const shared = await app.request(`/api/issues/${id}/share`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: "{}",
+    });
+    const token = new URL(((await shared.json()) as { share: { url: string } }).share.url).pathname.split("/").at(-1)!;
+    const guest = (await (await app.request(`/api/shared/${token}`)).json()) as SharedIssue;
+    expect(JSON.stringify(guest)).not.toContain(row.attachments![0]!.key);
+    const guestPath = new URL(guest.attachments![0]!.url!).pathname;
+    const guestFile = await app.request(guestPath);
+    expect(await guestFile.text()).toBe(har);
+    expect(guestFile.headers.get("content-disposition")).toBe("attachment");
+    expect((await app.request(`/api/shared/${token}/files/attachments/${crypto.randomUUID()}`)).status).toBe(404);
+    await app.request(`/api/issues/${id}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await app.request(guestPath)).status).toBe(404);
+
+    const before = await stored.issueCount(project.id);
+    const html = form(payload(project.key));
+    html.append("attachments", new File(["<script>alert(1)</script>"], "page.html", { type: "text/html" }));
+    expect((await post(html)).status).toBe(400);
+    expect(await stored.issueCount(project.id)).toBe(before);
   });
 
   it("files a report with no kind as a bug, and drops importance on a bug", async () => {

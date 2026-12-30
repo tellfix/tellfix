@@ -99,7 +99,7 @@ describe("CustomFormFields in Composer and FeatureComposer", () => {
     // Check consent and submit -> passes ReportField[]
     act(() => checkbox.click());
     act(() => sendBtn.click());
-    expect(onSubmit).toHaveBeenCalledWith("", null, undefined, undefined, [
+    expect(onSubmit).toHaveBeenCalledWith("", null, undefined, undefined, undefined, [
       { label: "Priority", value: "High" },
       { label: "Allow support follow-up", value: "Yes" },
     ]);
@@ -136,7 +136,7 @@ describe("CustomFormFields in Composer and FeatureComposer", () => {
     act(() => checkbox.click());
     act(() => sendBtn.click());
 
-    expect(onSubmit).toHaveBeenCalledWith("Add CSV export", null, undefined, undefined, undefined, [
+    expect(onSubmit).toHaveBeenCalledWith("Add CSV export", null, undefined, undefined, undefined, undefined, [
       { label: "Use case", value: "Monthly billing" },
       { label: "Allow support follow-up", value: "Yes" },
     ]);

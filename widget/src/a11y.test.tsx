@@ -299,8 +299,14 @@ describe("widget keyboard accessibility and live regions", () => {
       expect(ta.getAttribute("aria-label")?.trim().length).toBeGreaterThan(0);
     }
 
-    const noteInput = container.querySelector("input");
+    const noteInput = container.querySelector('input:not([type="file"])');
     expect(noteInput?.getAttribute("aria-label")).toBe("Annotation note");
+
+    const fileInputs = Array.from(container.querySelectorAll('input[type="file"]'));
+    expect(fileInputs).toHaveLength(3);
+    for (const fileInput of fileInputs) {
+      expect(fileInput.getAttribute("aria-label")).toBe("Attach files");
+    }
 
     const headings = Array.from(container.querySelectorAll("h2")).map((h) => h.textContent?.trim());
     expect(headings).toEqual(["Send feedback", "Send feedback", "Send feedback", "Suggest a feature"]);

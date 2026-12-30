@@ -764,8 +764,15 @@ export function App({
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
-                onSubmit={(text, audio, email, name, submittedFields) =>
-                  void send({ text, audio, email, name, ...(submittedFields && { formFields: submittedFields }) })
+                onSubmit={(text, audio, email, name, attachments, submittedFields) =>
+                  void send({
+                    text,
+                    audio,
+                    email,
+                    name,
+                    attachments,
+                    ...(submittedFields && { formFields: submittedFields }),
+                  })
                 }
                 formFields={formFields}
                 onDirtyChange={setFormDirty}
@@ -796,7 +803,7 @@ export function App({
                 onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
-                onSubmit={(text, audio, importance, email, name, submittedFields) =>
+                onSubmit={(text, audio, importance, email, name, attachments, submittedFields) =>
                   void send({
                     text,
                     audio,
@@ -804,6 +811,7 @@ export function App({
                     importance,
                     email,
                     name,
+                    attachments,
                     ...(submittedFields && { formFields: submittedFields }),
                   })
                 }

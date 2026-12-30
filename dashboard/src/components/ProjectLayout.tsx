@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import {
+  BarChart3,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -292,8 +293,9 @@ export function ProjectLayout() {
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
   const isTeam = location.pathname.endsWith("/team");
+  const isAnalytics = location.pathname.endsWith("/analytics");
   const isFeatures = location.pathname.startsWith(`${base}/features`);
-  const isReports = !isSettings && !isTeam && !isFeatures;
+  const isReports = !isSettings && !isTeam && !isFeatures && !isAnalytics;
   const isReportsList = location.pathname === base;
   const activeViewId = isReportsList ? new URLSearchParams(location.search).get("view") : null;
   if (isReportsList && lastReportsSearch[scope] !== location.search) {
@@ -411,6 +413,15 @@ export function ProjectLayout() {
               )}
             </div>
           )}
+          {project && (
+            <NavItem
+              to={`${base}/analytics`}
+              active={isAnalytics}
+              icon={<BarChart3 />}
+              label="Analytics"
+              preload="Analytics"
+            />
+          )}
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -465,6 +476,9 @@ export function ProjectLayout() {
               className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
             >
               <MobileTab to={reportsTo} active={isReports} label="Reports" preload="Reports" />
+              {project && (
+                <MobileTab to={`${base}/analytics`} active={isAnalytics} label="Analytics" preload="Analytics" />
+              )}
               {project && has("features") && (
                 <MobileTab to={`${base}/features`} active={isFeatures} label="Features" preload="Features" />
               )}
