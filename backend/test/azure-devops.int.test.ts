@@ -348,11 +348,10 @@ describe("delivering to Azure DevOps", () => {
       externalUrl: "https://dev.azure.com/acme/Web/_workitems/edit/100",
     });
 
-    expect(ado.uploads().map((c) => [new URLSearchParams(c.path.split("?")[1]).get("fileName"), c.body])).toEqual([
-      ["screenshot.png", 4],
-      ["recording.webm", 64],
-      ["audio.webm", 16],
-    ]);
+    // Files upload side by side, so which request lands first can vary.
+    const sizes = ado.uploads().map((c) => [new URLSearchParams(c.path.split("?")[1]).get("fileName"), c.body]);
+    expect(sizes).toHaveLength(3);
+    expect(Object.fromEntries(sizes)).toEqual({ "screenshot.png": 4, "recording.webm": 64, "audio.webm": 16 });
     const [item] = ado.created();
     expect(item?.type).toBe("Bug");
     const ops = item?.ops ?? [];

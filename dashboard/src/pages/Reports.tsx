@@ -41,10 +41,11 @@ import type {
 import { BulkBar } from "../components/BulkBar";
 import { useConfirm } from "../components/confirm-context";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { MergeReportDialog } from "../components/MergeReportDialog";
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
+import { MergeReportDialog } from "../components/MergeReportDialog";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
 import { SaveViewPopover, type SaveViewFormValues } from "../components/SaveViewPopover";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
@@ -1957,7 +1958,7 @@ export function Reports() {
       close();
     };
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
@@ -2061,7 +2062,7 @@ export function Reports() {
     };
 
     return (
-      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">
@@ -2423,7 +2424,7 @@ export function Reports() {
   const hasActiveFilters = isNarrowed || sort !== "newest";
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-3">
@@ -2948,9 +2949,9 @@ export function Reports() {
             </>
           )}
           {nothingListed && (
-            <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
-              <p className="text-sm text-muted">
-                {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
+            <EmptyFilteredState
+              message={
+                !project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                   ? "No projects ticked - pick some in the Projects filter."
                   : query.trim()
                     ? hasOtherFilters
@@ -2958,14 +2959,10 @@ export function Reports() {
                       : `No reports match "${query.trim()}".`
                     : activeTab === "inbox" && !hasOtherFilters
                       ? "Inbox zero. New reports land here until someone triages them."
-                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
-              </p>
-              {hasActiveFilters && (
-                <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
+                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`
+              }
+              onReset={hasActiveFilters ? resetFilters : undefined}
+            />
           )}
           {visible && hasMore && (
             <div className="flex flex-col items-center gap-2 pt-4">

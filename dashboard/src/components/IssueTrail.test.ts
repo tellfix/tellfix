@@ -398,4 +398,41 @@ describe("IssueTrail", () => {
     const host = render({ console: [{ at: T0, level: "warn", text: "low" }] });
     expect(host.textContent).not.toContain("Actions");
   });
+
+  it("clears both search query and active tab from the empty filtered state in one click", () => {
+    const host = render({
+      console: [{ at: T0 + 1_000, level: "warn", text: "Stock low" }],
+      requests: [{ at: T0 + 2_000, method: "GET", url: "https://shop.test/api/cart", status: 200, ms: 40 }],
+    });
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    act(() => tabs.find((t) => t.textContent?.startsWith("Errors"))?.click());
+
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(search).not.toBeNull();
+    act(() => {
+      if (!search) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "nonexistent");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(host.querySelectorAll("li")).toHaveLength(0);
+    expect(host.textContent).toContain("No matching events");
+
+    const clearBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Clear filters",
+    );
+    expect(clearBtn).toBeDefined();
+
+    act(() => {
+      clearBtn?.click();
+    });
+
+    expect(search?.value).toBe("");
+    const allTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === "All");
+    expect(allTab?.getAttribute("data-state")).toBe("active");
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    expect(host.textContent).toContain("Stock low");
+    expect(host.textContent).toContain("/api/cart");
+  });
 });

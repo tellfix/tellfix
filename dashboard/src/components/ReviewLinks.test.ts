@@ -227,4 +227,19 @@ describe("ReviewLinks", () => {
     expect(modal?.textContent).toMatch(/No active review links will remain/i);
     expect(revokeSpy).not.toHaveBeenCalled();
   });
+
+  it("links the link-only checkbox helper text via aria-describedby", async () => {
+    vi.spyOn(api, "listReviewLinks").mockResolvedValue({ required: false, links: [] });
+
+    const host = render(createElement(ReviewLinks, { projectId: "p1", allowedOrigins: [], admin: true }));
+    await flush();
+
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const describedBy = checkbox?.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const description = describedBy ? document.getElementById(describedBy) : null;
+    expect(description?.textContent).toBe(
+      "Everyone else sees no widget, and reports without a working link are refused.",
+    );
+  });
 });
