@@ -92,6 +92,9 @@ function issueAttachmentKeys(row: IssueRow): string[] {
   if (row.eventsKey) keys.push(row.eventsKey);
   if (row.crash && row.crashKey) keys.push(row.crashKey);
   if (row.audioKey) keys.push(row.audioKey);
+  if (row.attachments) {
+    for (const att of row.attachments) keys.push(att.key);
+  }
   return keys;
 }
 
@@ -133,6 +136,13 @@ function buildIssue(
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
       }
     : undefined;
+  const attachments =
+    row.attachments && row.attachments.length > 0
+      ? row.attachments.flatMap((att) => {
+          const url = urls.get(att.key);
+          return url !== undefined ? [{ ...att, url }] : [];
+        })
+      : undefined;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -155,6 +165,7 @@ function buildIssue(
     events,
     crash,
     audio,
+    ...(attachments && attachments.length > 0 && { attachments }),
     region: row.region ?? undefined,
     metadata: row.metadata,
     ...(sentry && { sentry }),
@@ -631,6 +642,7 @@ export function toSharedIssue(
   includeReporter: boolean,
   allowGuestComments = false,
   whiteLabel = false,
+  attachmentUrl?: (attachmentId: string) => string,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -683,6 +695,15 @@ export function toSharedIssue(
           transcriptStatus: row.audioTranscriptStatus ?? undefined,
         }
       : undefined,
+    ...(row.attachments &&
+      row.attachments.length > 0 &&
+      attachmentUrl && {
+        attachments: row.attachments.map((att) => ({
+          ...att,
+          key: att.id,
+          url: attachmentUrl(att.id),
+        })),
+      }),
     region: row.region ?? undefined,
     metadata,
     ...(sentry && { sentry }),

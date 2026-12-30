@@ -253,6 +253,16 @@ const ES_MESSAGES: WidgetMessages = {
   markDeletedAny: "Marca eliminada.",
   markSelected: "{mark}: marca seleccionada. Pulsa Suprimir o Retroceso para eliminarla.",
   markDeselected: "{mark}: marca no seleccionada.",
+
+  attachFiles: "Adjuntar archivos",
+  attachFilesHint: "Hasta {max} archivos, 25 MB en total",
+  attachedFilesLabel: "Archivos adjuntos",
+  removeAttachment: "Quitar {name}",
+  attachmentUnsupportedType:
+    '"{name}" no es un tipo de archivo compatible. Permitidos: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.',
+  attachmentFileTooLarge: '"{name}" supera el límite de 10 MB por archivo.',
+  attachmentTooManyFiles: "Puedes adjuntar hasta {max} archivos.",
+  attachmentTotalTooLarge: "El total de archivos adjuntos no puede superar los 25 MB.",
 };
 
 const FR_MESSAGES: WidgetMessages = {
@@ -505,6 +515,16 @@ const FR_MESSAGES: WidgetMessages = {
   markDeletedAny: "Annotation supprimée.",
   markSelected: "{mark} : annotation sélectionnée. Appuyez sur Suppr ou Retour arrière pour la supprimer.",
   markDeselected: "{mark} : annotation désélectionnée.",
+
+  attachFiles: "Joindre des fichiers",
+  attachFilesHint: "Jusqu'à {max} fichiers, 25 Mo au total",
+  attachedFilesLabel: "Fichiers joints",
+  removeAttachment: "Supprimer {name}",
+  attachmentUnsupportedType:
+    "« {name} » n’est pas un type de fichier pris en charge. Autorisés : PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.",
+  attachmentFileTooLarge: "« {name} » dépasse la limite de 10 Mo par fichier.",
+  attachmentTooManyFiles: "Vous pouvez joindre jusqu'à {max} fichiers.",
+  attachmentTotalTooLarge: "La taille totale des pièces jointes ne peut pas dépasser 25 Mo.",
 };
 
 const DE_MESSAGES: WidgetMessages = {
@@ -756,6 +776,16 @@ const DE_MESSAGES: WidgetMessages = {
   markDeletedAny: "Markierung gelöscht.",
   markSelected: "{mark} ausgewählt. Zum Löschen Entf oder Rücktaste drücken.",
   markDeselected: "{mark} abgewählt.",
+
+  attachFiles: "Dateien anhängen",
+  attachFilesHint: "Bis zu {max} Dateien, insgesamt 25 MB",
+  attachedFilesLabel: "Angehängte Dateien",
+  removeAttachment: "{name} entfernen",
+  attachmentUnsupportedType:
+    "„{name}“ ist kein unterstützter Dateityp. Erlaubt: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.",
+  attachmentFileTooLarge: "„{name}“ überschreitet das Limit von 10 MB pro Datei.",
+  attachmentTooManyFiles: "Sie können bis zu {max} Dateien anhängen.",
+  attachmentTotalTooLarge: "Die Gesamtgröße aller Anhänge darf 25 MB nicht überschreiten.",
 };
 
 const PT_MESSAGES: WidgetMessages = {
@@ -1008,6 +1038,16 @@ const PT_MESSAGES: WidgetMessages = {
   markDeletedAny: "Marcação excluída.",
   markSelected: "{mark}: marcação selecionada. Pressione Delete ou Backspace para remover.",
   markDeselected: "{mark}: marcação desmarcada.",
+
+  attachFiles: "Anexar arquivos",
+  attachFilesHint: "Até {max} arquivos, 25 MB no total",
+  attachedFilesLabel: "Arquivos anexados",
+  removeAttachment: "Remover {name}",
+  attachmentUnsupportedType:
+    '"{name}" não é um tipo de arquivo compatível. Permitidos: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.',
+  attachmentFileTooLarge: '"{name}" excede o limite de 10 MB por arquivo.',
+  attachmentTooManyFiles: "Você pode anexar até {max} arquivos.",
+  attachmentTotalTooLarge: "O total de anexos não pode exceder 25 MB.",
 };
 
 const JA_MESSAGES: WidgetMessages = {
@@ -1257,6 +1297,16 @@ const JA_MESSAGES: WidgetMessages = {
   markDeletedAny: "注釈を削除しました。",
   markSelected: "{mark}を選択しました。DeleteキーまたはBackspaceキーで削除します。",
   markDeselected: "{mark}の選択を解除しました。",
+
+  attachFiles: "ファイルを添付",
+  attachFilesHint: "最大{max}件、合計25 MBまで",
+  attachedFilesLabel: "添付ファイル",
+  removeAttachment: "{name}を削除",
+  attachmentUnsupportedType:
+    "「{name}」はサポートされていないファイル形式です。対応形式: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4。",
+  attachmentFileTooLarge: "「{name}」は1ファイルあたり10 MBの上限を超えています。",
+  attachmentTooManyFiles: "添付できるファイルは最大{max}件までです。",
+  attachmentTotalTooLarge: "添付ファイルの合計サイズは25 MBを超えることはできません。",
 };
 
 const NL_MESSAGES: WidgetMessages = {
@@ -1510,6 +1560,16 @@ const NL_MESSAGES: WidgetMessages = {
   markDeletedAny: "Markering verwijderd.",
   markSelected: "{mark} geselecteerd. Druk op Delete of Backspace om te verwijderen.",
   markDeselected: "{mark} gedeselecteerd.",
+
+  attachFiles: "Bestanden bijvoegen",
+  attachFilesHint: "Maximaal {max} bestanden, 25 MB totaal",
+  attachedFilesLabel: "Bijgevoegde bestanden",
+  removeAttachment: "{name} verwijderen",
+  attachmentUnsupportedType:
+    '"{name}" is geen ondersteund bestandstype. Toegestaan: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.',
+  attachmentFileTooLarge: '"{name}" overschrijdt de limiet van 10 MB per bestand.',
+  attachmentTooManyFiles: "Je kunt maximaal {max} bestanden bijvoegen.",
+  attachmentTotalTooLarge: "De totale grootte van bijlagen mag niet groter zijn dan 25 MB.",
 };
 
 const IT_MESSAGES: WidgetMessages = {
@@ -1762,6 +1822,16 @@ const IT_MESSAGES: WidgetMessages = {
   markDeletedAny: "Annotazione eliminata.",
   markSelected: "{mark}: annotazione selezionata. Premi Canc o Backspace per rimuoverla.",
   markDeselected: "{mark}: annotazione deselezionata.",
+
+  attachFiles: "Allega file",
+  attachFilesHint: "Fino a {max} file, 25 MB in totale",
+  attachedFilesLabel: "File allegati",
+  removeAttachment: "Rimuovi {name}",
+  attachmentUnsupportedType:
+    '"{name}" non è un tipo di file supportato. Consentiti: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.',
+  attachmentFileTooLarge: '"{name}" supera il limite di 10 MB per file.',
+  attachmentTooManyFiles: "Puoi allegare fino a {max} file.",
+  attachmentTotalTooLarge: "La dimensione totale degli allegati non può superare 25 MB.",
 };
 
 /** Built-in translation tables loaded inside `widget-app.js` (never in `widget.js`). */

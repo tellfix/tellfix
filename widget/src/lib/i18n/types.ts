@@ -254,6 +254,21 @@ export interface WidgetMessages extends LauncherMessages {
   markDeletedAny: string;
   markSelected: string;
   markDeselected: string;
+
+  // File attachments
+  attachFiles: string;
+  /** `{max}` placeholder is replaced with the max number of files. */
+  attachFilesHint: string;
+  attachedFilesLabel: string;
+  /** `{name}` placeholder is replaced with the file name. */
+  removeAttachment: string;
+  /** `{name}` placeholder is replaced with the file name. */
+  attachmentUnsupportedType: string;
+  /** `{name}` placeholder is replaced with the file name. */
+  attachmentFileTooLarge: string;
+  /** `{max}` placeholder is replaced with the max number of files. */
+  attachmentTooManyFiles: string;
+  attachmentTotalTooLarge: string;
 }
 
 /** Replace `{key}` placeholders in a catalog message. */

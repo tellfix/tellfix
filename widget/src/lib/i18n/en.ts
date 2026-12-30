@@ -247,4 +247,14 @@ export const EN_MESSAGES: WidgetMessages = {
   markDeletedAny: "Mark deleted.",
   markSelected: "{mark} selected. Press Delete or Backspace to remove.",
   markDeselected: "{mark} deselected.",
+
+  attachFiles: "Attach files",
+  attachFilesHint: "Up to {max} files, 25 MB total",
+  attachedFilesLabel: "Attached files",
+  removeAttachment: "Remove {name}",
+  attachmentUnsupportedType:
+    '"{name}" is not a supported file type. Allowed: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.',
+  attachmentFileTooLarge: '"{name}" exceeds the 10 MB per-file limit.',
+  attachmentTooManyFiles: "You can attach up to {max} files.",
+  attachmentTotalTooLarge: "Total attachments cannot exceed 25 MB.",
 };
