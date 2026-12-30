@@ -211,6 +211,7 @@ function FeaturesBoard({ project }: { project: Project }) {
   const [exporting, setExporting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const newFeatureButtonRef = useRef<HTMLButtonElement>(null);
+  const newTitleRef = useRef<HTMLInputElement>(null);
   const returnToNewFeatureButton = useRef(false);
 
   useEffect(() => {
@@ -218,6 +219,14 @@ function FeaturesBoard({ project }: { project: Project }) {
     returnToNewFeatureButton.current = false;
     newFeatureButtonRef.current?.focus();
   }, [newTitle, busy]);
+
+  // Disabling the field while it saves drops the focus: give it back when the
+  // save fails, so the title can be fixed or Escape can close the form. Only a
+  // lost focus, since by now someone may be typing elsewhere.
+  useEffect(() => {
+    if (titleError === null || busy) return;
+    if (document.activeElement === document.body) newTitleRef.current?.focus();
+  }, [titleError, busy]);
 
   function closeNewFeature() {
     if (busy) return;
@@ -460,6 +469,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                 <div className="flex gap-2">
                   <Input
                     {...control}
+                    ref={newTitleRef}
                     autoFocus
                     value={newTitle}
                     onChange={(e) => {

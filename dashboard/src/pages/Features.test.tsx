@@ -781,6 +781,10 @@ describe("Features inline New feature form", () => {
     expect(input).not.toBeNull();
     if (input) setInputValue(input, "Invoice export");
 
+    // A browser drops the focus of a field as it is disabled; jsdom keeps it,
+    // and won't blur a disabled one, so it goes just before.
+    act(() => input?.blur());
+    expect(document.activeElement).toBe(document.body);
     await act(async () => {
       form?.requestSubmit();
     });
@@ -806,6 +810,8 @@ describe("Features inline New feature form", () => {
     });
     expect(host.textContent).toContain("Title already taken");
     expect(cancelBtn?.disabled).toBe(false);
+    // and the field has the focus again, so Escape reaches the form
+    expect(document.activeElement).toBe(input);
 
     // Now Cancel clears the error, closes the form, and returns focus
     clickElement(cancelBtn);
