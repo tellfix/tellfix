@@ -440,7 +440,7 @@ export function Settings() {
               }
             >
               <PortalSettingsEditor
-                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                key={`portal:${project.id}`}
                 project={project}
                 admin={admin}
                 onChange={setProject}
@@ -471,6 +471,7 @@ export function Settings() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <button
