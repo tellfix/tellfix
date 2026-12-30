@@ -1,4 +1,4 @@
-import type { IssueStatus } from "@tellfix/shared";
+import type { IssueStatus, WidgetTargeting } from "@tellfix/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { generateProjectKey } from "../lib/projectKey.ts";
@@ -341,6 +341,22 @@ function projectTests(get: () => Store) {
       allowedApps: ["com.acme.app"],
     });
     expect((await store.projects.get(given.id))?.allowedApps).toEqual(["com.acme.app"]);
+  });
+
+  it("keeps a project's widget targeting, and forgets it on null", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project.widgetTargeting).toBeNull();
+    const widgetTargeting: WidgetTargeting = {
+      includePaths: ["/app/**"],
+      excludePaths: ["/app/billing"],
+      devices: ["desktop"],
+      segments: [{ field: "Plan", operator: "not_equals", value: "Free" }],
+    };
+    expect(await store.projects.update(project.id, { widgetTargeting })).toEqual({ ...project, widgetTargeting });
+    expect(await store.projects.update(project.id, { name: "Renamed" })).toMatchObject({ widgetTargeting });
+    expect((await store.projects.getByKey(project.key))?.widgetTargeting).toEqual(widgetTargeting);
+    expect(await store.projects.update(project.id, { widgetTargeting: null })).toEqual({ ...project, name: "Renamed" });
   });
 
   it("keeps a sealed AI key, and forgets it on null", async () => {
@@ -2567,15 +2583,29 @@ function featureTests(get: () => StoreWith<"features">) {
     const second = await newProject(store);
     const slug = `acme-${unique()}`;
 
-    expect(first).toMatchObject({ portalEnabled: false, portalSlug: null, portalShowDeclined: false });
+    expect(first).toMatchObject({
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+    });
     expect(await store.projects.getByPortalSlug(slug)).toBeNull();
 
     const updated = await store.projects.update(first.id, {
       portalEnabled: true,
       portalSlug: slug,
       portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
     });
-    expect(updated).toMatchObject({ portalEnabled: true, portalSlug: slug, portalShowDeclined: true });
+    expect(updated).toMatchObject({
+      portalEnabled: true,
+      portalSlug: slug,
+      portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
+    });
     expect((await store.projects.getByPortalSlug(slug))?.id).toBe(first.id);
 
     // Updating the same project with its own slug succeeds
@@ -2585,6 +2615,62 @@ function featureTests(get: () => StoreWith<"features">) {
     await expect(store.projects.update(second.id, { portalSlug: slug })).rejects.toMatchObject({
       name: "PortalSlugConflictError",
     });
+  });
+
+  it("stores, counts, migrates on merge, and deletes public feature comments", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const source = await store.features.create({
+      projectId: project.id,
+      title: "Source feature",
+      description: null,
+      isPublic: true,
+    });
+    const target = await store.features.create({
+      projectId: project.id,
+      title: "Target feature",
+      description: null,
+      isPublic: true,
+    });
+
+    const guest = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: "Maya",
+      guestEmail: "maya@example.com",
+      parentCommentId: null,
+      body: "Would love this!",
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    const reply = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: null,
+      guestEmail: null,
+      parentCommentId: guest.id,
+      body: "Planned for Q2!",
+    });
+
+    expect((await store.features.getComment(guest.id))?.body).toBe("Would love this!");
+    expect((await store.features.listComments(source.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedBefore = await store.features.listPublicForProject(project.id);
+    expect(listedBefore.find((f) => f.id === source.id)?.commentCount).toBe(2);
+    expect(listedBefore.find((f) => f.id === target.id)?.commentCount).toBe(0);
+
+    // Merging migrates comments to the target feature
+    await store.features.merge(source.id, target.id);
+    expect((await store.features.listComments(target.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedAfter = await store.features.listPublicForProject(project.id);
+    expect(listedAfter.find((f) => f.id === target.id)?.commentCount).toBe(2);
+
+    // Deleting a parent comment cascades to its replies
+    await store.features.deleteComment(guest.id);
+    expect(await store.features.listComments(target.id)).toEqual([]);
+    const listedLast = await store.features.listPublicForProject(project.id);
+    expect(listedLast.find((f) => f.id === target.id)?.commentCount).toBe(0);
+    expect(await store.features.deleteComment(guest.id)).toBe(false);
   });
 
   it("lists only published features to the public, and starts every feature private", async () => {
@@ -4970,6 +5056,55 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.listComments(issue.id)).toEqual([]);
   });
 
+  it("shows saved views to who may see them, in a project and across All projects, and drops a project's with it", async () => {
+    const store = get();
+    const userId = async () => (store.auth ? (await newUser({ ...store, auth: store.auth })).id : `user-${unique()}`);
+    const [ada, ben] = [await userId(), await userId()];
+    const [team, otherTeam] = [await newTeamId(store), await newTeamId(store)];
+    const project = await newProject(store, team);
+    const { createSavedView, listSavedViews, countSavedViews } = store.collaboration;
+    const view = (name: string, over: Partial<Parameters<typeof createSavedView>[0]> = {}) =>
+      createSavedView({
+        projectId: null,
+        teamId: null,
+        createdBy: ada,
+        name,
+        visibility: "personal",
+        pinned: false,
+        filters: { filter: "errors", priorities: ["urgent"] },
+        ...over,
+      });
+    const names = async (scope: Parameters<typeof listSavedViews>[0]) =>
+      (await listSavedViews(scope)).map((row) => row.name).toSorted();
+
+    const own = await view("project own", { projectId: project.id, teamId: team });
+    const shared = await view("project team", { projectId: project.id, teamId: team, visibility: "team" });
+    await view("all own");
+    await view("all team", { teamId: team, visibility: "team" });
+    await view("all other team", { teamId: otherTeam, visibility: "team" });
+
+    const inProject = { projectId: project.id };
+    expect(await names({ ...inProject, userId: ada })).toEqual(["project own", "project team"]);
+    expect(await names({ ...inProject, userId: ben })).toEqual(["project team"]);
+    expect(await countSavedViews({ ...inProject, userId: ben, teamId: team })).toBe(1);
+
+    const across = { projectId: null };
+    expect(await names({ ...across, userId: ada, teamIds: [team, team] })).toEqual(["all own", "all team"]);
+    expect(await names({ ...across, userId: ben, teamIds: [team] })).toEqual(["all team"]);
+    expect(await names({ ...across, userId: ben, teamIds: [] })).toEqual([]);
+    expect(await countSavedViews({ ...across, userId: ada, teamId: team })).toBe(2);
+    expect(await countSavedViews({ ...across, userId: ada, teamId: null })).toBe(1);
+
+    const renamed = await store.collaboration.updateSavedView(own.id, { name: "renamed", pinned: true, filters: {} });
+    expect(renamed).toMatchObject({ name: "renamed", pinned: true, filters: {}, visibility: "personal" });
+    expect(await store.collaboration.deleteSavedView(own.id)).toBe(true);
+    expect(await store.collaboration.deleteSavedView(own.id)).toBe(false);
+
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.getSavedView(shared.id)).toBeNull();
+    expect(await names({ ...across, userId: ada, teamIds: [team] })).toEqual(["all own", "all team"]);
+  });
+
   it("syncs external comments, deduplicates by provider and destinationId, and preserves tombstones on comment delete", async () => {
     const store = get();
     const project = await newProject(store);
@@ -5150,5 +5285,159 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
     expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(false);
     expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(false);
+  });
+
+  it("tracks per-comment outbound sync state and cascades on comment or destination delete", async () => {
+    const store = get();
+    if (!store.collaboration || !store.integrations) return;
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+
+    const ghConn = await store.integrations.saveConnection({
+      teamId: project.teamId,
+      provider: "github",
+      auth: "app",
+      externalId: `inst-sync-state-${unique()}`,
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+    const linConn = await store.integrations.saveConnection({
+      teamId: project.teamId,
+      provider: "linear",
+      auth: "oauth",
+      externalId: `org-sync-state-${unique()}`,
+      label: "Acme",
+      credentials: null,
+    });
+    const linDest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: {
+        team: { id: "t1", name: "Eng", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncComments: true,
+      },
+    });
+
+    const c1 = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Checking on this",
+      mentionedUserIds: [],
+    });
+    const c2 = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Follow-up",
+      mentionedUserIds: [],
+    });
+
+    // Empty input returns empty map
+    expect((await store.collaboration.listCommentSyncs([])).size).toBe(0);
+
+    const toLinear = { commentId: c1.id, destinationId: linDest.id };
+    const toGithub = { commentId: c1.id, destinationId: ghDest.id };
+    const longAgo = new Date(Date.now() - 60_000);
+    const claimLinear = (staleBefore = longAgo) =>
+      store.collaboration.claimCommentSync({ ...toLinear, provider: "linear", staleBefore });
+    const linearSync = async () =>
+      (await store.collaboration.listCommentSyncs([c1.id])).get(c1.id)?.find((s) => s.destinationId === linDest.id);
+
+    // Of two pushes at once, one gets it, and nobody else until it ends.
+    expect((await Promise.all([claimLinear(), claimLinear()])).filter(Boolean)).toHaveLength(1);
+    expect(await linearSync()).toMatchObject({
+      ...toLinear,
+      provider: "linear",
+      status: "pending",
+      attempts: 1,
+      error: null,
+      errorCode: null,
+    });
+    expect(await claimLinear()).toBe(false);
+
+    // A failed one can be tried again, and so can one left pending too long.
+    await store.collaboration.finishCommentSync({
+      ...toLinear,
+      status: "failed",
+      error: "Reconnect Linear to grant comment access",
+      errorCode: "needs_reauth",
+    });
+    expect(await linearSync()).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "Reconnect Linear to grant comment access",
+      errorCode: "needs_reauth",
+    });
+    expect(await claimLinear()).toBe(true);
+    expect(await linearSync()).toMatchObject({ status: "pending", attempts: 2, error: null, errorCode: null });
+    expect(await claimLinear(new Date(Date.now() + 60_000))).toBe(true);
+    expect(await linearSync()).toMatchObject({ status: "pending", attempts: 3 });
+
+    // A synced one never is, however old.
+    await store.collaboration.finishCommentSync({ ...toLinear, status: "synced", error: null });
+    expect(await claimLinear(new Date(Date.now() + 60_000))).toBe(false);
+    expect(await linearSync()).toMatchObject({ status: "synced", attempts: 3, error: null, errorCode: null });
+
+    // Nor is one already linked to a comment there: it is marked synced instead.
+    const claimGithub = () =>
+      store.collaboration.claimCommentSync({ ...toGithub, provider: "github", staleBefore: longAgo });
+    expect(await claimGithub()).toBe(true);
+    await store.collaboration.finishCommentSync({ ...toGithub, status: "failed", error: "GitHub returned 504" });
+    await store.collaboration.recordExternalCommentLink({
+      ...toGithub,
+      provider: "github",
+      externalCommentId: `gh-${unique()}`,
+    });
+    expect(await claimGithub()).toBe(false);
+    expect((await store.collaboration.listCommentSyncs([c1.id])).get(c1.id)).toContainEqual(
+      expect.objectContaining({ ...toGithub, status: "synced", attempts: 1, error: null }),
+    );
+    // One from before sync states were kept has a link and no state.
+    await store.collaboration.recordExternalCommentLink({
+      commentId: c2.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalCommentId: `gh-${unique()}`,
+    });
+    expect(
+      await store.collaboration.claimCommentSync({
+        commentId: c2.id,
+        destinationId: ghDest.id,
+        provider: "github",
+        staleBefore: longAgo,
+      }),
+    ).toBe(false);
+
+    const listed = await store.collaboration.listCommentSyncs([c1.id, c2.id]);
+    expect(listed.get(c1.id)).toHaveLength(2);
+    expect(listed.get(c2.id)).toHaveLength(1);
+
+    // Deleting a destination cascades its sync rows
+    await store.integrations.deleteDestination(project.id, "github", ghDest.id);
+    const afterDestDelete = await store.collaboration.listCommentSyncs([c1.id, c2.id]);
+    expect(afterDestDelete.get(c1.id)).toHaveLength(1);
+    expect(afterDestDelete.get(c1.id)?.[0]?.destinationId).toBe(linDest.id);
+    expect(afterDestDelete.get(c2.id) ?? []).toHaveLength(0);
+
+    // Deleting a comment cascades its sync rows
+    await store.collaboration.deleteComment(c1.id);
+    expect((await store.collaboration.listCommentSyncs([c1.id])).size).toBe(0);
+    // A push that ends after the delete leaves nothing behind.
+    await store.collaboration.finishCommentSync({ ...toLinear, status: "synced", error: null });
+    expect((await store.collaboration.listCommentSyncs([c1.id])).size).toBe(0);
   });
 }

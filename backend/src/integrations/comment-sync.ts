@@ -3,12 +3,14 @@ import {
   createJiraIssueComment,
   createLinearIssueComment,
   JiraApiError,
+  LinearApiError,
   parseGithubIssueUrl,
   parseJiraIssueUrl,
 } from "@tellfix/integrations";
-import type { CommentSyncProvider, IntegrationProvider } from "@tellfix/shared";
+import type { CommentSyncErrorCode, CommentSyncProvider, IntegrationProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { commentSyncStaleBefore } from "../lib/collaboration.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type {
   ConnectionRecord,
@@ -19,7 +21,7 @@ import type {
 } from "../store/types.ts";
 import { jiraAccess } from "./jira.ts";
 import { jiraEventTarget, type JiraIssueEvent } from "./jira-sync.ts";
-import { linearAccessToken } from "./linear.ts";
+import { linearAccess } from "./linear.ts";
 import type { SentItem, SyncTarget } from "./status-sync.ts";
 import { PROVIDER_NAME, reportUnreadableToken } from "./tokens.ts";
 
@@ -196,7 +198,25 @@ interface CommentSync {
     target: SyncTarget,
     item: SentItem,
     comment: { id: string; body: string; authorName: string },
-  ): Promise<{ ok: true; externalCommentId: string } | { ok: false; error: string }>;
+  ): Promise<{ ok: true; externalCommentId: string } | { ok: false; error: string; errorCode?: CommentSyncErrorCode }>;
+}
+
+const MAX_SYNC_ERROR_LEN = 500;
+
+/** Sanitizes an outbound sync error string for safe storage and UI display. */
+export function sanitizeSyncError(raw: string): string {
+  let noControls = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    noControls += code < 0x20 || code === 0x7f ? " " : raw[i];
+  }
+  const cleaned = noControls
+    .replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+    .replace(/\b(lin_api_|lin_oauth_|ghp_|ghs_|gho_|ghu_|xox[abp]-)[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "Comment sync failed";
+  return cleaned.length > MAX_SYNC_ERROR_LEN ? `${cleaned.slice(0, MAX_SYNC_ERROR_LEN - 1)}…` : cleaned;
 }
 
 /** The destination a delivery went through, when it belongs to `provider` and
@@ -241,18 +261,42 @@ const linearCommentSync: CommentSync = {
     const settings = deps.integrations.linear;
     const store = deps.store.integrations;
     if (!settings || !store || !externalId) return { ok: false, error: "missing Linear issue id" };
-    if (target.destination.provider !== "linear" || target.connection.status === "needs_reauth") {
-      return { ok: false, error: "Linear connection needs reauth" };
+    if (target.destination.provider !== "linear") {
+      return { ok: false, error: "Linear connection unavailable" };
     }
+    if (target.connection.status === "needs_reauth") {
+      return {
+        ok: false,
+        error: "Linear connection needs reconnection",
+        errorCode: "needs_reauth",
+      };
+    }
+    let usedCredentials = target.connection.credentials;
     try {
+      const access = await linearAccess(settings, store, target.connection);
+      usedCredentials = access.credentials;
       const created = await createLinearIssueComment({
         issueId: externalId,
         body: formatMarkdownComment(authorName, body, id),
-        token: () => linearAccessToken(settings, store, target.connection),
+        token: async () => access.token,
         apiUrl: settings.apiUrl,
       });
       return { ok: true, externalCommentId: created.id };
     } catch (err) {
+      if (err instanceof UnreadableCredentialsError) {
+        reportUnreadableToken(target.connection, err);
+        return { ok: false, error: "unreadable Linear credentials" };
+      }
+      if (err instanceof LinearApiError && err.status === 401) {
+        await store.setConnectionStatus(target.connection.id, "needs_reauth", { credentials: usedCredentials });
+        return { ok: false, error: err.message, errorCode: "needs_reauth" };
+      }
+      // A connection from before comment sync lacks `comments:create`, and
+      // reconnecting grants it. It can still file issues, so it stays active:
+      // marking it would stop the project's reports over a comment.
+      if (err instanceof LinearApiError && err.status === 403) {
+        return { ok: false, error: err.message, errorCode: "needs_reauth" };
+      }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   },
@@ -265,8 +309,11 @@ const jiraCommentSync: CommentSync = {
     const settings = deps.integrations.jira;
     const store = deps.store.integrations;
     const { destination, connection } = target;
-    if (!settings || !store || destination.provider !== "jira" || connection.status === "needs_reauth") {
+    if (!settings || !store || destination.provider !== "jira") {
       return { ok: false, error: "Jira connection unavailable" };
+    }
+    if (connection.status === "needs_reauth") {
+      return { ok: false, error: "Jira connection needs reconnection", errorCode: "needs_reauth" };
     }
     const ref = externalUrl ? parseJiraIssueUrl(externalUrl) : null;
     if (!ref) return { ok: false, error: "missing or invalid Jira issue URL" };
@@ -283,6 +330,7 @@ const jiraCommentSync: CommentSync = {
       if (!result.ok) {
         if (result.status === 401) {
           await store.setConnectionStatus(connection.id, "needs_reauth", { credentials: access.credentials });
+          return { ok: false, error: result.error, errorCode: "needs_reauth" };
         }
         return { ok: false, error: result.error };
       }
@@ -294,7 +342,7 @@ const jiraCommentSync: CommentSync = {
       }
       if (err instanceof JiraApiError && err.status === 401) {
         await store.setConnectionStatus(connection.id, "needs_reauth", { credentials: connection.credentials });
-        return { ok: false, error: err.message };
+        return { ok: false, error: err.message, errorCode: "needs_reauth" };
       }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -305,9 +353,12 @@ const jiraCommentSync: CommentSync = {
 const COMMENT_SYNCS: readonly CommentSync[] = [githubCommentSync, linearCommentSync, jiraCommentSync];
 
 /**
- * Dispatches a newly created Tellfix comment to every sent delivery of `sync.provider`
- * whose destination has `syncComments: true`, and records each created external comment ID
- * for deduplication. Never throws: failures are logged.
+ * Dispatches a Tellfix comment to every sent delivery of `sync.provider`
+ * whose destination has `syncComments: true`, persists per-destination sync
+ * state (`pending` -> `synced` or `failed`), and records each created external
+ * comment ID for deduplication. Skips destinations the comment is already on,
+ * and ones another push is posting it to.
+ * Never throws: failures are persisted and logged.
  */
 async function pushComment(
   deps: Deps,
@@ -315,6 +366,7 @@ async function pushComment(
   issue: IssueRecord,
   comment: IssueCommentRecord,
   authorName: string,
+  opts?: { destinationId?: string },
 ): Promise<void> {
   const integrations = deps.store.integrations;
   const collab = deps.store.collaboration;
@@ -322,7 +374,10 @@ async function pushComment(
   try {
     const sent = (await integrations.listDeliveries(issue.id)).filter(
       (d): d is DeliveryRecord & { destinationId: string } =>
-        d.provider === sync.provider && d.status === "sent" && d.destinationId !== null,
+        d.provider === sync.provider &&
+        d.status === "sent" &&
+        d.destinationId !== null &&
+        (opts?.destinationId === undefined || d.destinationId === opts.destinationId),
     );
     if (sent.length === 0) return;
     const targets = await integrations.deliveryTargets(issue.projectId, { includePaused: true });
@@ -330,18 +385,37 @@ async function pushComment(
       const target = syncingComments(sync.provider, targets, delivery.destinationId);
       if (!target) continue;
       await trackInFlightPush(pushKey(sync.provider, delivery.destinationId, issue.id), async () => {
-        const result = await sync.post(deps, target, delivery, { id: comment.id, body: comment.body, authorName });
+        const key = { commentId: comment.id, destinationId: delivery.destinationId };
+        const claimed = await collab.claimCommentSync({
+          ...key,
+          provider: sync.provider,
+          staleBefore: commentSyncStaleBefore(),
+        });
+        if (!claimed) return;
+        let result: Awaited<ReturnType<CommentSync["post"]>>;
+        try {
+          result = await sync.post(deps, target, delivery, { id: comment.id, body: comment.body, authorName });
+        } catch (err) {
+          result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
         if (!result.ok) {
           const where = delivery.externalUrl ?? delivery.externalId ?? delivery.id;
-          console.error(`[integrations] could not sync comment ${comment.id} to ${where}: ${result.error}`);
+          const sanitized = sanitizeSyncError(result.error);
+          console.error(`[integrations] could not sync comment ${comment.id} to ${where}: ${sanitized}`);
+          await collab.finishCommentSync({
+            ...key,
+            status: "failed",
+            error: sanitized,
+            errorCode: result.errorCode ?? null,
+          });
           return;
         }
         await collab.recordExternalCommentLink({
-          commentId: comment.id,
+          ...key,
           provider: sync.provider,
-          destinationId: delivery.destinationId,
           externalCommentId: result.externalCommentId,
         });
+        await collab.finishCommentSync({ ...key, status: "synced", error: null });
       });
     }
   } catch (err) {
@@ -363,6 +437,21 @@ export function pushCommentEverywhere(
   return Promise.all(
     COMMENT_SYNCS.filter((s) => s.provider !== except).map((s) => pushComment(deps, s, issue, comment, authorName)),
   );
+}
+
+/**
+ * Retries outbound comment sync for a public Tellfix comment across failed/unsynced
+ * comment-syncing destinations (or one specific `destinationId`). Already-synced
+ * destinations are skipped so trackers never receive duplicate comments.
+ */
+export function retryCommentSync(
+  deps: Deps,
+  issue: IssueRecord,
+  comment: IssueCommentRecord,
+  authorName: string,
+  opts?: { destinationId?: string },
+): Promise<unknown> {
+  return Promise.all(COMMENT_SYNCS.map((s) => pushComment(deps, s, issue, comment, authorName, opts)));
 }
 
 /**

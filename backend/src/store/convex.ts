@@ -12,12 +12,14 @@ import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
+  CommentSyncRecord,
   ConnectionRecord,
   DeliveryRecord,
   DestinationRecord,
   DeviceGrantRecord,
   IssueCommentRecord,
   IssueEventRecord,
+  FeatureCommentRecord,
   IssueExportRecord,
   FeatureRecord,
   FeatureRecipientRecord,
@@ -31,6 +33,7 @@ import type {
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
+  SavedViewRecord,
   FullStore,
   ShopifyShopRecord,
   SimilarityCandidate,
@@ -615,6 +618,24 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async hasExternalComment(provider, destinationId, externalCommentId) {
         return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
       },
+      async claimCommentSync({ staleBefore, ...input }) {
+        return convex.mutation(api.collaboration.claimCommentSync, { ...input, staleBefore: staleBefore.getTime() });
+      },
+      async finishCommentSync({ errorCode = null, ...input }) {
+        await convex.mutation(api.collaboration.finishCommentSync, { ...input, errorCode });
+      },
+      async listCommentSyncs(commentIds) {
+        const unique = [...new Set(commentIds)];
+        const out = new Map<string, CommentSyncRecord[]>();
+        if (unique.length === 0) return out;
+        const rows = await convex.query(api.collaboration.listCommentSyncs, { commentIds: unique });
+        for (const row of rows) {
+          const list = out.get(row.commentId) ?? [];
+          list.push({ ...row, updatedAt: new Date(row.updatedAt) });
+          out.set(row.commentId, list);
+        }
+        return out;
+      },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(
           await convex.mutation(api.collaboration.updateComment, { id, body, mentionedUserIds: [...mentionedUserIds] }),
@@ -633,6 +654,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async unresolvedThreadCounts(issueIds) {
         const rows = await convex.query(api.collaboration.unresolvedThreadCounts, { issueIds: [...issueIds] });
         return new Map(rows.map((r) => [r.issueId, r.count]));
+      },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        const rows = await convex.query(api.collaboration.listSavedViews, {
+          projectId,
+          userId,
+          ...(teamIds && { teamIds: [...teamIds] }),
+        });
+        return rows.map(toSavedView);
+      },
+      async getSavedView(id) {
+        return maybe(await convex.query(api.collaboration.getSavedView, { id }), toSavedView);
+      },
+      async countSavedViews(scope) {
+        return convex.query(api.collaboration.countSavedViews, scope);
+      },
+      async createSavedView(input) {
+        return toSavedView(await convex.mutation(api.collaboration.createSavedView, input));
+      },
+      async updateSavedView(id, patch) {
+        return maybe(await convex.mutation(api.collaboration.updateSavedView, { id, ...patch }), toSavedView);
+      },
+      async deleteSavedView(id) {
+        return convex.mutation(api.collaboration.deleteSavedView, { id });
       },
     },
 
@@ -663,6 +707,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           ...toFeature(row),
           requestCount: counts.get(row.id) ?? 0,
           voteCount: row.voteCount,
+          commentCount: row.commentCount,
           voted: row.voted,
         }));
       },
@@ -705,6 +750,28 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async attachMany(issueIds, featureId) {
         if (issueIds.length === 0) return;
         await convex.mutation(api.issues.setFeatureMany, { ids: [...issueIds], featureId });
+      },
+      async listComments(featureId) {
+        return (await convex.query(api.features.listComments, { featureId })).map(toFeatureComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.features.getComment, { id }), toFeatureComment);
+      },
+      async createComment(input) {
+        return toFeatureComment(
+          await convex.mutation(api.features.createComment, {
+            featureId: input.featureId,
+            projectId: input.projectId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            body: input.body,
+          }),
+        );
+      },
+      async deleteComment(id) {
+        return convex.mutation(api.features.deleteComment, { id });
       },
     },
 
@@ -1220,6 +1287,8 @@ function toProject(
       | "portalEnabled"
       | "portalSlug"
       | "portalShowDeclined"
+      | "portalAllowSubmissions"
+      | "portalAllowComments"
       | "installOkAt"
       | "installBlockedAt"
     >,
@@ -1241,6 +1310,8 @@ function toProject(
     portalEnabled?: boolean;
     portalSlug?: string | null;
     portalShowDeclined?: boolean;
+    portalAllowSubmissions?: boolean;
+    portalAllowComments?: boolean;
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -1252,6 +1323,7 @@ function toProject(
     key: toProjectKey(row.key),
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps ?? [],
+    widgetTargeting: row.widgetTargeting ?? null,
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",
@@ -1270,6 +1342,8 @@ function toProject(
     portalEnabled: row.portalEnabled ?? false,
     portalSlug: row.portalSlug ?? null,
     portalShowDeclined: row.portalShowDeclined ?? false,
+    portalAllowSubmissions: row.portalAllowSubmissions ?? false,
+    portalAllowComments: row.portalAllowComments ?? false,
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -1386,10 +1460,12 @@ function toFeature(
   row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
     isPublic?: boolean;
     voteCount?: number;
+    commentCount?: number;
   },
 ): FeatureRecord {
-  const { voteCount, ...rest } = row;
+  const { voteCount, commentCount, ...rest } = row;
   void voteCount;
+  void commentCount;
   return {
     ...rest,
     isPublic: rest.isPublic ?? false,
@@ -1407,6 +1483,14 @@ function toFeatureVote(
     ...row,
     shippedEmailSentAt: row.shippedEmailSentAt == null ? null : new Date(row.shippedEmailSentAt),
     createdAt: new Date(row.createdAt),
+  };
+}
+
+function toFeatureComment(row: Stamped<FeatureCommentRecord, "createdAt" | "updatedAt">): FeatureCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 
@@ -1528,6 +1612,17 @@ function toIssueShare(
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
+  };
+}
+
+function toSavedView(
+  row: Stamped<Omit<SavedViewRecord, "filters">, "createdAt" | "updatedAt"> & { filters: unknown },
+): SavedViewRecord {
+  return {
+    ...row,
+    filters: (row.filters ?? {}) as SavedViewRecord["filters"],
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

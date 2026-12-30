@@ -4,6 +4,8 @@ import type {
   AppInfo,
   BillingPeriod,
   CapturedMetadata,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
@@ -30,10 +32,13 @@ import type {
   ProjectKey,
   Region,
   ReportPlatform,
+  SavedViewFilters,
+  SavedViewVisibility,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
   WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -137,6 +142,9 @@ export interface ProjectRecord {
   /** Bundle IDs and package names whose reports ingest takes; empty allows
    *  any app. */
   allowedApps: string[];
+  /** Client-side widget visibility rules (URL paths, devices, user segments).
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug, for links to a report's Sentry ids.
    *  Null when unset. */
   sentryOrg: string | null;
@@ -178,6 +186,10 @@ export interface ProjectRecord {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. */
+  portalAllowComments: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -205,6 +217,7 @@ type NewProject = Omit<
   | "id"
   | "createdAt"
   | "allowedApps"
+  | "widgetTargeting"
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
@@ -223,12 +236,15 @@ type NewProject = Omit<
   | "portalEnabled"
   | "portalSlug"
   | "portalShowDeclined"
+  | "portalAllowSubmissions"
+  | "portalAllowComments"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
   | "installBlockedAt"
 > & {
   allowedApps?: string[];
+  widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   sendReceiptEmail?: boolean;
@@ -240,6 +256,8 @@ type NewProject = Omit<
   portalEnabled?: boolean;
   portalSlug?: string | null;
   portalShowDeclined?: boolean;
+  portalAllowSubmissions?: boolean;
+  portalAllowComments?: boolean;
 };
 
 export interface IssueRecord {
@@ -473,6 +491,19 @@ export interface FeatureVoteRecord {
 
 export type FeatureVoteAction = "toggle" | "vote" | "unvote";
 
+export interface FeatureCommentRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
+  parentCommentId: string | null;
+  body: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface ConnectionRecord {
   id: string;
   /** The Team whose projects can use it. */
@@ -662,6 +693,8 @@ interface ProjectStore {
       name?: string;
       allowedOrigins?: string[];
       allowedApps?: string[];
+      /** null clears all targeting rules. */
+      widgetTargeting?: WidgetTargeting | null;
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
@@ -683,6 +716,8 @@ interface ProjectStore {
       /** null clears it. */
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
@@ -950,13 +985,13 @@ export interface FeatureStore {
     since?: number,
   ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
   /** Public features for a project, newest first, with requestCount (of the
-   *  requests since `since`, as in `listForProject`), voteCount, and whether
-   *  `voterHash` currently has an active vote. */
+   *  requests since `since`, as in `listForProject`), voteCount, commentCount,
+   *  and whether `voterHash` currently has an active vote. */
   listPublicForProject(
     projectId: string,
     voterHash?: string | null,
     since?: number,
-  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; commentCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
   /** Number of public votes currently recorded for a feature. */
   countVotes(featureId: string): Promise<number>;
@@ -1005,6 +1040,20 @@ export interface FeatureStore {
    *  notices when at least one of the requests does, so the caller checks the
    *  requests first, as for `attach`. */
   attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
+  /** Public comments on a feature, oldest first. */
+  listComments(featureId: string): Promise<FeatureCommentRecord[]>;
+  getComment(id: string): Promise<FeatureCommentRecord | null>;
+  createComment(input: {
+    featureId: string;
+    projectId: string;
+    authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
+    parentCommentId: string | null;
+    body: string;
+  }): Promise<FeatureCommentRecord>;
+  /** Deletes a comment and any direct replies. Returns false if not found. */
+  deleteComment(id: string): Promise<boolean>;
 }
 
 interface ConnectionProjectRef {
@@ -1540,6 +1589,32 @@ export interface IssueCommentRecord {
   updatedAt: Date;
 }
 
+/** Per-destination outbound sync state for a public comment. */
+export interface CommentSyncRecord {
+  commentId: string;
+  destinationId: string;
+  provider: IntegrationProvider;
+  status: CommentSyncStatus;
+  error: string | null;
+  errorCode: CommentSyncErrorCode | null;
+  attempts: number;
+  updatedAt: Date;
+}
+
+/** A named personal or team saved report filter view. */
+export interface SavedViewRecord {
+  id: string;
+  projectId: string | null;
+  teamId: string | null;
+  createdBy: string;
+  name: string;
+  visibility: SavedViewVisibility;
+  pinned: boolean;
+  filters: SavedViewFilters;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** Normalized project tags, issue tag links, and one-level threaded comments
  *  with @mentions. */
 interface CollaborationStore {
@@ -1611,6 +1686,27 @@ interface CollaborationStore {
   }): Promise<boolean>;
   /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
   hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
+  /** Atomically takes the right to post a comment to a destination, marking it
+   *  `pending` and counting the attempt. False when it must not be posted:
+   *  already synced, already linked to a comment there (which marks it
+   *  `synced`), or `pending` since `staleBefore` or later, so another push has it. */
+  claimCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    provider: IntegrationProvider;
+    staleBefore: Date;
+  }): Promise<boolean>;
+  /** Records how a claimed sync ended. Does nothing when the comment or the
+   *  destination was deleted meanwhile. */
+  finishCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    status: Exclude<CommentSyncStatus, "pending">;
+    error: string | null;
+    errorCode?: CommentSyncErrorCode | null;
+  }): Promise<void>;
+  /** Batch-fetch outbound sync states for a list of comment IDs (no N+1). */
+  listCommentSyncs(commentIds: readonly string[]): Promise<Map<string, CommentSyncRecord[]>>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */
@@ -1619,6 +1715,36 @@ interface CollaborationStore {
   setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
   /** Batch-fetch count of unresolved root threads for a list of issues. */
   unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+
+  /** Lists saved views visible to `userId` in a project scope or All-projects scope (`projectId: null`). */
+  listSavedViews(scope: {
+    projectId: string | null;
+    userId: string;
+    teamIds?: readonly string[];
+  }): Promise<SavedViewRecord[]>;
+  getSavedView(id: string): Promise<SavedViewRecord | null>;
+  /** Counts saved views in a scope for enforcing the per-scope cap. */
+  countSavedViews(scope: { projectId: string | null; userId: string; teamId: string | null }): Promise<number>;
+  createSavedView(input: {
+    projectId: string | null;
+    teamId: string | null;
+    createdBy: string;
+    name: string;
+    visibility: SavedViewVisibility;
+    pinned: boolean;
+    filters: SavedViewFilters;
+  }): Promise<SavedViewRecord>;
+  updateSavedView(
+    id: string,
+    patch: {
+      name?: string;
+      visibility?: SavedViewVisibility;
+      teamId?: string | null;
+      pinned?: boolean;
+      filters?: SavedViewFilters;
+    },
+  ): Promise<SavedViewRecord | null>;
+  deleteSavedView(id: string): Promise<boolean>;
 }
 
 /** The parts a store may leave out. Each is all or nothing, and the backend

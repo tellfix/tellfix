@@ -11,7 +11,7 @@ import {
   strip,
 } from "./lib/server.ts";
 import { emptyUsageIndex } from "./lib/usageBuckets.ts";
-import { emailCaptureMode, nullable, widgetLauncherStyle } from "./validators.ts";
+import { emailCaptureMode, nullable, widgetLauncherStyle, widgetTargeting } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -38,6 +38,7 @@ export const create = serverMutation({
     key: v.string(),
     allowedOrigins: v.array(v.string()),
     allowedApps: v.optional(v.array(v.string())),
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     sendReceiptEmail: v.optional(v.boolean()),
@@ -49,11 +50,14 @@ export const create = serverMutation({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
     {
       allowedApps,
+      widgetTargeting: targeting,
       emailCapture,
       nameCapture,
       sendReceiptEmail,
@@ -65,6 +69,8 @@ export const create = serverMutation({
       portalEnabled,
       portalSlug,
       portalShowDeclined,
+      portalAllowSubmissions,
+      portalAllowComments,
       ...input
     },
   ) => {
@@ -84,6 +90,7 @@ export const create = serverMutation({
     const record = {
       ...input,
       allowedApps: allowedApps ?? [],
+      widgetTargeting: targeting ?? null,
       emailCapture: emailCapture ?? ("off" as const),
       nameCapture: nameCapture ?? false,
       sendReceiptEmail: sendReceiptEmail ?? false,
@@ -95,6 +102,8 @@ export const create = serverMutation({
       portalEnabled: portalEnabled ?? false,
       portalSlug: normalizedSlug,
       portalShowDeclined: portalShowDeclined ?? false,
+      portalAllowSubmissions: portalAllowSubmissions ?? false,
+      portalAllowComments: portalAllowComments ?? false,
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
@@ -147,6 +156,7 @@ export const update = serverMutation({
     name: v.optional(v.string()),
     allowedOrigins: v.optional(v.array(v.string())),
     allowedApps: v.optional(v.array(v.string())),
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
     widgetBrand: v.optional(nullable(v.string())),
@@ -165,6 +175,8 @@ export const update = serverMutation({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -173,6 +185,7 @@ export const update = serverMutation({
       name,
       allowedOrigins,
       allowedApps,
+      widgetTargeting: targeting,
       sentryOrg,
       aiKey,
       widgetBrand,
@@ -191,6 +204,8 @@ export const update = serverMutation({
       portalEnabled,
       portalSlug,
       portalShowDeclined,
+      portalAllowSubmissions,
+      portalAllowComments,
     },
   ) => {
     const row = await ctx.db
@@ -212,6 +227,7 @@ export const update = serverMutation({
       ...(name !== undefined && { name }),
       ...(allowedOrigins !== undefined && { allowedOrigins }),
       ...(allowedApps !== undefined && { allowedApps }),
+      ...(targeting !== undefined && { widgetTargeting: targeting }),
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
       ...(widgetBrand !== undefined && { widgetBrand }),
@@ -230,6 +246,8 @@ export const update = serverMutation({
       ...(portalEnabled !== undefined && { portalEnabled }),
       ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
       ...(portalShowDeclined !== undefined && { portalShowDeclined }),
+      ...(portalAllowSubmissions !== undefined && { portalAllowSubmissions }),
+      ...(portalAllowComments !== undefined && { portalAllowComments }),
     });
     const updated = await ctx.db.get("projects", row._id);
     return updated && strip(updated);
@@ -381,6 +399,16 @@ export const remove = serverMutation({
           if (budget.exhausted()) return { done: false };
         }
 
+        budget.query();
+        for await (const sync of ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))) {
+          budget.read(sync);
+          await ctx.db.delete("issueCommentSyncs", sync._id);
+          budget.write();
+          if (budget.exhausted()) return { done: false };
+        }
+
         await ctx.db.delete("issueComments", comment._id);
         budget.write();
         if (budget.exhausted()) return { done: false };
@@ -418,9 +446,25 @@ export const remove = serverMutation({
     }
 
     budget.query();
+    for await (const view of ctx.db.query("savedViews").withIndex("by_project_creator", (q) => q.eq("projectId", id))) {
+      budget.read(view);
+      await ctx.db.delete("savedViews", view._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
     for await (const vote of ctx.db.query("featureVotes").withIndex("by_project", (q) => q.eq("projectId", id))) {
       budget.read(vote);
       await ctx.db.delete("featureVotes", vote._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
+    for await (const comment of ctx.db.query("featureComments").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(comment);
+      await ctx.db.delete("featureComments", comment._id);
       budget.write();
       if (budget.exhausted()) return { done: false };
     }
