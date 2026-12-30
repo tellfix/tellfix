@@ -52,6 +52,8 @@ function makeProject(id = "p1", name = "Acme App"): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
   };
@@ -803,12 +805,12 @@ describe("Reports", () => {
     expect(rows[1]?.textContent).not.toContain("similar");
   });
 
-  it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
+  it("guards hover-only checkbox hiding with @media (hover: hover) and (pointer: fine) and reserves mobile bulk bar padding", async () => {
     const { host } = await mountReports([makeIssue(0)]);
     const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox).not.toBeNull();
     const classes = checkbox?.className.split(/\s+/) ?? [];
-    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).toContain("[@media(hover:hover)_and_(pointer:fine)]:opacity-0");
     expect(classes).not.toContain("opacity-0");
 
     const listWrapper = host.querySelector("ul")?.parentElement;
@@ -906,6 +908,8 @@ describe("Reports", () => {
       if (projectId === "p1") return { issues: [], next: null, total: 0 };
       throw new Error("503 Service Unavailable");
     });
+    // Unmocked, this is a real request, and the export button waits for it to fail.
+    vi.spyOn(api, "issueCounts").mockRejectedValue(new Error("503 Service Unavailable"));
 
     const outletCtx: ProjectOutletContext = {
       project: null,
@@ -947,6 +951,12 @@ describe("Reports", () => {
     );
     expect(host.textContent).not.toContain("Inbox zero");
     expect(host.textContent).not.toContain("No reports yet");
+
+    // What the failed project holds isn't known, so it can still be exported, uncounted.
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export listed"));
+    expect(exportBtn?.textContent).toBe("Export listed");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(exportBtn?.hasAttribute("title")).toBe(false);
   });
 
   it("shows a full-view LoadError with Try again when every project fails", async () => {
@@ -1951,7 +1961,9 @@ describe("Reports", () => {
       "/projects/p1?tab=open&priority=urgent&sort=priority",
     );
 
-    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export filtered (1)"),
+    );
     expect(toolbarExport).toBeDefined();
 
     await act(async () => {
@@ -1984,7 +1996,7 @@ describe("Reports", () => {
 
     const bulkBar = host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
     const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
-      b.textContent?.includes("Export CSV"),
+      b.textContent?.includes("Export 1 selected"),
     );
     expect(bulkExport).toBeDefined();
 
@@ -1995,6 +2007,116 @@ describe("Reports", () => {
 
     expect(exportSpy).toHaveBeenCalledWith("p1", { ids: ["i1"] });
     expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+  });
+
+  it("gates empty filtered views, isolates loading states between header and BulkBar, and skips empty backend exports", async () => {
+    const issues = [
+      makeIssue(0, { id: "i1", status: "open", priority: "urgent", text: "Checkout broken" }),
+      makeIssue(1, { id: "i2", status: "open", priority: "low", text: "Footer typo" }),
+    ];
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv");
+
+    // 1. Empty filtered view disables the header export button and blocks download
+    const emptyFiltered = await mountReports(
+      issues,
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&priority=high",
+    );
+    const disabledExport = [...emptyFiltered.host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export filtered"),
+    );
+    expect(disabledExport).toBeDefined();
+    expect(disabledExport?.getAttribute("aria-disabled")).toBe("true");
+    expect(disabledExport?.getAttribute("title")).toBe("No matching reports to export");
+
+    await act(async () => {
+      disabledExport?.click();
+      await Promise.resolve();
+    });
+    expect(exportSpy).not.toHaveBeenCalled();
+    expect(downloadSpy).not.toHaveBeenCalled();
+
+    // 2. Unfiltered view shows Export listed (N) and clicking BulkBar export only switches BulkBar to Exporting…
+    let resolveExport!: (value: { blob: Blob; filename: string } | null) => void;
+    exportSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+
+    const listed = await mountReports(issues, makeProject("p1", "Acme App"), "/projects/p1?tab=open");
+    const headerExport = [...listed.host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export listed (2)"),
+    );
+    expect(headerExport).toBeDefined();
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("false");
+
+    const checkbox = listed.host.querySelector<HTMLInputElement>('li[data-issue="i1"] input[type="checkbox"]');
+    await act(async () => {
+      checkbox?.click();
+      await Promise.resolve();
+    });
+
+    const bulkBar = listed.host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
+    const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("Export 1 selected"),
+    );
+    expect(bulkExport).toBeDefined();
+
+    await act(async () => {
+      bulkExport?.click();
+      await Promise.resolve();
+    });
+
+    // Only BulkBar shows Exporting…; header keeps its label and blocks concurrent clicks
+    expect(bulkExport?.textContent).toContain("Exporting…");
+    expect(headerExport?.textContent).toContain("Export listed (2)");
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      headerExport?.click();
+      await Promise.resolve();
+    });
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+
+    // Backend returning null (204 No Content) skips file download
+    await act(async () => {
+      resolveExport(null);
+      await Promise.resolve();
+    });
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(bulkExport?.textContent).toContain("Export 1 selected");
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("doesn't say nothing matches while the list is still being read", async () => {
+    const { host, listPageSpy, navigate } = await mountReports(
+      [makeIssue(0, { id: "i1", status: "open" })],
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open",
+    );
+    listPageSpy.mockReturnValue(new Promise(() => {}));
+    await navigate("/projects/p1?tab=done");
+
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export listed"));
+    expect(exportBtn?.textContent).toBe("Export listed");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(exportBtn?.hasAttribute("title")).toBe(false);
+  });
+
+  it("calls the export filtered only when something is left out, not when it is only sorted", async () => {
+    const { host, navigate } = await mountReports(
+      [makeIssue(0, { id: "i1", status: "open", priority: "urgent" })],
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&sort=priority",
+    );
+    const label = () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Export"))?.textContent;
+    expect(label()).toBe("Export listed (1)");
+    await navigate("/projects/p1?tab=open&sort=priority&priority=urgent");
+    expect(label()).toBe("Export filtered (1)");
   });
 
   it("merges exports across visible projects in the all-projects view and toasts on failure", async () => {
@@ -2017,7 +2139,9 @@ describe("Reports", () => {
     const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
 
     const { host } = await mountReports(issues, null, "/projects/all?tab=open");
-    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export listed (2)"),
+    );
     expect(toolbarExport).toBeDefined();
 
     await act(async () => {
@@ -2196,7 +2320,9 @@ describe("Reports", () => {
       "p1",
       expect.objectContaining({ assigneeId: "u1", tagId: "tag1", unresolved: true }),
     );
-  });
+    // Slow: 250 rows drawn four times, about 3s alone and over the default 5s
+    // on a busy machine. Cut off, it breaks the tests after it.
+  }, 30_000);
 
   it("sends exactly 1 request per visible project in all-projects view with sort=priority on a multi-page dataset", async () => {
     const p1Issues = Array.from({ length: 150 }, (_, i) =>
@@ -2405,6 +2531,51 @@ describe("Reports", () => {
       (a) => a.textContent?.trim() === "Invite teammates",
     );
     expect(memberInviteLink).toBeUndefined();
+  });
+
+  it("opens MergeReportDialog on bulk Close as Duplicate and merges ticked reports into the chosen target", async () => {
+    const a = makeIssue(1, { id: "dup_a", status: "new", text: "Coupon breaks checkout" });
+    const b = makeIssue(2, { id: "dup_b", status: "new", text: "Coupon submit freezes" });
+    const canonical = makeIssue(3, { id: "canon_1", status: "open", text: "Checkout button disabled after coupon" });
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockImplementation(async (ids, patch) =>
+        [a, b]
+          .filter((i) => ids.includes(i.id))
+          .map((i) => ({ ...i, status: "closed", closeReason: "duplicate", ...patch }) as Issue),
+      );
+
+    const { host } = await mountReports([a, b, canonical], makeProject(), "/projects/p1?tab=inbox");
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue="dup_a"] input[type="checkbox"]')?.click());
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue="dup_b"] input[type="checkbox"]')?.click());
+
+    await pick(host, "Set status", "Duplicate");
+    expect(triageSpy).not.toHaveBeenCalled();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    // Selected source IDs are excluded from selectable targets
+    expect(dialog?.textContent).not.toContain("Coupon breaks checkout");
+    expect(dialog?.textContent).not.toContain("Coupon submit freezes");
+
+    const canonicalRow = [...(dialog?.querySelectorAll<HTMLButtonElement>("ul button") ?? [])].find((btn) =>
+      btn.textContent?.includes("Checkout button disabled after coupon"),
+    );
+    expect(canonicalRow).toBeDefined();
+    act(() => canonicalRow?.click());
+
+    const mergeBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (btn) => btn.textContent === "Merge 2 reports",
+    );
+    expect(mergeBtn).toBeDefined();
+    await act(async () => {
+      mergeBtn?.click();
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(triageSpy).toHaveBeenCalledWith(["dup_a", "dup_b"], { duplicateOf: "canon_1" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
   const makeDeferred = <T,>() => {

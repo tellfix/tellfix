@@ -22,12 +22,13 @@ export function AppsEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function save(next: string[]) {
+  async function save(next: string[], onSuccess?: () => void) {
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateProject(projectId, { allowedApps: next });
       onChange(updated.allowedApps);
+      onSuccess?.();
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
@@ -36,13 +37,18 @@ export function AppsEditor({
   }
 
   function add() {
+    if (saving) return;
+    setError(null);
     const id = normalizeAppId(input);
     if (!id) {
       setError("Enter a bundle ID or package name like com.acme.app");
       return;
     }
-    setInput("");
-    if (!apps.includes(id)) void save([...apps, id]);
+    if (apps.includes(id)) {
+      setInput("");
+      return;
+    }
+    void save([...apps, id], () => setInput(""));
   }
 
   return (
@@ -93,12 +99,12 @@ export function AppsEditor({
             autoCapitalize="off"
             spellCheck={false}
             disabled={saving}
-            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-56 sm:flex-none"
+            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted sm:w-56 sm:flex-none"
           />
           <button
             type="submit"
             disabled={saving || !input.trim()}
-            className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
           >
             <Plus className="h-3.5 w-3.5" /> Add
           </button>

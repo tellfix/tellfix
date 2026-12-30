@@ -31,6 +31,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 type ShortcutDestinationRecord = Extract<ProjectDestination, { provider: "shortcut" }>;
 
@@ -64,8 +65,8 @@ export function ShortcutDestination({
       reauthMessage={(label) =>
         `Shortcut rejected the token for ${label}: it was revoked, or its member left the workspace. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
       }
-      renderTokenForm={({ connection, onConnected }) => (
-        <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} />
+      renderTokenForm={({ connection, onConnected, onBusyChange }) => (
+        <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} onBusyChange={onBusyChange} />
       )}
       renderSettings={(props) => (
         <StorySettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
@@ -78,11 +79,14 @@ function TokenForm({
   teamId,
   replaces,
   onConnected,
+  onBusyChange,
 }: {
   teamId: string;
   /** The connection a new token is for, when there is one. */
   replaces: string | undefined;
   onConnected: () => void;
+  /** Told while a token is being checked, so the card can hold its Cancel. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const reconnecting = replaces !== undefined;
   const [token, setToken] = useState("");
@@ -92,6 +96,7 @@ function TokenForm({
   async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await api.connectShortcut(teamId, token, replaces);
@@ -100,6 +105,7 @@ function TokenForm({
       if (isAuthRedirect(err)) return;
       setError((err as Error).message);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -127,7 +133,7 @@ function TokenForm({
           {busy ? "Checking…" : reconnecting ? "Reconnect" : "Connect"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -219,7 +225,7 @@ function StorySettings({
     });
   }
 
-  if (workflows.error) return <p className="text-xs text-error">{workflows.error}</p>;
+  if (workflows.error) return <StatusBanner className="text-xs">{workflows.error}</StatusBanner>;
   if (!workflows.data) return <Loading />;
   if (workflows.data.length === 0) {
     return <p className="text-sm text-muted">This workspace has no workflows. Add one in Shortcut, then come back.</p>;
@@ -355,7 +361,7 @@ function StorySettings({
 /** How Shortcut tells Tellfix a story moved: the webhook Tellfix added, or
  *  the one a workspace admin has to add by hand. */
 function WebhookNote({ setup, error }: { setup: ShortcutWebhookSetup | null; error: string | null }) {
-  if (error) return <p className="mt-2 text-xs text-error">{error}</p>;
+  if (error) return <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>;
   if (!setup) return null;
   if (setup.registered) {
     return (

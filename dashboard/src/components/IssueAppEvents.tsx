@@ -23,7 +23,7 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>Steps{steps.length > 0 && ` · ${steps.length}`}</Eyebrow>
+        <Eyebrow as="h2">Steps{steps.length > 0 && ` · ${steps.length}`}</Eyebrow>
         {steps.length > 0 && <CopyButton text={text} />}
       </div>
       {loaded.state === "loading" && <p className="px-1 text-xs text-muted">Loading the steps…</p>}
@@ -65,7 +65,9 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow className="text-error">{kind}</Eyebrow>
+        <Eyebrow as="h2" className="text-error">
+          {kind}
+        </Eyebrow>
         <span className="text-xs text-muted">{agoText(crash.at)} before the report</span>
       </div>
       <div className="space-y-3 rounded-xl bg-error p-4">
@@ -103,23 +105,36 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
   );
 }
 
+const EMPTY_EVENTS: readonly unknown[] = [];
+
 /** An app's screen recording, with each tap marked where and when it was. */
 export function VideoWithTaps({
   url,
-  events,
+  events = EMPTY_EVENTS,
   viewport,
 }: {
   url: string;
-  events: readonly unknown[];
+  events?: readonly unknown[];
   viewport: CapturedMetadata["viewport"];
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const taps = useMemo(() => tapsIn(events), [events]);
   const [clock, setClock] = useState({ time: 0, duration: Number.NaN });
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl === url;
+  const hasEvents = events.length > 0;
+  const hold =
+    !failed &&
+    Number.isFinite(viewport.width) &&
+    Number.isFinite(viewport.height) &&
+    viewport.width > 0 &&
+    viewport.height > 0
+      ? viewport
+      : undefined;
 
   useEffect(() => {
     const el = video.current;
-    if (!el) return;
+    if (!el || !hasEvents) return;
     let frame = 0;
     const tick = () => {
       setClock({ time: el.currentTime, duration: el.duration });
@@ -139,13 +154,21 @@ export function VideoWithTaps({
       el.removeEventListener("seeked", start);
       el.removeEventListener("loadedmetadata", start);
     };
-  }, [url]);
+  }, [url, hasEvents]);
 
   const screen = screenAt(events, clock.duration, clock.time);
   const marks = tapMarks(taps, clock.duration, clock.time, viewport);
   return (
     <div className="relative">
-      <video ref={video} controls src={url} className="w-full rounded-xl" />
+      <video
+        ref={video}
+        controls
+        src={url}
+        width={hold?.width}
+        height={hold?.height}
+        onError={() => setFailedUrl(url)}
+        className="block h-auto w-full rounded-xl bg-elevated"
+      />
       {screen && (
         // truncate-ok: it lies over the video and lets the pointer through, so a title would never show
         <span className="pointer-events-none absolute top-2 left-2 max-w-[90%] truncate rounded bg-elevated px-2 py-1 text-sm text-emphasis shadow">

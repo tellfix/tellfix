@@ -115,6 +115,12 @@ export function fakeSlack(
       posted += 1;
       return { ok: true, channel: found.id, ts: `1764547200.00010${posted}` };
     }
+    if (method === "chat.update") {
+      const found = CHANNELS.find((c) => c.id === body.channel);
+      if (!found) return { ok: false, error: "channel_not_found" };
+      if (!body.ts) return { ok: false, error: "message_not_found" };
+      return { ok: true, channel: found.id, ts: String(body.ts) };
+    }
     if (method === "chat.getPermalink") {
       if (opts.noPermalink) return { ok: false, error: "message_not_found" };
       const ts = String(body.message_ts).replace(".", "");
@@ -125,10 +131,28 @@ export function fakeSlack(
 
   return {
     calls,
-    /** Each message posted: where, its fallback text and its blocks. */
+    /** Each top-level message posted (excluding thread replies): where, its fallback text and its blocks. */
     messages: () =>
       calls
-        .filter((c) => c.method === "chat.postMessage")
+        .filter((c) => c.method === "chat.postMessage" && !c.body.thread_ts)
         .map((c) => c.body as { channel: string; text: string; blocks: Array<Record<string, unknown>> }),
+    /** Each threaded reply posted via `chat.postMessage` with `thread_ts`. */
+    threadReplies: () =>
+      calls
+        .filter((c) => c.method === "chat.postMessage" && Boolean(c.body.thread_ts))
+        .map(
+          (c) =>
+            c.body as {
+              channel: string;
+              thread_ts: string;
+              text: string;
+              blocks: Array<Record<string, unknown>>;
+            },
+        ),
+    /** Each message updated in place via `chat.update`. */
+    updates: () =>
+      calls
+        .filter((c) => c.method === "chat.update")
+        .map((c) => c.body as { channel: string; ts: string; text: string; blocks: Array<Record<string, unknown>> }),
   };
 }

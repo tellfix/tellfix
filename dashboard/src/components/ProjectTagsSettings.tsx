@@ -1,13 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 import type { ProjectTag } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { StatusBanner } from "./ui/status-banner";
+
+/** Whether an IME is still composing: Safari says so by key code only. */
+function isComposing(e: React.KeyboardEvent): boolean {
+  return e.nativeEvent.isComposing || e.keyCode === 229;
+}
 
 /** Project-level governed tags catalog editor for Settings. Only team owners
  *  and admins may change it (the backend refuses anyone else); members see
@@ -20,10 +26,34 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"create" | "edit" | null>(null);
+  const busy = pending !== null;
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const createErrorId = useId();
+  const editErrorId = useId();
+  const editNameRef = useRef<HTMLInputElement>(null);
+  const editFormRef = useRef<HTMLFormElement>(null);
+  const renameButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const returnFocusTagIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (editingId === null) return;
+    const input = editNameRef.current;
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }, [editingId]);
+
+  useEffect(() => {
+    if (busy || !returnFocusTagIdRef.current) return;
+    const tagId = returnFocusTagIdRef.current;
+    returnFocusTagIdRef.current = null;
+    // Still editing after a save that failed: back to the name, to correct it.
+    if (editingId === null) renameButtonRefs.current.get(tagId)?.focus();
+    else editNameRef.current?.focus();
+  }, [editingId, busy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,8 +77,8 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || busy) return;
-    setBusy(true);
-    setError(null);
+    setPending("create");
+    setCreateError(null);
     try {
       const created = await api.createProjectTag(projectId, {
         name: trimmed,
@@ -60,17 +90,32 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
       setName("");
       setDescription("");
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setCreateError((err as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
+    }
+  }
+
+  function cancelEdit(tagId: string) {
+    if (busy) return;
+    returnFocusTagIdRef.current = tagId;
+    setEditingId(null);
+    setEditError(null);
+  }
+
+  function handleEditKeyDown(e: React.KeyboardEvent, tagId: string) {
+    if (isComposing(e)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      cancelEdit(tagId);
     }
   }
 
   async function saveEdit(tagId: string) {
     const trimmed = editName.trim();
     if (!trimmed || busy) return;
-    setBusy(true);
-    setError(null);
+    setPending("edit");
+    setEditError(null);
     try {
       const updated = await api.updateProjectTag(projectId, tagId, {
         name: trimmed,
@@ -81,9 +126,13 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
       );
       setEditingId(null);
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setEditError((err as Error).message);
     } finally {
-      setBusy(false);
+      // Disabling the form while it saves drops focus to the body. Put it back,
+      // unless the person has moved on to something else meanwhile.
+      const stayed = document.activeElement === document.body || editFormRef.current?.contains(document.activeElement);
+      returnFocusTagIdRef.current = stayed ? tagId : null;
+      setPending(null);
     }
   }
 
@@ -96,7 +145,8 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
       busyLabel: "Deleting…",
       tone: "destructive",
       onConfirm: async () => {
-        setError(null);
+        setCreateError(null);
+        setEditError(null);
         await api.deleteProjectTag(projectId, tag.id);
         setTags((prev) => (prev ?? []).filter((t) => t.id !== tag.id));
         if (editingId === tag.id) setEditingId(null);
@@ -107,30 +157,61 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   return (
     <div className="rounded-xl bg-elevated p-4 space-y-4">
       {canManage && (
-        <form onSubmit={(e) => void addTag(e)} className="flex flex-wrap items-center gap-2">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Tag name (e.g. Checkout, iOS)"
-            aria-label="New tag name"
-            disabled={busy}
-            className="min-w-44 flex-1"
-          />
-          <Input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Optional description"
-            aria-label="New tag description"
-            disabled={busy}
-            className="min-w-44 flex-1"
-          />
-          <Button type="submit" size="sm" disabled={busy || !name.trim()}>
-            <Plus className="size-3.5" /> Add tag
-          </Button>
-        </form>
+        <div>
+          <form onSubmit={(e) => void addTag(e)} className="flex flex-wrap items-end gap-2">
+            <FormField
+              label="Tag name"
+              labelClassName="mb-1 text-xs text-muted"
+              invalid={Boolean(createError)}
+              describedBy={createError ? createErrorId : undefined}
+              className="min-w-44 flex-1"
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setCreateError(null);
+                  }}
+                  placeholder="e.g. Checkout, iOS"
+                  aria-label="New tag name"
+                  disabled={busy}
+                />
+              )}
+            </FormField>
+            <FormField
+              label="Description (optional)"
+              labelClassName="mb-1 text-xs text-muted"
+              invalid={Boolean(createError)}
+              describedBy={createError ? createErrorId : undefined}
+              className="min-w-44 flex-1"
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  value={description}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setCreateError(null);
+                  }}
+                  placeholder="Optional description"
+                  aria-label="New tag description"
+                  disabled={busy}
+                />
+              )}
+            </FormField>
+            <Button type="submit" size="sm" disabled={busy || !name.trim()} className="h-10">
+              <Plus className="size-3.5" /> Add tag
+            </Button>
+          </form>
+          {createError && (
+            <StatusBanner id={createErrorId} className="mt-2 text-xs">
+              {createError}
+            </StatusBanner>
+          )}
+        </div>
       )}
-
-      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
 
       {tags === null ? (
         loadError ? (
@@ -157,39 +238,78 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
           {tags.map((tag) => (
             <li key={tag.id} className="rounded-lg bg-background px-3 py-2.5">
               {editingId === tag.id ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    aria-label="Edit tag name"
-                    disabled={busy}
-                    className="min-w-36 flex-1"
-                  />
-                  <Input
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    placeholder="Description"
-                    aria-label="Edit tag description"
-                    disabled={busy}
-                    className="min-w-36 flex-1"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={busy || !editName.trim()}
-                    onClick={() => void saveEdit(tag.id)}
+                <div className="space-y-2">
+                  <form
+                    ref={editFormRef}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveEdit(tag.id);
+                    }}
+                    onKeyDown={(e) => handleEditKeyDown(e, tag.id)}
+                    className="flex flex-wrap items-end gap-2"
                   >
-                    <Check className="size-3.5" /> Save
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label="Cancel editing tag"
-                    onClick={() => setEditingId(null)}
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </Button>
+                    <FormField
+                      label="Tag name"
+                      labelClassName="mb-1 text-xs text-muted"
+                      invalid={Boolean(editError)}
+                      describedBy={editError ? editErrorId : undefined}
+                      className="min-w-36 flex-1"
+                    >
+                      {(control) => (
+                        <Input
+                          {...control}
+                          ref={editNameRef}
+                          value={editName}
+                          onChange={(e) => {
+                            setEditName(e.target.value);
+                            setEditError(null);
+                          }}
+                          aria-label="Edit tag name"
+                          disabled={busy}
+                        />
+                      )}
+                    </FormField>
+                    <FormField
+                      label="Description (optional)"
+                      labelClassName="mb-1 text-xs text-muted"
+                      invalid={Boolean(editError)}
+                      describedBy={editError ? editErrorId : undefined}
+                      className="min-w-36 flex-1"
+                    >
+                      {(control) => (
+                        <Input
+                          {...control}
+                          value={editDescription}
+                          onChange={(e) => {
+                            setEditDescription(e.target.value);
+                            setEditError(null);
+                          }}
+                          placeholder="Description"
+                          aria-label="Edit tag description"
+                          disabled={busy}
+                        />
+                      )}
+                    </FormField>
+                    <Button type="submit" size="sm" disabled={busy || !editName.trim()} className="h-10">
+                      <Check className="size-3.5" /> {pending === "edit" ? "Saving…" : "Save"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label="Cancel editing tag"
+                      disabled={busy}
+                      onClick={() => cancelEdit(tag.id)}
+                      className="h-10"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </form>
+                  {editError && (
+                    <StatusBanner id={editErrorId} className="text-xs">
+                      {editError}
+                    </StatusBanner>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3">
@@ -210,15 +330,20 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                   {canManage && (
                     <div className="flex shrink-0 items-center gap-1">
                       <button
+                        ref={(el) => {
+                          if (el) renameButtonRefs.current.set(tag.id, el);
+                          else renameButtonRefs.current.delete(tag.id);
+                        }}
                         type="button"
                         disabled={busy}
                         onClick={() => {
                           setEditingId(tag.id);
                           setEditName(tag.name);
                           setEditDescription(tag.description ?? "");
+                          setEditError(null);
                         }}
                         aria-label={`Rename tag ${tag.name}`}
-                        className="rounded-md p-1.5 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                        className="rounded-md p-1.5 text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                       >
                         <Pencil className="size-3.5" />
                       </button>
@@ -227,7 +352,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                         disabled={busy}
                         onClick={() => requestDeleteTag(tag)}
                         aria-label={`Delete tag ${tag.name}`}
-                        className="rounded-md p-1.5 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                        className="rounded-md p-1.5 text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
