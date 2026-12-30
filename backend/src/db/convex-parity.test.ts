@@ -5,6 +5,8 @@ import type {
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   ConnectionAuth,
   ConnectionStatus,
   FeatureStatus,
@@ -47,6 +49,8 @@ import {
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   featureStatus,
@@ -282,11 +286,12 @@ const POSTGRES_ONLY: Record<string, string> = {
 /** Convex fields with no Postgres column, and why. */
 const CONVEX_ONLY: Record<string, string[]> = {
   // ownerId: rows from before Teams, which migrations:teams moves over.
-  // The counts: Convex keeps them up to date rather than counting issues.
-  projects: ["ownerId", "issueCount", "featureRequestCount", "issueIndex"],
+  // The counts & indexes: Convex keeps them up to date rather than scanning issues.
+  projects: ["ownerId", "issueCount", "featureRequestCount", "issueIndex", "usageIndex"],
   // Kept up to date by features.toggleVote and features.merge so listing and
   // counting votes never scans featureVotes; Postgres aggregates with COUNT.
-  features: ["voteCount"],
+  // commentCount is the same for featureComments.
+  features: ["voteCount", "commentCount"],
   connections: ["ownerId"],
   // The issue's project, for an index of a project's open threads (the
   // unresolved filter in convex/issues.ts); Postgres joins issues instead.
@@ -300,8 +305,8 @@ const CONVEX_GROUPED: Record<string, Record<string, string[]>> = {
   destinations: { autoPaused: ["autoPausedAt", "autoPausedFailures", "autoPausedError"] },
 };
 
-/** Convex tables with no Postgres table: file storage's key map and the substring index. */
-const CONVEX_ONLY_TABLES = ["files", "issueSearch"];
+/** Convex tables with no Postgres table: file storage's key map, the substring index, and daily usage buckets. */
+const CONVEX_ONLY_TABLES = ["files", "issueSearch", "usageBuckets"];
 
 const convexTables = (schema as unknown as { tables: Record<string, { validator: GenericValidator }> }).tables;
 
@@ -401,5 +406,7 @@ const sameTypes: Array<true> = [
   true satisfies Same<Infer<typeof provider>, IntegrationProvider>,
   true satisfies Same<Infer<typeof connectionAuth>, ConnectionAuth>,
   true satisfies Same<Infer<typeof connectionStatus>, ConnectionStatus>,
+  true satisfies Same<Infer<typeof commentSyncStatus>, CommentSyncStatus>,
+  true satisfies Same<Infer<typeof commentSyncErrorCode>, CommentSyncErrorCode>,
 ];
 void sameTypes;

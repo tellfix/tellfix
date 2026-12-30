@@ -19,6 +19,7 @@ import {
   type SlowInteractionRow,
 } from "../lib/trail";
 import { cn } from "../lib/utils";
+import { EmptyFilteredState } from "./EmptyFilteredState";
 import { Eyebrow } from "./Eyebrow";
 import { ScrollRegion } from "./ScrollRegion";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
@@ -288,7 +289,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
     if (errors.length === 0) return null;
     return (
       <div className="mt-6">
-        <Eyebrow className="block px-1 pb-2 text-error">
+        <Eyebrow as="h2" className="block px-1 pb-2 text-error">
           {logsLabel(metadata)} · {errors.length}
         </Eyebrow>
         <ul className="space-y-2 rounded-lg bg-error p-3">
@@ -329,7 +330,14 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
 
   const trailList =
     visible.length === 0 ? (
-      <p className="px-1 py-2 text-xs text-muted">No matching events</p>
+      <EmptyFilteredState
+        variant="compact"
+        message="No matching events"
+        onReset={() => {
+          setQuery("");
+          setFilter("all");
+        }}
+      />
     ) : (
       <ScrollRegion label="Trail events" className="max-h-96 overflow-y-auto overscroll-contain rounded-lg">
         <ul className="space-y-1">
