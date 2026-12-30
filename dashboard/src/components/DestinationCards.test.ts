@@ -378,6 +378,75 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("SlackDestination defaults interactiveActions off and threadUpdates on, and saves updated values", async () => {
+    const connections: IntegrationConnection[] = [
+      {
+        id: "sl-1",
+        provider: "slack",
+        externalId: "T1",
+        label: "Acme Workspace",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [{ id: "p1", name: "Web App" }],
+      },
+    ];
+    const dest: ProjectDestination = {
+      id: "d-sl",
+      projectId: "p1",
+      connectionId: "sl-1",
+      provider: "slack",
+      config: { channel: { id: "C1", name: "bug-reports" } },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "listSlackChannels").mockResolvedValue([
+      { id: "C1", name: "bug-reports", private: false, member: true },
+    ]);
+    const saveDestination = vi.spyOn(api, "saveDestination").mockResolvedValue(dest);
+
+    const { host, click } = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    const interactiveBox = checkboxes.find((box) =>
+      box.closest("label")?.textContent?.includes("Interactive triage controls in Slack"),
+    );
+    const threadBox = checkboxes.find((box) =>
+      box.closest("label")?.textContent?.includes("Post thread updates for triage changes and public replies"),
+    );
+    expect(interactiveBox?.checked).toBe(false);
+    expect(threadBox?.checked).toBe(true);
+
+    await act(async () => {
+      interactiveBox?.click();
+      threadBox?.click();
+    });
+    expect(interactiveBox?.checked).toBe(true);
+    expect(threadBox?.checked).toBe(false);
+
+    await click("Save");
+    expect(saveDestination).toHaveBeenCalledWith("p1", "slack", {
+      connectionId: "sl-1",
+      config: {
+        channelId: "C1",
+        interactiveActions: true,
+        threadUpdates: false,
+      },
+      enabled: true,
+    });
+  });
+
   it("JiraDestination asks before Disconnect and Stop sending, and labels only the running action", async () => {
     const connections: IntegrationConnection[] = [
       {
@@ -2116,6 +2185,50 @@ describe("migrated OAuth destination cards", () => {
     });
     expect(startZendesk).toHaveBeenCalledWith("p1", "acme");
     expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("LinearDestination says comments are paused too when needs_reauth and syncComments is enabled", async () => {
+    const conn: IntegrationConnection = {
+      id: "lin-1",
+      provider: "linear",
+      externalId: "org-1",
+      label: "Acme Linear",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-1",
+      provider: "linear",
+      connectionStatus: "needs_reauth",
+      config: {
+        team: { id: "t1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncComments: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+
+    const { host } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(host.textContent).toContain("Reports aren't being filed and comments aren't syncing. Connect Linear again");
   });
 
   it("SlackDestination renders InlineRetryError on channel load failure, recovers on Retry, and preserves needs_reauth", async () => {

@@ -58,6 +58,7 @@ type SwitchRowDensity = "default" | "compact";
 interface SwitchRowProps {
   label: ReactNode;
   description?: ReactNode;
+  status?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
@@ -76,6 +77,7 @@ interface SwitchRowProps {
 function SwitchRow({
   label,
   description,
+  status,
   checked,
   onCheckedChange,
   disabled = false,
@@ -91,7 +93,13 @@ function SwitchRow({
 
   const hasDescription =
     description !== undefined && description !== null && description !== false && description !== "";
+  const hasStatus = status !== undefined && status !== null && status !== false && status !== "";
   const compact = density === "compact";
+  const labelNode = (
+    <p id={labelId} className={cn(compact ? "text-xs" : "text-sm", "text-emphasis")}>
+      {label}
+    </p>
+  );
 
   return (
     <div
@@ -99,9 +107,14 @@ function SwitchRow({
       className={cn("flex justify-between", compact ? "items-start gap-3" : "items-center gap-4", className)}
     >
       <div className="min-w-0">
-        <p id={labelId} className={cn(compact ? "text-xs" : "text-sm", "text-emphasis")}>
-          {label}
-        </p>
+        {hasStatus ? (
+          <div className="flex items-baseline gap-2">
+            {labelNode}
+            <span className="text-xs text-default">{status}</span>
+          </div>
+        ) : (
+          labelNode
+        )}
         {hasDescription && (
           <p id={descriptionId} className={cn("text-xs text-muted", !compact && "mt-0.5")}>
             {description}

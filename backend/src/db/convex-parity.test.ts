@@ -5,6 +5,8 @@ import type {
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   ConnectionAuth,
   ConnectionStatus,
   FeatureStatus,
@@ -47,6 +49,8 @@ import {
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   featureStatus,
@@ -286,7 +290,8 @@ const CONVEX_ONLY: Record<string, string[]> = {
   projects: ["ownerId", "issueCount", "featureRequestCount", "issueIndex", "usageIndex"],
   // Kept up to date by features.toggleVote and features.merge so listing and
   // counting votes never scans featureVotes; Postgres aggregates with COUNT.
-  features: ["voteCount"],
+  // commentCount is the same for featureComments.
+  features: ["voteCount", "commentCount"],
   connections: ["ownerId"],
   // The issue's project, for an index of a project's open threads (the
   // unresolved filter in convex/issues.ts); Postgres joins issues instead.
@@ -401,5 +406,7 @@ const sameTypes: Array<true> = [
   true satisfies Same<Infer<typeof provider>, IntegrationProvider>,
   true satisfies Same<Infer<typeof connectionAuth>, ConnectionAuth>,
   true satisfies Same<Infer<typeof connectionStatus>, ConnectionStatus>,
+  true satisfies Same<Infer<typeof commentSyncStatus>, CommentSyncStatus>,
+  true satisfies Same<Infer<typeof commentSyncErrorCode>, CommentSyncErrorCode>,
 ];
 void sameTypes;
