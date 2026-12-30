@@ -268,21 +268,79 @@ describe("ProjectTagsSettings", () => {
     expect(document.activeElement).toBe(host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]'));
   });
 
-  it("keeps edit mode open with error banner and skips focus return when save fails", async () => {
+  it("keeps edit mode open with error banner and returns focus to the name when save fails", async () => {
     vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
-    vi.spyOn(api, "updateProjectTag").mockRejectedValue(new Error("Tag name already exists"));
+    let failSave!: (err: Error) => void;
+    vi.spyOn(api, "updateProjectTag").mockReturnValue(
+      new Promise((_resolve, reject) => {
+        failSave = reject;
+      }),
+    );
     const host = await render(true);
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]')!.click());
 
     const nameInput = host.querySelector<HTMLInputElement>('[aria-label="Edit tag name"]')!;
-    await act(async () => {
+    // Browsers drop focus from an input that becomes disabled; jsdom doesn't.
+    act(() => {
+      nameInput.blur();
       nameInput.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      failSave(new Error("Tag name already exists"));
       await Promise.resolve();
       await Promise.resolve();
     });
 
     expect(host.querySelector('[aria-label="Edit tag name"]')).not.toBeNull();
+    expect(document.activeElement).toBe(nameInput);
     expect(host.querySelector('[aria-label="Rename tag Checkout"]')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Tag name already exists");
+  });
+
+  it("leaves focus where the person moved it while the save was in flight", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
+    let finishSave!: (tag: ProjectTag) => void;
+    vi.spyOn(api, "updateProjectTag").mockReturnValue(
+      new Promise((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+    const host = await render(true);
+    const elsewhere = host.appendChild(document.createElement("button"));
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]')!.click());
+    act(() => {
+      host
+        .querySelector<HTMLInputElement>('[aria-label="Edit tag name"]')!
+        .form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    elsewhere.focus();
+    await act(async () => {
+      finishSave(TAG);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[aria-label="Edit tag name"]')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("doesn't say an open edit is saving while another tag is being added", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
+    vi.spyOn(api, "createProjectTag").mockReturnValue(new Promise(() => {}));
+    const host = await render(true);
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]')!.click());
+    const newName = host.querySelector<HTMLInputElement>('[aria-label="New tag name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(newName, "Mobile");
+      newName.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      newName.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const saveBtn = host.querySelector<HTMLButtonElement>('li button[type="submit"]')!;
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.textContent?.trim()).toBe("Save");
   });
 });

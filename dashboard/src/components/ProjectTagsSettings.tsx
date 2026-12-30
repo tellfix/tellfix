@@ -26,7 +26,8 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"create" | "edit" | null>(null);
+  const busy = pending !== null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -46,10 +47,12 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   }, [editingId]);
 
   useEffect(() => {
-    if (editingId !== null || busy || !returnFocusTagIdRef.current) return;
+    if (busy || !returnFocusTagIdRef.current) return;
     const tagId = returnFocusTagIdRef.current;
     returnFocusTagIdRef.current = null;
-    renameButtonRefs.current.get(tagId)?.focus();
+    // Still editing after a save that failed: back to the name, to correct it.
+    if (editingId === null) renameButtonRefs.current.get(tagId)?.focus();
+    else editNameRef.current?.focus();
   }, [editingId, busy]);
 
   useEffect(() => {
@@ -74,7 +77,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || busy) return;
-    setBusy(true);
+    setPending("create");
     setCreateError(null);
     try {
       const created = await api.createProjectTag(projectId, {
@@ -89,7 +92,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
     } catch (err) {
       if (!isAuthRedirect(err)) setCreateError((err as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -111,7 +114,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   async function saveEdit(tagId: string) {
     const trimmed = editName.trim();
     if (!trimmed || busy) return;
-    setBusy(true);
+    setPending("edit");
     setEditError(null);
     try {
       const updated = await api.updateProjectTag(projectId, tagId, {
@@ -121,13 +124,15 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
       setTags((prev) =>
         (prev ?? []).map((t) => (t.id === updated.id ? updated : t)).sort((a, b) => a.name.localeCompare(b.name)),
       );
-      const stayed = document.activeElement === document.body || editFormRef.current?.contains(document.activeElement);
-      returnFocusTagIdRef.current = stayed ? tagId : null;
       setEditingId(null);
     } catch (err) {
       if (!isAuthRedirect(err)) setEditError((err as Error).message);
     } finally {
-      setBusy(false);
+      // Disabling the form while it saves drops focus to the body. Put it back,
+      // unless the person has moved on to something else meanwhile.
+      const stayed = document.activeElement === document.body || editFormRef.current?.contains(document.activeElement);
+      returnFocusTagIdRef.current = stayed ? tagId : null;
+      setPending(null);
     }
   }
 
@@ -286,7 +291,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                       )}
                     </FormField>
                     <Button type="submit" size="sm" disabled={busy || !editName.trim()} className="h-10">
-                      <Check className="size-3.5" /> {busy ? "Saving…" : "Save"}
+                      <Check className="size-3.5" /> {pending === "edit" ? "Saving…" : "Save"}
                     </Button>
                     <Button
                       type="button"
