@@ -463,6 +463,10 @@ describe("public voting portal routes", () => {
     expect(first).not.toHaveProperty("guestEmail");
     expect(JSON.stringify(first)).not.toContain("maya@secret.example");
 
+    // A later millisecond than the comment: ones made in the same are listed by id, which is random.
+    const commented = Date.now();
+    while (Date.now() === commented) await new Promise((r) => setTimeout(r, 1));
+
     // 1-level reply succeeds
     const replyRes = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
       method: "POST",
