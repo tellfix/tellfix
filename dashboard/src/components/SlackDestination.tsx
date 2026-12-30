@@ -1,15 +1,15 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { SlackChannel } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { SLACK_INSTALL_NOTICE, slackChannelOptions, slackInstallResult } from "../lib/integrations";
 import { useDestinationSettings } from "../lib/use-destination-settings";
-import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
-import { StatusBanner } from "./ui/status-banner";
 
 /** Settings → Destinations → Slack: add our app to a workspace, then pick the
  *  channel reports post in. Saved means every new report is posted. */
@@ -63,10 +63,13 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
   const [channels, setChannels] = useState<SlackChannel[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
+  const [interactiveActions, setInteractiveActions] = useState(saved?.interactiveActions ?? false);
+  const [threadUpdates, setThreadUpdates] = useState(saved?.threadUpdates ?? true);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const draftKey = JSON.stringify([channel, featureChannel]);
+  const draftKey = JSON.stringify([channel, featureChannel, interactiveActions, threadUpdates]);
   const options = channels ? slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]) : [];
   const picked = options.find((o) => o.value === channel);
   const { save: saveDestination, footerProps } = useDestinationSettings({
@@ -113,59 +116,81 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
     saveDestination({
       channelId: channel,
       ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }),
+      interactiveActions,
+      threadUpdates,
     });
   }
 
-  if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
-  if (!channels) return <Loading />;
+  function retryLoad() {
+    containerRef.current?.focus();
+    setChannels(null);
+    setLoadError(null);
+    setRefresh((n) => n + 1);
+  }
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-      className="space-y-3"
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-muted">
-          Channel
-          <Select
-            aria-label="Channel"
-            value={channel}
-            onValueChange={setChannel}
-            disabled={busy}
-            className={`${DESTINATION_SELECT_CLASS} mt-1`}
-            placeholder="Choose a channel…"
-            options={options}
-          />
-        </label>
-        <label className="block text-xs text-muted">
-          Feature requests
-          <Select
-            aria-label="Feature requests channel"
-            value={featureChannel}
-            onValueChange={setFeatureChannel}
-            disabled={busy}
-            className={`${DESTINATION_SELECT_CLASS} mt-1`}
-            options={[{ value: SAME_CHANNEL, label: "Same channel" }, ...options]}
-          />
-        </label>
-      </div>
-      <p className="text-sm text-muted">
-        Don't see a private channel? Invite Tellfix to it in Slack (type{" "}
-        <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
-        <button
-          type="button"
-          className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
-          disabled={busy}
-          onClick={() => setRefresh((n) => n + 1)}
+    <div ref={containerRef} tabIndex={-1} className="focus-ring-none">
+      {loadError ? (
+        <InlineRetryError message={loadError} onRetry={retryLoad} />
+      ) : !channels ? (
+        <Loading />
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+          className="space-y-3"
         >
-          refresh the list
-        </button>
-        .
-      </p>
-      <DestinationSettingsFooter {...footerProps} />
-    </form>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs text-muted">
+              Channel
+              <Select
+                aria-label="Channel"
+                value={channel}
+                onValueChange={setChannel}
+                disabled={busy}
+                className={`${DESTINATION_SELECT_CLASS} mt-1`}
+                placeholder="Choose a channel…"
+                options={options}
+              />
+            </label>
+            <label className="block text-xs text-muted">
+              Feature requests
+              <Select
+                aria-label="Feature requests channel"
+                value={featureChannel}
+                onValueChange={setFeatureChannel}
+                disabled={busy}
+                className={`${DESTINATION_SELECT_CLASS} mt-1`}
+                options={[{ value: SAME_CHANNEL, label: "Same channel" }, ...options]}
+              />
+            </label>
+          </div>
+          <p className="text-sm text-muted">
+            Don't see a private channel? Invite Tellfix to it in Slack (type{" "}
+            <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
+            <button
+              type="button"
+              className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
+              disabled={busy}
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              refresh the list
+            </button>
+            .
+          </p>
+          <div className="space-y-2 pt-1">
+            <Checkbox checked={interactiveActions} onChange={setInteractiveActions} disabled={busy}>
+              Interactive triage controls in Slack (status, priority, and open link)
+            </Checkbox>
+            <Checkbox checked={threadUpdates} onChange={setThreadUpdates} disabled={busy}>
+              Post thread updates for triage changes and public replies
+            </Checkbox>
+          </div>
+          <DestinationSettingsFooter {...footerProps} />
+        </form>
+      )}
+    </div>
   );
 }

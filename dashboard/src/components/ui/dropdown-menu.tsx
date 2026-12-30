@@ -39,7 +39,7 @@ function DropdownMenuItem({ className, ...props }: React.ComponentProps<typeof D
       data-slot="dropdown-menu-item"
       className={cn(
         "flex cursor-default select-none items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
-        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted data-[disabled]:opacity-60",
         "[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted",
         className,
       )}
@@ -58,14 +58,14 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
         "relative flex cursor-default select-none items-center gap-2.5 rounded-sm py-1.5 pl-8 pr-2.5 text-sm text-default forced-focus-ring focus-ring-inset",
-        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted data-[disabled]:opacity-60",
         className,
       )}
       {...props}
     >
       <span className="absolute left-2.5 grid size-4 place-items-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-muted" />
+          <CheckIcon aria-hidden="true" className="size-3.5 text-muted" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
@@ -87,14 +87,14 @@ function DropdownMenuRadioItem({
       data-slot="dropdown-menu-radio-item"
       className={cn(
         "relative flex cursor-default select-none items-center gap-2.5 rounded-sm py-1.5 pl-8 pr-2.5 text-sm text-default forced-focus-ring focus-ring-inset",
-        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "focus:bg-interactive-hover focus:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted data-[disabled]:opacity-60",
         className,
       )}
       {...props}
     >
       <span className="absolute left-2.5 grid size-4 place-items-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-emphasis" />
+          <CheckIcon aria-hidden="true" className="size-3.5 text-emphasis" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}

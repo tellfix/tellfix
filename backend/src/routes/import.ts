@@ -1,4 +1,14 @@
-import type { CapturedMetadata, ImportItem, ImportOutcome, ImportResult, ReportField } from "@tellfix/shared";
+import {
+  ISSUE_CLOSE_REASONS,
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type CapturedMetadata,
+  type ImportItem,
+  type ImportOutcome,
+  type ImportResult,
+  type ReportField,
+} from "@tellfix/shared";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -64,10 +74,10 @@ const itemSchema = z
     originalId: z.string().trim().min(1).max(200),
     title: blankless(z.string().trim().max(500)),
     text: blankless(z.string().trim().max(20_000)),
-    kind: blankless(z.enum(["bug", "feature"])),
-    status: blankless(z.enum(["new", "open", "in_progress", "resolved", "closed"])),
-    closeReason: blankless(z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"])),
-    priority: blankless(z.enum(["none", "low", "medium", "high", "urgent"])),
+    kind: blankless(z.enum(ISSUE_KINDS)),
+    status: blankless(z.enum(ISSUE_STATUSES)),
+    closeReason: blankless(z.enum(ISSUE_CLOSE_REASONS)),
+    priority: blankless(z.enum(ISSUE_PRIORITIES)),
     pageUrl: blankless(webUrl),
     reporterName: blankless(z.string().trim().max(200)),
     reporterEmail: blankless(z.string().trim().max(320)),

@@ -3,8 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Delivery, ProjectDestination } from "@tellfix/shared";
 
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { IssueDeliveries } from "./IssueDeliveries";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -377,5 +378,322 @@ describe("IssueDeliveries", () => {
     expect(listDestinations).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Send to GitHub");
+  });
+
+  it("shows reconnect warning for needs_reauth and failed status when a comment sync failed instead of Comments synced", async () => {
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dest-lin",
+        projectId: "p1",
+        connectionId: "c-lin",
+        provider: "linear",
+        connectionStatus: "needs_reauth",
+        config: {
+          team: { id: "t1", name: "Eng", key: "ENG" },
+          bug: { labels: [] },
+          feature: { labels: [] },
+          syncComments: true,
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        connectionStatus: "active",
+        config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-lin",
+        issueId: "i1",
+        destinationId: "dest-lin",
+        provider: "linear",
+        status: "sent",
+        externalId: "ENG-42",
+        url: "https://linear.app/acme/issue/ENG-42",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d-gh",
+        issueId: "i1",
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "sent",
+        externalId: "99",
+        url: "https://github.com/acme/web/issues/99",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const comments = [
+      {
+        id: "c1",
+        issueId: "i1",
+        authorId: "u1",
+        body: "Investigating now",
+        visibility: "public" as const,
+        mentionedUserIds: [],
+        createdAt: "2026-01-01T01:00:00.000Z",
+        updatedAt: "2026-01-01T01:00:00.000Z",
+        outboundSyncs: [
+          {
+            destinationId: "dest-gh",
+            provider: "github" as const,
+            status: "failed" as const,
+            error: "GitHub returned 502",
+            attempts: 1,
+            updatedAt: "2026-01-01T01:00:01.000Z",
+          },
+        ],
+      },
+    ];
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries, comments, onChange: vi.fn() }),
+      ),
+    );
+    await flush();
+
+    // Linear destination is needs_reauth -> shows reconnect link, not "Comments synced"
+    const reconnectLink = [...host.querySelectorAll("a")].find((a) =>
+      a.textContent?.includes("Reconnect Linear for comment sync"),
+    );
+    expect(reconnectLink).toBeDefined();
+    expect(reconnectLink?.getAttribute("href")).toBe("/projects/p1/settings?tab=destinations");
+
+    // GitHub destination has a failed comment sync -> shows "Comment sync failed"
+    expect(host.textContent).toContain("Comment sync failed");
+    expect(host.textContent).not.toContain("Comments synced");
+  });
+
+  it("announces send and retry outcomes politely via LiveAnnouncerProvider without moving focus", async () => {
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dest-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-ado",
+        projectId: "p1",
+        connectionId: "c-ado",
+        provider: "azure-devops",
+        config: {
+          organization: "acme",
+          project: { id: "ap1", name: "Acme Platform" },
+          team: { id: "at1", name: "Core" },
+          areaPath: "Acme Platform",
+          bug: { type: "Bug", iteration: { kind: "current" }, tags: [], fields: [], bodyField: "System.Description" },
+          feature: {
+            type: "User Story",
+            iteration: { kind: "backlog", path: "Acme Platform" },
+            tags: [],
+            fields: [],
+            bodyField: "System.Description",
+          },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-ado",
+        issueId: "i1",
+        destinationId: "dest-ado",
+        provider: "azure-devops",
+        status: "failed",
+        error: "TF401349 area path missing",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    vi.spyOn(api, "sendIssue")
+      .mockResolvedValueOnce([
+        ...deliveries,
+        {
+          id: "d-gh",
+          issueId: "i1",
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "sent",
+          externalId: "99",
+          url: "https://github.com/acme/web/issues/99",
+          attempts: 1,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: "d-ado",
+          issueId: "i1",
+          destinationId: "dest-ado",
+          provider: "azure-devops",
+          status: "sent",
+          attempts: 2,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(
+          LiveAnnouncerProvider,
+          null,
+          createElement(IssueDeliveries, {
+            issueId: "i1",
+            projectId: "p1",
+            deliveries,
+            onChange: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    await flush();
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+
+    const sendGh = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Send to GitHub");
+    expect(sendGh).toBeDefined();
+    await act(async () => {
+      sendGh?.focus();
+      sendGh?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Sent to GitHub");
+    expect(document.activeElement).toBe(sendGh);
+
+    const retryAdo = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retryAdo).toBeDefined();
+    await act(async () => {
+      retryAdo?.focus();
+      retryAdo?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Sent to Azure DevOps");
+    expect(document.activeElement).toBe(retryAdo);
+  });
+
+  it("renders retrying and in-flight notices with role='status' and does not duplicate announcements on error or notice", async () => {
+    const dest: ProjectDestination = {
+      id: "dest-gh",
+      projectId: "p1",
+      connectionId: "c-gh",
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const again = deferred<ProjectDestination[]>();
+    vi.spyOn(api, "listDestinations")
+      .mockRejectedValueOnce(new Error("Gateway timeout"))
+      .mockReturnValueOnce(again.promise);
+    vi.spyOn(api, "sendIssue")
+      .mockRejectedValueOnce(
+        new ApiError("Already sending to GitHub.", 409, {
+          error: "Already sending to GitHub.",
+          code: "delivery_in_flight",
+        }),
+      )
+      .mockRejectedValueOnce(new Error("GitHub 502"));
+    vi.spyOn(api, "getIssue").mockResolvedValue({
+      id: "i1",
+      projectId: "p1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: "Bug",
+      metadata: {
+        url: "https://example.com",
+        title: "Example",
+        viewport: { width: 1280, height: 720 },
+        devicePixelRatio: 1,
+        userAgent: "test",
+        language: "en",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+      deliveries: [],
+    });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(
+          LiveAnnouncerProvider,
+          null,
+          createElement(IssueDeliveries, {
+            issueId: "i1",
+            projectId: "p1",
+            deliveries: [],
+            onChange: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    await flush();
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+    const inlineStatuses = () => [...host.querySelectorAll('[role="status"]:not([data-live-announcer])')];
+
+    // Retry loading destinations shows role="status" aria-live="polite"
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    await act(async () => {
+      retry?.click();
+    });
+    const retryingBanner = inlineStatuses().find((el) => el.textContent?.trim() === "Loading destinations...");
+    expect(retryingBanner).toBeDefined();
+    expect(retryingBanner?.getAttribute("aria-live")).toBe("polite");
+
+    await act(async () => again.resolve([dest]));
+    await flush();
+
+    // In-flight 409 renders notice in StatusBanner (role="status") without calling announce()
+    const sendGh = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Send to GitHub");
+    await act(async () => {
+      sendGh?.click();
+    });
+    await flush();
+    const noticeBanner = inlineStatuses().find((el) => el.textContent?.trim() === "Already sending to GitHub.");
+    expect(noticeBanner).toBeDefined();
+    expect(noticeBanner?.getAttribute("aria-live")).toBe("polite");
+    expect(polite()).toBe("");
+
+    // Generic error renders in StatusBanner (role="alert") without calling announce()
+    await act(async () => {
+      sendGh?.click();
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]:not([data-live-announcer])')?.textContent).toContain("GitHub 502");
+    expect(polite()).toBe("");
   });
 });

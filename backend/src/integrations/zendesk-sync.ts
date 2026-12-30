@@ -7,20 +7,17 @@ import {
   zendeskTicketUrl,
   type ZendeskTicketRef,
 } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
-
 import type { Deps } from "../deps.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected, openToken } from "./tokens.ts";
+import { openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 import { baseUrlOf, zendeskCatalogFor } from "./zendesk.ts";
 
@@ -45,54 +42,34 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   return { ticketId, token, baseUrl: baseUrlOf(settings, connection.externalId) };
 }
 
-export const zendeskSync: StatusSync = {
+export const zendeskSync: StatusSync = createStatusSync({
   provider: "zendesk",
-  available: (deps) => deps.integrations.configured("zendesk"),
-  async setter(deps, target, item) {
-    const ref = await opened(deps, target, item);
-    if (!ref) return null;
-    return async (status: IssueStatus) => {
-      const now = await getZendeskTicket(ref);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(status);
-      if (isZendeskDone(now.ticket.status) === done) return { ok: true };
-      if (now.ticket.status === "closed")
-        return { ok: false, error: `ticket ${ref.ticketId} is closed, and Zendesk can't reopen a closed ticket` };
-      let assigneeId: string | undefined;
-      if (done && !now.ticket.assigneeId) {
-        const settings = deps.integrations.zendesk;
-        try {
-          if (settings)
-            assigneeId = (await zendeskCatalogFor(settings, target.connection.externalId, ref.token).me()).id;
-        } catch (err) {
-          if (err instanceof ZendeskApiError && err.status === 401)
-            await markConnectionRejected(deps.store.integrations, target.connection);
-          return { ok: false, error: err instanceof Error ? err.message : String(err) };
-        }
-      }
-      const moved = await setZendeskTicketStatus(ref, {
+  open: opened,
+  fetch: (ref) => getZendeskTicket(ref),
+  toSide: (_ref, now) => ({ done: isZendeskDone(now.ticket.status) }),
+  isRejectedError: (err) => err instanceof ZendeskApiError && err.status === 401,
+  write: async ({ deps, target, ctx: ref, item, done, check }) => {
+    if (isZendeskDone(item.ticket.status) === done) return { ok: true };
+    if (item.ticket.status === "closed")
+      return { ok: false, error: `ticket ${ref.ticketId} is closed, and Zendesk can't reopen a closed ticket` };
+    let assigneeId: string | undefined;
+    if (done && !item.ticket.assigneeId) {
+      const settings = deps.integrations.zendesk;
+      if (settings) assigneeId = (await zendeskCatalogFor(settings, target.connection.externalId, ref.token).me()).id;
+    }
+    return check(
+      await setZendeskTicketStatus(ref, {
         status: done ? "solved" : "open",
         ...(assigneeId && { assigneeId }),
-      });
-      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-      return moved.ok ? { ok: true } : { ok: false, error: moved.error };
-    };
+      }),
+    );
   },
-  async read(deps, target, item) {
-    const ref = await opened(deps, target, item);
-    if (!ref) return null;
-    const now = await getZendeskTicket(ref);
-    if (now.ok) return { done: isZendeskDone(now.ticket.status) };
-    // Sending the event again won't bring back a token or a deleted ticket.
-    return handleReadFailure(deps, target.connection, now, {
-      permanent: "404",
-      toError: () => new Error(`could not read ticket ${ref.ticketId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted ticket.
+  readFailure: {
+    permanent: "404",
+    toError: (ref, now) => new Error(`could not read ticket ${ref.ticketId}: ${now.error}`),
   },
-};
+});
 
 /** A ticket Tellfix filed changed status, as the webhook of `connectionId`
  *  for `projectId` says: move its report to the side the ticket is on now

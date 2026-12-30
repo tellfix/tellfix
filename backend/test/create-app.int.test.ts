@@ -185,6 +185,8 @@ function projectsInMemory(): Store["projects"] {
         portalEnabled: input.portalEnabled ?? false,
         portalSlug: input.portalSlug ?? null,
         portalShowDeclined: input.portalShowDeclined ?? false,
+        portalAllowSubmissions: input.portalAllowSubmissions ?? false,
+        portalAllowComments: input.portalAllowComments ?? false,
         id: crypto.randomUUID(),
         createdAt: new Date(),
       };
@@ -198,6 +200,7 @@ function projectsInMemory(): Store["projects"] {
     recordInstallSignal: async () => {},
     delete: async () => {},
     isEmailUnsubscribed: async () => false,
+    listUnsubscribedEmails: async () => new Set(),
     unsubscribeEmail: async () => {},
   };
 }

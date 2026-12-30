@@ -6,14 +6,13 @@ import {
   setAzureDevopsWorkItemState,
   type AzureDevopsAuth,
 } from "@tellfix/integrations";
-import type { AzureDevopsDestinationConfig, AzureDevopsStateCategory, IssueStatus } from "@tellfix/shared";
+import type { AzureDevopsDestinationConfig, AzureDevopsStateCategory } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { DestinationRecord } from "../store/types.ts";
 import { authFor, baseUrlOf, catalogFor, type AzureDevopsSettings } from "./azure-devops.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
@@ -21,7 +20,6 @@ import {
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Azure DevOps, on the rules in status-sync.ts.
@@ -51,6 +49,7 @@ interface AdoSyncContext {
   config: AzureDevopsDestinationConfig;
   auth: AzureDevopsAuth;
   workItemId: number;
+  call: { organization: string; project: string; id: number; auth: AzureDevopsAuth; baseUrl: string };
 }
 
 async function contextFor(deps: Deps, target: SyncTarget, item: SentItem): Promise<AdoSyncContext | null> {
@@ -59,12 +58,22 @@ async function contextFor(deps: Deps, target: SyncTarget, item: SentItem): Promi
   if (!settings || destination.provider !== "azure-devops" || connection.status === "needs_reauth") return null;
   const workItemId = parseAzureDevopsWorkItemId(item);
   if (workItemId === null) return null;
-  return openSyncCredentials(deps, connection, async () => ({
-    settings,
-    config: destination.config,
-    auth: await authFor(settings, connection),
-    workItemId,
-  }));
+  return openSyncCredentials(deps, connection, async () => {
+    const auth = await authFor(settings, connection);
+    return {
+      settings,
+      config: destination.config,
+      auth,
+      workItemId,
+      call: {
+        organization: destination.config.organization,
+        project: destination.config.project.id,
+        id: workItemId,
+        auth,
+        baseUrl: baseUrlOf(settings),
+      },
+    };
+  });
 }
 
 /** Looks up the state category and target done/reopen states for a work item type,
@@ -106,67 +115,33 @@ async function resolveTypeStates(
   }
 }
 
-export const azureDevopsSync: StatusSync = {
+export const azureDevopsSync: StatusSync = createStatusSync({
   provider: "azure-devops",
-  available: (deps) => deps.integrations.configured("azure-devops"),
-  async setter(deps, target, item) {
-    const ctx = await contextFor(deps, target, item);
-    if (!ctx) return null;
-    const call = {
-      organization: ctx.config.organization,
-      project: ctx.config.project.id,
-      id: ctx.workItemId,
-      auth: ctx.auth,
-      baseUrl: baseUrlOf(ctx.settings),
-    };
-    return async (status: IssueStatus) => {
-      const now = await getAzureDevopsWorkItemState(call);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const resolved = await resolveTypeStates(ctx, now.item.type, now.item.state);
-      const wantDone = isDone(status);
-      if (resolved.category && isAzureDevopsDoneCategory(resolved.category) === wantDone) {
-        return { ok: true };
-      }
-      const nextState = wantDone ? resolved.doneState : resolved.reopenState;
-      if (!nextState) {
-        console.warn(
-          `[integrations] no Azure DevOps ${wantDone ? "done" : "reopen"} state for work item #${ctx.workItemId}; left as ${JSON.stringify(now.item.state)}`,
-        );
-        return { ok: true };
-      }
-      if (nextState === now.item.state) return { ok: true };
-      const updated = await setAzureDevopsWorkItemState({ ...call, state: nextState });
-      if (!updated.ok) {
-        if (updated.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: updated.error };
-      }
-      return { ok: true };
-    };
-  },
-  async read(deps, target, item) {
-    const ctx = await contextFor(deps, target, item);
-    if (!ctx) return null;
-    const now = await getAzureDevopsWorkItemState({
-      organization: ctx.config.organization,
-      project: ctx.config.project.id,
-      id: ctx.workItemId,
-      auth: ctx.auth,
-      baseUrl: baseUrlOf(ctx.settings),
-    });
-    if (!now.ok) {
-      return handleReadFailure(deps, target.connection, now, {
-        permanent: "403-404",
-        toError: () => new AzureDevopsApiError(now.status ?? 502, { message: now.error }),
-      });
-    }
+  open: contextFor,
+  fetch: (ctx) => getAzureDevopsWorkItemState(ctx.call),
+  toSide: async (ctx, now) => {
     const resolved = await resolveTypeStates(ctx, now.item.type, now.item.state);
     if (!resolved.category) return null;
     return azureDevopsSide(resolved.category);
   },
-};
+  write: async ({ ctx, item, done, check }) => {
+    const resolved = await resolveTypeStates(ctx, item.item.type, item.item.state);
+    if (resolved.category && isAzureDevopsDoneCategory(resolved.category) === done) return { ok: true };
+    const nextState = done ? resolved.doneState : resolved.reopenState;
+    if (!nextState) {
+      console.warn(
+        `[integrations] no Azure DevOps ${done ? "done" : "reopen"} state for work item #${ctx.workItemId}; left as ${JSON.stringify(item.item.state)}`,
+      );
+      return { ok: true };
+    }
+    if (nextState === item.item.state) return { ok: true };
+    return check(await setAzureDevopsWorkItemState({ ...ctx.call, state: nextState }));
+  },
+  readFailure: {
+    permanent: "403-404",
+    toError: (_ctx, now) => new AzureDevopsApiError(now.status ?? 502, { message: now.error }),
+  },
+});
 
 /**
  * An Azure DevOps work item Tellfix filed changed `System.State`: fetch the

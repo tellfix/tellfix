@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import type { Feature, FeatureDetail, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -34,6 +35,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "t1", name: "Core", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -110,19 +113,22 @@ async function board(project: Project, { feature = FEATURE, path = "/projects/p1
     removeProject: vi.fn(),
     setTeamName: vi.fn(),
   };
+  const router = createMemoryRouter(
+    [
+      {
+        element: <Outlet context={context} />,
+        children: [
+          { path: "/projects/:projectId/features", element: <Features /> },
+          { path: "/projects/:projectId/features/:featureId", element: <FeaturePage /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => {
-    root?.render(
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route element={<Outlet context={context} />}>
-            <Route path="/projects/:projectId/features" element={<Features />} />
-            <Route path="/projects/:projectId/features/:featureId" element={<FeaturePage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
+    root?.render(<RouterProvider router={router} />);
   });
   return host;
 }
@@ -421,28 +427,42 @@ describe("Features status filter URL persistence", () => {
 });
 
 describe("Features and the public portal", () => {
-  it("shows nothing of the portal while it is off, even with a slug saved", async () => {
+  it("lets admins stage public features and links to Settings while the portal is off, with no live portal link", async () => {
+    const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalSlug: "web-app" });
     expect(host.textContent).toContain("Dark mode");
-    expect(host.textContent).not.toMatch(/Private|Public/);
     expect(host.querySelector('a[href^="/p/"]')).toBeNull();
+    expect(host.querySelector('a[href="/projects/p1/settings"]')?.textContent).toContain("Portal settings");
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent).toBe("Private");
+    await act(async () => toggle?.click());
+    expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    expect(
+      host.querySelector('button[aria-label="Public (portal off): hide Dark mode from portal"]')?.textContent,
+    ).toBe("Public (portal off)");
   });
 
   it("links to the portal and publishes a feature from its row while it is on", async () => {
     const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalEnabled: true, portalSlug: "web-app" });
     expect(host.querySelector('a[href="/p/web-app/features"]')).not.toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
-    expect(toggle?.textContent).toBe("Private");
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent?.trim()).toBe("Private");
+    expect(toggle?.getAttribute("aria-label")?.startsWith(toggle.textContent?.trim() ?? "")).toBe(true);
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
     // the row says so from the answer, without reading the board again
-    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    const publicToggle = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Public: hide Dark mode from portal"]',
+    );
+    expect(publicToggle?.textContent?.trim()).toBe("Public");
+    expect(publicToggle?.getAttribute("aria-label")?.startsWith(publicToggle.textContent?.trim() ?? "")).toBe(true);
     expect(api.listFeatures).toHaveBeenCalledTimes(1);
     expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
-  it("offers publishing to admins and owners only, on the list and on the feature", async () => {
+  it("offers publishing toggles to admins and owners only, and shows read-only Public status to members", async () => {
     for (const role of ["owner", "admin", "member"] as const) {
       const project = {
         ...PROJECT,
@@ -456,27 +476,38 @@ describe("Features and the public portal", () => {
           expect(host.querySelector("h1")).not.toBeNull();
           const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent));
           expect(toggles, `${role} ${path}`).toHaveLength(role === "member" ? 0 : 1);
+          if (role === "member" && isPublic) {
+            expect(host.textContent).toContain("Public");
+          }
           unmount();
           host.remove();
         }
       }
     }
   });
+
+  it("hides the Portal settings link from non-admin members when the portal is off", async () => {
+    const memberProject = { ...PROJECT, team: { ...PROJECT.team, role: "member" as const } };
+    const host = await board(memberProject, { feature: { ...FEATURE, isPublic: false } });
+    expect(host.querySelector('a[href="/projects/p1/settings"]')).toBeNull();
+  });
 });
 
 describe("Features CSV export", () => {
-  it("downloads feature requests CSV when Export requests is clicked", async () => {
+  it("downloads feature requests CSV and shows a completion toast when Export all requests is clicked", async () => {
     const blob = new Blob(["\uFEFFid,title\r\nf1,Dark mode\r\n"], { type: "text/csv" });
     const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockResolvedValue({
       blob,
       filename: "web-app-issues-2026-07-04.csv",
     });
     const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+    const toastSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
 
     const host = await board(PROJECT);
 
-    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export all requests"));
     expect(btn).toBeTruthy();
+    expect(btn?.getAttribute("title")).toContain("all statuses");
 
     await act(async () => {
       btn?.click();
@@ -485,19 +516,129 @@ describe("Features CSV export", () => {
 
     expect(exportSpy).toHaveBeenCalledWith(PROJECT.id, { kind: "feature" });
     expect(downloadSpy).toHaveBeenCalledWith(blob, "web-app-issues-2026-07-04.csv");
+    expect(toastSpy).not.toHaveBeenCalled();
   });
 
-  it("shows an inline error banner without navigating away when export fails", async () => {
+  it("reports export errors via toast.error instead of an inline StatusBanner", async () => {
     vi.spyOn(api, "exportIssuesCsv").mockRejectedValue(new Error("Export timed out"));
+    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
 
     const host = await board(PROJECT);
 
-    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export all requests"));
     await act(async () => {
       btn?.click();
       await Promise.resolve();
     });
 
-    expect(host.textContent).toContain("Export timed out");
+    expect(toastErrorSpy).toHaveBeenCalledWith("Couldn't export", { description: "Export timed out" });
+    expect(host.textContent).not.toContain("Export timed out");
+  });
+
+  it("skips download when the backend returns no matching requests", async () => {
+    vi.spyOn(api, "exportIssuesCsv").mockResolvedValue(null);
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+
+    const host = await board(PROJECT);
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export all requests"));
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(downloadSpy).not.toHaveBeenCalled();
+  });
+
+  it("hides the export button while loading, on load error, and when the board has zero requests", async () => {
+    // 1. Loading state
+    vi.spyOn(api, "listFeatures").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, "listIssuesPage").mockReturnValue(new Promise(() => {}));
+    const loadingHost = document.body.appendChild(document.createElement("div"));
+    const loadingRoot = createRoot(loadingHost);
+    roots.push(loadingRoot);
+    act(() => {
+      loadingRoot.render(
+        <ModulesContext value={TEST_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/features"]}>
+            <Routes>
+              <Route element={<ProjectOutletProvider project={PROJECT} />}>
+                <Route path="/projects/:id/features" element={<Features />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>,
+      );
+    });
+    expect([...loadingHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Export"))).toBeUndefined();
+
+    // 2. Load error state
+    vi.restoreAllMocks();
+    vi.spyOn(api, "listFeatures").mockRejectedValue(new Error("Board offline"));
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    const errorHost = document.body.appendChild(document.createElement("div"));
+    const errorRoot = createRoot(errorHost);
+    roots.push(errorRoot);
+    await act(async () => {
+      errorRoot.render(
+        <ModulesContext value={TEST_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/features"]}>
+            <Routes>
+              <Route element={<ProjectOutletProvider project={PROJECT} />}>
+                <Route path="/projects/:id/features" element={<Features />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>,
+      );
+      await Promise.resolve();
+    });
+    expect([...errorHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Export"))).toBeUndefined();
+
+    // 3. Empty board
+    vi.restoreAllMocks();
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    const emptyHost = document.body.appendChild(document.createElement("div"));
+    const emptyRoot = createRoot(emptyHost);
+    roots.push(emptyRoot);
+    await act(async () => {
+      emptyRoot.render(
+        <ModulesContext value={TEST_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/features"]}>
+            <Routes>
+              <Route element={<ProjectOutletProvider project={PROJECT} />}>
+                <Route path="/projects/:id/features" element={<Features />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>,
+      );
+      await Promise.resolve();
+    });
+    expect([...emptyHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Export"))).toBeUndefined();
+
+    // 4. Features exist, but every feature has requestCount === 0 and no waiting requests
+    vi.restoreAllMocks();
+    vi.spyOn(api, "listFeatures").mockResolvedValue([makeFeature({ id: "f1", title: "Idea", requestCount: 0 })]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    const zeroReqHost = document.body.appendChild(document.createElement("div"));
+    const zeroReqRoot = createRoot(zeroReqHost);
+    roots.push(zeroReqRoot);
+    await act(async () => {
+      zeroReqRoot.render(
+        <ModulesContext value={TEST_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/features"]}>
+            <Routes>
+              <Route element={<ProjectOutletProvider project={PROJECT} />}>
+                <Route path="/projects/:id/features" element={<Features />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>,
+      );
+      await Promise.resolve();
+    });
+    expect([...zeroReqHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Export"))).toBeUndefined();
   });
 });

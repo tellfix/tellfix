@@ -101,6 +101,14 @@ describe("replay styles", () => {
     }
   });
 
+  it("give every interactive button a pressed state while excluding disabled controls", () => {
+    for (const button of ["__btn", "__btn--primary", "__text-btn", "__marker", "__retry"]) {
+      const rule = css.match(new RegExp(`\\.bb-replay${button}:active:not\\(:disabled\\)\\s*\\{([^}]*)\\}`))?.[1];
+      expect(rule).toBeDefined();
+      expect(rule?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
   it("make the text buttons at least 24px each way", () => {
     const rule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
     expect(rule).toMatch(/min-width:\s*24px;/);
