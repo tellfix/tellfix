@@ -1104,7 +1104,10 @@ export function createPostgresStore(db: DB): FullStore {
         const resolvedBucketExpr = sql<string>`to_char(date_trunc(${truncUnit}, ${issues.statusChangedAt} AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"00:00:00.000"Z"')`;
         const platformExpr = sql<string>`coalesce(nullif(${issues.metadata}->>'platform', ''), 'web')`;
         const sourceExpr = sql<string>`coalesce(nullif(${issues.metadata}->>'source', ''), 'widget')`;
-        const urlExpr = sql<string | null>`nullif(${issues.metadata}->>'url', '')`;
+        // Without its query and fragment, so one page is one row here, not one per visit.
+        const urlExpr = sql<
+          string | null
+        >`nullif(split_part(split_part(${issues.metadata}->>'url', '#', 1), '?', 1), '')`;
 
         const kpiSelect = {
           total: count(),

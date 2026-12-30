@@ -902,15 +902,6 @@ export const analyticsPage = serverQuery({
         ).map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
       : [];
 
-    const source = ctx.db
-      .query("issues")
-      .withIndex("by_project_created", (q) => {
-        const base = q.eq("projectId", projectId).gte("createdAt", minCreatedAt);
-        if (after) return base.lte("createdAt", after.createdAt);
-        return base.lte("createdAt", maxCreatedAt);
-      })
-      .order("desc");
-
     const rows: Array<{
       id: string;
       createdAt: number;
@@ -927,12 +918,15 @@ export const analyticsPage = serverQuery({
 
     let read = 0;
     let bytes = 0;
-    for await (const row of source) {
+    // No id sorts at or after "\uffff", so the first page starts at the newest
+    // report made by `maxCreatedAt`.
+    for await (const row of ordered(
+      ctx,
+      { projectId, since: minCreatedAt },
+      after ?? { createdAt: maxCreatedAt, id: "\uffff" },
+    )) {
       read++;
       bytes += getDocumentSize(row);
-      if (after && row.createdAt === after.createdAt && row.id >= after.id) {
-        continue;
-      }
       const rowKind = row.kind ?? "bug";
       if (kind === undefined || rowKind === kind) {
         const tagLinks = await ctx.db

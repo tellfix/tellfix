@@ -2,10 +2,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, ProjectAnalytics } from "@tellfix/shared";
+import type { BackendModule, Project, ProjectAnalytics } from "@tellfix/shared";
 
 import { Analytics } from "./Analytics";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { niceMax } from "../lib/chart-axis";
+import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -122,7 +124,7 @@ function makeOutletContext(): ProjectOutletContext {
   };
 }
 
-async function renderAnalytics() {
+async function renderAnalytics(modules: ReadonlySet<BackendModule> = new Set(EVERY_MODULE)) {
   const outletContext = makeOutletContext();
   const { Outlet } = await import("react-router");
   function Wrapper() {
@@ -143,9 +145,11 @@ async function renderAnalytics() {
   roots.push(root);
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <RouterProvider router={router} />
-      </TooltipProvider>,
+      <ModulesContext value={modules}>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </ModulesContext>,
     );
   });
   await flush();
@@ -220,6 +224,35 @@ describe("Analytics page", () => {
 
     expect(requested).toContain("/api/projects/p1/analytics?range=7d");
     expect(requested).toContain("/api/projects/p1/analytics?range=7d&kind=bug");
+  });
+
+  it("links the feature numbers to Reports only when Reports lists features", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(sampleAnalytics())),
+    );
+    const showFeatures = async (host: HTMLElement) => {
+      await act(async () => {
+        [...host.querySelectorAll("button")].find((el) => el.textContent === "Features")!.click();
+      });
+      await flush();
+    };
+
+    const board = await renderAnalytics();
+    await showFeatures(board.host);
+    expect(board.host.textContent).toContain("Urgent");
+    expect(board.host.querySelector('a[href^="/projects/p1?"]')).toBeNull();
+
+    const noBoard = await renderAnalytics(new Set(EVERY_MODULE.filter((m) => m !== "features")));
+    await showFeatures(noBoard.host);
+    expect(noBoard.host.querySelector('a[href="/projects/p1?tab=all&priority=urgent"]')).not.toBeNull();
+  });
+
+  it("keeps the axis at or above the highest count, in whole thirds", () => {
+    for (let n = 0; n <= 2000; n++) {
+      expect(niceMax(n)).toBeGreaterThanOrEqual(n);
+      expect(niceMax(n) % 3).toBe(0);
+    }
   });
 
   it("shows a retention note when clampedByRetention is true", async () => {

@@ -1,38 +1,20 @@
 import type { AnalyticsGranularity, AnalyticsSeriesPoint } from "@tellfix/shared";
 
+import { niceMax } from "../lib/chart-axis";
+import { cn } from "../lib/utils";
+
 interface AnalyticsChartProps {
   series: readonly AnalyticsSeriesPoint[];
   granularity: AnalyticsGranularity;
 }
 
-const VIEW_WIDTH = 960;
-const VIEW_HEIGHT = 220;
-const PAD_LEFT = 36;
-const PAD_RIGHT = 12;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 28;
-const PLOT_WIDTH = VIEW_WIDTH - PAD_LEFT - PAD_RIGHT;
-const PLOT_HEIGHT = VIEW_HEIGHT - PAD_TOP - PAD_BOTTOM;
-
-function niceMax(maxVal: number): number {
-  if (maxVal <= 3) return 3;
-  const magnitude = 10 ** Math.floor(Math.log10(maxVal));
-  const scaled = maxVal / magnitude;
-  let step: number;
-  if (scaled <= 1.2) step = 1.2;
-  else if (scaled <= 1.5) step = 1.5;
-  else if (scaled <= 2.4) step = 2.4;
-  else if (scaled <= 3) step = 3;
-  else if (scaled <= 4.5) step = 4.5;
-  else if (scaled <= 6) step = 6;
-  else if (scaled <= 7.5) step = 7.5;
-  else step = 9;
-  const candidate = Math.ceil(step * magnitude);
-  return Math.max(3, Math.ceil(candidate / 3) * 3);
-}
+// The lines are drawn in a 100 by 100 box stretched to the panel, with strokes
+// that don't stretch. The labels are text beside it, so they keep their size
+// on a phone.
+const SIZE = 100;
 
 function buildLinePath(points: ReadonlyArray<{ x: number; y: number }>): string {
-  return points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  return points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(" ");
 }
 
 function pickTickIndices(count: number): number[] {
@@ -51,12 +33,11 @@ export function AnalyticsChart({ series, granularity }: AnalyticsChartProps) {
   const yTicks = [yMax, Math.round((yMax * 2) / 3), Math.round(yMax / 3), 0];
 
   const count = series.length;
-  const xFor = (i: number) => (count <= 1 ? PAD_LEFT + PLOT_WIDTH / 2 : PAD_LEFT + (i / (count - 1)) * PLOT_WIDTH);
-  const yFor = (val: number) => PAD_TOP + PLOT_HEIGHT - (val / yMax) * PLOT_HEIGHT;
+  const xFor = (i: number) => (count <= 1 ? SIZE / 2 : (i / (count - 1)) * SIZE);
+  const yFor = (val: number) => SIZE - (val / yMax) * SIZE;
 
   const createdPoints = series.map((p, i) => ({ x: xFor(i), y: yFor(p.created) }));
   const resolvedPoints = series.map((p, i) => ({ x: xFor(i), y: yFor(p.resolved) }));
-  const baselineY = PAD_TOP + PLOT_HEIGHT;
 
   const createdLine = buildLinePath(createdPoints);
   const resolvedLine = buildLinePath(resolvedPoints);
@@ -64,7 +45,7 @@ export function AnalyticsChart({ series, granularity }: AnalyticsChartProps) {
   const lastPoint = createdPoints.at(-1);
   const createdArea =
     firstPoint && lastPoint
-      ? `${createdLine} L ${lastPoint.x.toFixed(1)} ${baselineY.toFixed(1)} L ${firstPoint.x.toFixed(1)} ${baselineY.toFixed(1)} Z`
+      ? `${createdLine} L ${lastPoint.x.toFixed(2)} ${SIZE} L ${firstPoint.x.toFixed(2)} ${SIZE} Z`
       : "";
 
   const xTickIndices = pickTickIndices(count);
@@ -75,106 +56,100 @@ export function AnalyticsChart({ series, granularity }: AnalyticsChartProps) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="w-full">
+      <div className="flex h-44 gap-3 py-2 lg:h-52">
+        {/* Y-axis labels, each centred on its value */}
+        <div aria-hidden="true" className="relative min-w-6 text-xs text-muted tabular-nums">
+          {/* holds the column as wide as its widest label */}
+          <span className="invisible">{yMax}</span>
+          {yTicks.map((tick) => (
+            <span key={tick} className="absolute left-0 -translate-y-1/2" style={{ top: `${yFor(tick)}%` }}>
+              {tick}
+            </span>
+          ))}
+        </div>
         <svg
           role="img"
           aria-label={chartLabel}
-          viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-          className="h-auto max-h-56 w-full overflow-visible"
+          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          preserveAspectRatio="none"
+          className="h-full min-w-0 flex-1 overflow-visible"
         >
-          {/* Quiet Y-axis labels */}
-          {yTicks.map((tick) => {
-            const y = yFor(tick);
-            return (
-              <text key={tick} x={0} y={y + 4} className="fill-current text-xs text-muted tabular-nums">
-                {tick}
-              </text>
-            );
-          })}
-
           {/* Subtle area fill under Created */}
           {createdArea && <path d={createdArea} fill="currentColor" fillOpacity={0.08} className="text-emphasis" />}
-
-          {/* Resolved series (dashed) */}
-          {resolvedPoints.length > 1 && (
-            <path
-              d={resolvedLine}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.75}
-              strokeDasharray="5 5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-muted"
-            />
-          )}
-
-          {/* Created series (solid) */}
-          {createdPoints.length > 1 && (
-            <path
-              d={createdLine}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-emphasis"
-            />
-          )}
-
-          {/* Single-point markers when retention clamps to one bucket */}
-          {createdPoints.length === 1 && firstPoint && resolvedPoints[0] && (
-            <>
-              <circle
-                cx={resolvedPoints[0].x}
-                cy={resolvedPoints[0].y}
-                r={3.5}
-                fill="currentColor"
-                className="text-muted"
-              />
-              <circle cx={firstPoint.x} cy={firstPoint.y} r={4} fill="currentColor" className="text-emphasis" />
-            </>
-          )}
-
-          {/* Quiet X-axis labels */}
+          {/* One bucket (retention clamped to it) is a dot: a zero-length line with a round cap */}
+          <path
+            d={count === 1 ? `${resolvedLine} h 0` : resolvedLine}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={count === 1 ? 7 : 1.75}
+            strokeDasharray={count === 1 ? undefined : "5 5"}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+            className="text-muted"
+          />
+          <path
+            d={count === 1 ? `${createdLine} h 0` : createdLine}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={count === 1 ? 8 : 2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+            className="text-emphasis"
+          />
+        </svg>
+      </div>
+      {/* X-axis labels, under the plot: the same invisible column keeps them lined up with it */}
+      <div aria-hidden="true" className="flex gap-3 text-xs text-muted">
+        <span className="invisible min-w-6 tabular-nums">{yMax}</span>
+        <div className="relative h-4 flex-1">
           {xTickIndices.map((idx) => {
             const point = series[idx];
             if (!point) return null;
-            const anchor = idx === 0 ? "start" : idx === count - 1 ? "end" : "middle";
+            const at =
+              count === 1
+                ? "-translate-x-1/2"
+                : idx === 0
+                  ? ""
+                  : idx === count - 1
+                    ? "-translate-x-full"
+                    : "-translate-x-1/2";
             return (
-              <text
+              <span
                 key={point.bucketStart}
-                x={xFor(idx)}
-                y={VIEW_HEIGHT - 4}
-                textAnchor={anchor}
-                className="fill-current text-xs text-muted"
+                className={cn("absolute whitespace-nowrap", at)}
+                style={{ left: `${xFor(idx)}%` }}
               >
                 {point.label}
-              </text>
+              </span>
             );
           })}
-        </svg>
+        </div>
       </div>
 
-      <table className="sr-only">
-        <caption>{chartLabel}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Period</th>
-            <th scope="col">Created</th>
-            <th scope="col">Resolved</th>
-          </tr>
-        </thead>
-        <tbody>
-          {series.map((point) => (
-            <tr key={point.bucketStart}>
-              <th scope="row">{point.label}</th>
-              <td>{point.created}</td>
-              <td>{point.resolved}</td>
+      {/* hidden in a box of its own: a table grows past sr-only's 1px, and scrolls a phone sideways */}
+      <div className="sr-only">
+        <table>
+          <caption>{chartLabel}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col">Created</th>
+              <th scope="col">Resolved</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {series.map((point) => (
+              <tr key={point.bucketStart}>
+                <th scope="row">{point.label}</th>
+                <td>{point.created}</td>
+                <td>{point.resolved}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

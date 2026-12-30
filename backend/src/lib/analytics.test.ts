@@ -49,6 +49,17 @@ describe("resolveAnalyticsWindow", () => {
     expect(win.previousEnd.getTime()).toBe(retentionSince);
     expect(win.retentionSince).toBe("2026-05-20T00:00:00.000Z");
   });
+
+  it("compares with no previous window the plan's history only partly covers", () => {
+    // 12 months of history: all of the 12m range, and one month of the period before it
+    const partly = resolveAnalyticsWindow("12m", now, Date.parse("2025-06-15T15:30:00.000Z"));
+    expect(partly.clampedByRetention).toBe(false);
+    expect(partly.windowStart.toISOString()).toBe("2025-07-01T00:00:00.000Z");
+    expect(partly.previousStart).toEqual(partly.previousEnd);
+
+    const fully = resolveAnalyticsWindow("12m", now, Date.parse("2024-06-15T15:30:00.000Z"));
+    expect(fully.previousStart.getTime()).toBeLessThan(fully.previousEnd.getTime());
+  });
 });
 
 describe("computeMedianMs & computeDeltaPct", () => {

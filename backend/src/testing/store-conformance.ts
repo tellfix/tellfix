@@ -5,7 +5,7 @@ import { generateProjectKey } from "../lib/projectKey.ts";
 import { asSealedCredentials } from "../store/credentials.ts";
 import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
 import { TagConflictError } from "../store/tag-conflict.ts";
-import type { FeatureVoteAction, NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
+import type { FeatureVoteAction, IssueRecord, NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
 
 // What every Store must do, checked against the store itself rather than
 // through HTTP: the core, and each optional module the store has. Postgres,
@@ -808,6 +808,28 @@ function issueTests(get: () => Store) {
     expect(clamped.clampedByRetention).toBe(true);
     expect(clamped.windowStart).toBe("2026-06-14T00:00:00.000Z");
     expect(clamped.kpis.totalFeedback).toEqual({ value: 1, previous: 0, deltaPct: null });
+
+    // History that reaches only part of the previous period gives nothing to compare with
+    const partly = await store.issues.getAnalytics(project.id, {
+      range: "7d",
+      since: Date.parse("2026-06-05T00:00:00.000Z"),
+      now,
+    });
+    expect(partly.clampedByRetention).toBe(false);
+    expect(partly.kpis.totalFeedback).toEqual({ value: 2, previous: 0, deltaPct: null });
+  });
+
+  it("counts every report once when an import gives hundreds the same time", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const createdAt = new Date("2026-06-13T00:00:00.000Z");
+    // more than one Convex page (256)
+    for (let i = 0; i < 300; i++) await newIssue(store, project.id, { createdAt });
+    const { kpis } = await store.issues.getAnalytics(project.id, {
+      range: "7d",
+      now: new Date("2026-06-15T12:00:00.000Z"),
+    });
+    expect(kpis.totalFeedback.value).toBe(300);
   });
 
   it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
@@ -2369,6 +2391,29 @@ function triageTests(get: () => StoreWith<"triage">) {
     const issue = await newIssue(store, project.id);
     await store.triage.apply([issue.id], { priority: "none" }, null);
     expect(await store.triage.listEvents(issue.id)).toEqual([]);
+  });
+
+  it("puts resolved reports in the day they were resolved, with the median time it took", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const day = 24 * 3_600_000;
+    const ids: string[] = [];
+    for (const daysAgo of [2, 4]) {
+      ids.push((await newIssue(store, project.id, { createdAt: new Date(Date.now() - daysAgo * day) })).id);
+    }
+    const [first, second] = await store.triage.apply(ids, { status: "resolved" }, null);
+    if (!first?.statusChangedAt || !second?.statusChangedAt) throw new Error("expected statusChangedAt");
+    const took = (r: IssueRecord) => (r.statusChangedAt?.getTime() ?? 0) - r.createdAt.getTime();
+
+    const { kpis, series } = await store.issues.getAnalytics(project.id, { range: "7d" });
+    const median = (took(first) + took(second)) / 2;
+    expect(Math.abs((kpis.medianResolutionMs.value ?? 0) - median)).toBeLessThanOrEqual(1);
+    expect(kpis.resolutionRate.value).toBe(100);
+    expect(kpis.requiringAction.value).toBe(0);
+    const on = (at: Date) => series.find((p) => p.bucketStart.slice(0, 10) === at.toISOString().slice(0, 10));
+    expect(on(first.statusChangedAt)).toMatchObject({ created: 0, resolved: 2 });
+    expect(on(first.createdAt)).toMatchObject({ created: 1, resolved: 0 });
+    expect(on(second.createdAt)).toMatchObject({ created: 1, resolved: 0 });
   });
 
   it("preserves statusChangedAt on rows whose status did not change in a batch", async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { BarChart3, ChevronRight } from "lucide-react";
-import type { AnalyticsRange, IssueKind, IssuePriority, IssueStatus, ProjectAnalytics } from "@tellfix/shared";
+import type { AnalyticsRange, IssueKind, IssuePriority, IssueStatus, Project, ProjectAnalytics } from "@tellfix/shared";
 
 import { AnalyticsChart } from "../components/AnalyticsChart";
 import { EmptyState } from "../components/EmptyState";
@@ -10,6 +10,7 @@ import { Loading } from "../components/ui/loading";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
 import { api, isAuthRedirect } from "../lib/api";
+import { useModules } from "../lib/modules";
 import { usePageTitle } from "../lib/page-title";
 import { priorityLabel, statusLabel, type TriageTabKey } from "../lib/triage";
 import { useProject } from "../lib/useProject";
@@ -197,11 +198,26 @@ function KpiItem({ label, value, delta }: { label: string; value: string; delta:
 export function Analytics() {
   const { project } = useProject();
   usePageTitle(project ? `Analytics · ${project.name}` : "Analytics");
+  if (!project) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+        <EmptyState icon={<BarChart3 />} title="Select a project to view analytics">
+          <p className="mt-1 text-sm text-muted">Project analytics are available per project.</p>
+        </EmptyState>
+      </div>
+    );
+  }
+  // Keyed, so one project's numbers are never shown under another's name.
+  return <ProjectAnalyticsView key={project.id} project={project} />;
+}
 
+function ProjectAnalyticsView({ project }: { project: Project }) {
+  const { has } = useModules();
+  const projectId = project.id;
   const [range, setRange] = useState<AnalyticsRange>("30d");
   const [kind, setKind] = useState<KindFilter>("all");
   const [attempt, setAttempt] = useState(0);
-  const requestKey = project ? `${project.id}:${range}:${kind}:${attempt}` : "";
+  const requestKey = `${range}:${kind}:${attempt}`;
   const [result, setResult] = useState<{ key: string; data: ProjectAnalytics | null; error: string | null }>({
     key: "",
     data: null,
@@ -209,10 +225,9 @@ export function Analytics() {
   });
 
   useEffect(() => {
-    if (!project) return;
     const controller = new AbortController();
     api
-      .getProjectAnalytics(project.id, {
+      .getProjectAnalytics(projectId, {
         range,
         kind: kind === "all" ? undefined : kind,
         signal: controller.signal,
@@ -233,37 +248,30 @@ export function Analytics() {
     return () => {
       controller.abort();
     };
-  }, [project, range, kind, requestKey]);
+  }, [projectId, range, kind, requestKey]);
 
   const data = result.data;
   const error = result.key === requestKey ? result.error : null;
   const loading = result.key !== requestKey;
 
-  if (!project) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6">
-        <EmptyState icon={<BarChart3 />} title="Select a project to view analytics">
-          <p className="mt-1 text-sm text-muted">Project analytics are available per project.</p>
-        </EmptyState>
-      </div>
-    );
-  }
-
-  const base = `/projects/${project.id}`;
+  const base = `/projects/${projectId}`;
+  // With the Features board on, Reports lists only bugs: a link there from
+  // the feature numbers would open a list with none of them.
+  const reports = (query: string) => (kind === "feature" && has("features") ? undefined : `${base}?${query}`);
   const retry = () => setAttempt((n) => n + 1);
 
   const priorityItems: BreakdownRowItem[] = (data?.breakdowns.byPriority ?? []).map((item) => ({
     key: item.priority,
     label: priorityDisplayLabel(item.priority),
     count: item.count,
-    to: `${base}?tab=all&priority=${encodeURIComponent(item.priority)}`,
+    to: reports(`tab=all&priority=${encodeURIComponent(item.priority)}`),
   }));
 
   const statusItems: BreakdownRowItem[] = (data?.breakdowns.byStatus ?? []).map((item) => ({
     key: item.status,
     label: statusLabel(item.status),
     count: item.count,
-    to: `${base}?tab=${statusToReportTab(item.status)}`,
+    to: reports(`tab=${statusToReportTab(item.status)}`),
   }));
 
   const topPages = data?.breakdowns.topPages ?? [];
@@ -279,14 +287,14 @@ export function Analytics() {
     key: item.tagId,
     label: item.name,
     count: item.count,
-    to: `${base}?tab=all&tag=${encodeURIComponent(item.tagId)}`,
+    to: reports(`tab=all&tag=${encodeURIComponent(item.tagId)}`),
   }));
 
   const assigneeItems: BreakdownRowItem[] = (data?.breakdowns.byAssignee ?? []).map((item) => ({
     key: item.assigneeId ?? "unassigned",
     label: item.assigneeId ? (item.name ?? item.email ?? item.assigneeId) : "Unassigned",
     count: item.count,
-    to: `${base}?tab=all&assignee=${encodeURIComponent(item.assigneeId ?? "unassigned")}`,
+    to: reports(`tab=all&assignee=${encodeURIComponent(item.assigneeId ?? "unassigned")}`),
   }));
 
   const platformItems: BreakdownRowItem[] = (data?.breakdowns.byPlatform ?? []).map((item) => ({

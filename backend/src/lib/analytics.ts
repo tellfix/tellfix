@@ -128,11 +128,12 @@ export function resolveAnalyticsWindow(range: AnalyticsRange, now: Date, since?:
   const windowStart = new Date(effectiveStartMs);
   const durationMs = Math.max(0, windowEnd.getTime() - windowStart.getTime());
 
+  // A previous window the plan's history only partly covers would compare a
+  // full period with a sliver of one, so then there is none (start = end).
   const previousEnd = new Date(windowStart);
-  let previousStartMs = windowStart.getTime() - durationMs;
-  if (since !== undefined && previousStartMs < since) {
-    previousStartMs = Math.min(since, previousEnd.getTime());
-  }
+  const fullPreviousStartMs = windowStart.getTime() - durationMs;
+  const previousStartMs =
+    since !== undefined && fullPreviousStartMs < since ? previousEnd.getTime() : fullPreviousStartMs;
 
   return {
     range,
