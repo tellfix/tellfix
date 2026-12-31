@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
+import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
@@ -34,6 +35,7 @@ export interface FeatureComposerProps extends ComposerBaseProps {
     importance: Importance | undefined,
     email?: string,
     name?: string,
+    attachments?: File[],
   ) => void;
 }
 
@@ -66,11 +68,12 @@ export function FeatureComposer({
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hasShot = !!screenshotUrl || !!capturePending;
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined,
+    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined || attachments.length > 0,
     hasStandaloneContent: hasShot,
     onDirtyChange,
     onCancel,
@@ -110,7 +113,8 @@ export function FeatureComposer({
       block={block}
       onContentBlocked={() => textareaRef.current?.focus()}
       onSubmit={(trimmedEmail, trimmedName) => {
-        if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
+        if (attachments.length > 0) onSubmit(text, audio, importance, trimmedEmail, trimmedName, attachments);
+        else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
         else onSubmit(text, audio, importance);
       }}
@@ -150,8 +154,8 @@ export function FeatureComposer({
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
               importance === option.value
-                ? "border-interactive bg-interactive-hover text-emphasis"
-                : "border-default text-default hover:text-emphasis"
+                ? "border-interactive bg-interactive-hover text-emphasis active:opacity-80"
+                : "border-default text-default hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             }`}
           >
             {option.label}
@@ -199,6 +203,14 @@ export function FeatureComposer({
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </CompactActionButton>
       )}
+
+      <AttachmentPicker
+        files={attachments}
+        onChange={(next) => {
+          setAttachments(next);
+          if (draft.showConfirm) draft.keepEditing();
+        }}
+      />
     </ComposerShell>
   );
 }

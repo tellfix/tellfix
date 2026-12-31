@@ -6,22 +6,17 @@ import {
   setNotionPageDone,
   type NotionPageRef,
 } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
-
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, notionAccess } from "./notion.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Notion, on the rules in status-sync.ts. A page is
@@ -66,46 +61,27 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   );
 }
 
-export const notionSync: StatusSync = {
+export const notionSync: StatusSync = createStatusSync({
   provider: "notion",
-  available: (deps) => deps.integrations.configured("notion"),
-  async setter(deps, target, item) {
-    const o = await openForSetter("notion", item, () => opened(deps, target, item));
-    if (!o) return null;
-    const { ref: page, credentials } = o;
-    return async (status: IssueStatus) => {
-      const now = await getNotionPageStatus(page);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: now.error };
-      }
-      // Notion won't change a page in the trash; its report goes its own way.
-      if (now.inTrash) return { ok: true };
-      const done = isDone(status);
-      if (now.done === done) return { ok: true };
-      const set = await setNotionPageDone(page, done);
-      if (!set.ok && set.status === 401)
-        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-      return set.ok ? { ok: true } : { ok: false, error: set.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  credentialsOf: (o) => o.credentials,
+  fetch: (o) => getNotionPageStatus(o.ref),
+  // A page in the trash leaves its report as it is.
+  toSide: (_o, now) => (now.inTrash ? null : { done: now.done }),
+  write: async ({ ctx, item, done, check }) => {
+    // Notion won't change a page in the trash; its report goes its own way.
+    if (item.inTrash || item.done === done) return { ok: true };
+    return check(await setNotionPageDone(ctx.ref, done));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const ref = o.ref;
-    const now = await getNotionPageStatus(ref);
-    // A page in the trash leaves its report as it is.
-    if (now.ok) return now.inTrash ? null : { done: now.done };
-    // Sending the event again won't bring back a token, a page or a property.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: o.credentials,
-      permanent: "4xx",
-      onPermanent: () =>
-        console.error(`[integrations] could not read Notion page ${ref.pageId}'s status: ${now.error}`),
-      toError: () => new Error(`could not read page ${ref.pageId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token, a page or a property.
+  readFailure: {
+    permanent: "4xx",
+    onPermanent: (o, now) =>
+      console.error(`[integrations] could not read Notion page ${o.ref.pageId}'s status: ${now.error}`),
+    toError: (o, now) => new Error(`could not read page ${o.ref.pageId}: ${now.error}`),
   },
-};
+});
 
 /** A page Tellfix filed had its properties changed, as an event from the
  *  workspace `workspaceId` says: move its report to the side the page is on

@@ -941,6 +941,32 @@ describe("reportForm", () => {
     expect((form.get("session") as File).name).toBe("session.json.gz");
     expect(form.get("audio")).toMatchObject({ name: filename, type: mime.split(";")[0] });
     expect(form.get("screenshot")).toBeNull();
+    expect(form.getAll("attachments")).toEqual([]);
+  });
+
+  it("uploads each attached file under the name it had", async () => {
+    const form = reportForm("pk_shop", {
+      text: "See the trace",
+      metadata: {
+        url: "u",
+        title: "t",
+        viewport: { width: 1, height: 1 },
+        devicePixelRatio: 1,
+        userAgent: "UA",
+        language: "en",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+      attachments: [
+        { name: "trace.har", data: `data:application/json;base64,${btoa("{}")}` },
+        { name: "app.log", data: `data:text/plain;base64,${btoa("boom")}` },
+      ],
+    });
+    const files = form.getAll("attachments") as File[];
+    expect(files.map((f) => [f.name, f.type, f.size])).toEqual([
+      ["trace.har", "application/json", 2],
+      ["app.log", "text/plain", 4],
+    ]);
   });
 });
 

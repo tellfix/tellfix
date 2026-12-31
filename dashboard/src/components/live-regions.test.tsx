@@ -81,6 +81,7 @@ function makeSharedIssue(overrides: Partial<SharedIssue> = {}): SharedIssue {
     priority: "high",
     kind: "bug",
     allowGuestComments: true,
+    whiteLabel: false,
     text: "Checkout button freezes",
     metadata: {
       url: "https://app.acme.com/checkout",
@@ -1443,7 +1444,10 @@ describe("dashboard live regions", () => {
             <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
           </MemoryRouter>,
         );
-        await new Promise((done) => setTimeout(done, 0));
+        // The connection, then its projects: more than one tick on a busy machine.
+        for (let i = 0; i < 100 && !connHost.querySelector('p[role="alert"]'); i++) {
+          await new Promise((done) => setTimeout(done, 5));
+        }
       });
       expect(connHost.querySelector('p[role="alert"]')?.textContent).toBe("GitLab projects unreachable");
 

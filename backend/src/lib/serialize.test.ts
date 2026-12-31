@@ -18,6 +18,7 @@ import {
   toIssues,
   toIssueSummaries,
   toProject,
+  toSharedIssue,
   toTicket,
   transcriptTitleFrom,
 } from "./serialize.ts";
@@ -62,6 +63,8 @@ describe("toProject", () => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -83,6 +86,12 @@ describe("toProject", () => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+      widgetColor: null,
+      widgetLauncherStyle: "circle",
+      widgetLauncherLabel: null,
+      widgetLogoUrl: null,
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });
@@ -119,6 +128,7 @@ describe("toIssue", () => {
     audioMime: "audio/webm",
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region,
     metadata,
     importSource: null,
@@ -229,6 +239,85 @@ describe("toIssue", () => {
     const plain = await toIssue(base, storage);
     expect(plain.events).toBeUndefined();
     expect(plain.crash).toBeUndefined();
+  });
+
+  it("signs attachment URLs on toIssue and omits attachments when absent", async () => {
+    const plain = await toIssue(base, storage);
+    expect(plain.attachments).toBeUndefined();
+
+    const withAttachments = await toIssue(
+      {
+        ...base,
+        attachments: [
+          {
+            id: "att1",
+            key: "p1/i1/attachments/att1.pdf",
+            filename: "invoice.pdf",
+            mime: "application/pdf",
+            sizeBytes: 2048,
+          },
+          {
+            id: "att2",
+            key: "p1/i1/attachments/att2.png",
+            filename: "error.png",
+            mime: "image/png",
+            sizeBytes: 5120,
+          },
+        ],
+      },
+      storage,
+    );
+    expect(withAttachments.attachments).toEqual([
+      {
+        id: "att1",
+        key: "p1/i1/attachments/att1.pdf",
+        url: "https://signed/p1/i1/attachments/att1.pdf",
+        filename: "invoice.pdf",
+        mime: "application/pdf",
+        sizeBytes: 2048,
+      },
+      {
+        id: "att2",
+        key: "p1/i1/attachments/att2.png",
+        url: "https://signed/p1/i1/attachments/att2.png",
+        filename: "error.png",
+        mime: "image/png",
+        sizeBytes: 5120,
+      },
+    ]);
+  });
+
+  it("exposes guest-safe attachment URLs on toSharedIssue without leaking storage keys", () => {
+    const shared = toSharedIssue(
+      {
+        ...base,
+        attachments: [
+          {
+            id: "att1",
+            key: "p1/i1/attachments/att1.har",
+            filename: "network.har",
+            mime: "application/json",
+            sizeBytes: 1234,
+          },
+        ],
+      },
+      { name: "Project", sentryOrg: null },
+      (part) => `/api/share/tok/files/${part}`,
+      false,
+      false,
+      false,
+      (id) => `/api/share/tok/files/attachments/${id}`,
+    );
+    expect(shared.attachments).toEqual([
+      {
+        id: "att1",
+        key: "att1",
+        url: "/api/share/tok/files/attachments/att1",
+        filename: "network.har",
+        mime: "application/json",
+        sizeBytes: 1234,
+      },
+    ]);
   });
 
   it("maps a recording: video present, screenshot/region absent", async () => {
@@ -391,6 +480,7 @@ describe("toIssues", () => {
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region,
     metadata,
     importSource: null,

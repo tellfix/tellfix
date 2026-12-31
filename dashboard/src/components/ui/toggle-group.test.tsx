@@ -2,7 +2,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { FilterToggleGroup, FilterToggleItem } from "./toggle-group";
+import { FilterToggleGroup, FilterToggleItem, ToggleGroup, ToggleGroupItem } from "./toggle-group";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,5 +55,35 @@ describe("FilterToggleGroup", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(document.activeElement).toBe(buttons[2]);
+  });
+
+  it("defines semantic pressed states on ToggleGroupItem and FilterToggleItem", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        <>
+          <ToggleGroup type="single" defaultValue="a" aria-label="View">
+            <ToggleGroupItem value="a">A</ToggleGroupItem>
+            <ToggleGroupItem value="b">B</ToggleGroupItem>
+          </ToggleGroup>
+          <DemoFilterBar />
+        </>,
+      ),
+    );
+
+    const items = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    expect(items.length).toBe(5);
+    for (const item of items) {
+      const classes = item.className.split(/\s+/);
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "active:bg-interactive-hover",
+          "active:text-emphasis",
+          "data-[state=on]:active:opacity-80",
+        ]),
+      );
+    }
   });
 });

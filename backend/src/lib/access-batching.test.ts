@@ -78,6 +78,7 @@ function makeIssue(id: string, projectId: string): IssueRecord {
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     metadata: {
       url: "https://app.acme.test",
@@ -176,6 +177,8 @@ function seedMultiTeamFixture(opts: {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       createdAt: new Date(2000 + t),
     });
 

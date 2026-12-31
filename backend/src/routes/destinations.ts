@@ -120,6 +120,8 @@ const slackChannelId = z.string().regex(/^[CG][A-Z0-9]{5,30}$/, "Not a Slack cha
 const slackConfig = z.object({
   channelId: slackChannelId,
   featureChannelId: slackChannelId.optional(),
+  interactiveActions: z.boolean().optional(),
+  threadUpdates: z.boolean().optional(),
 });
 
 const jiraId = z.string().refine(isJiraId, "Not a Jira id");
@@ -638,7 +640,11 @@ export const destinationsRoute = new Hono<AppEnv>()
     const integrations = requireModule(c.get("store"), "integrations");
     const rows = await integrations.deliveryTargets(access.project.id, { includePaused: true });
     return c.json(
-      rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })),
+      rows.map(({ destination, connection }) => ({
+        ...toDestination(destination),
+        label: connection.label,
+        connectionStatus: connection.status,
+      })),
     );
   })
   // Azure DevOps destinations are proved before they are saved: each kind of

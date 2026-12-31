@@ -10,18 +10,19 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
+import { WidgetTargetingEditor } from "../components/WidgetTargetingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { TriageRulesSettings } from "../components/TriageRulesSettings";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
-import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetIssueLists } from "../lib/boot-cache";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
@@ -35,7 +36,7 @@ import { saveLabel, useSaveFeedback } from "../lib/use-save-feedback";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
-type SettingsTab = "general" | "install" | "destinations" | "tools";
+type SettingsTab = "general" | "install" | "automations" | "destinations" | "tools";
 
 function ProjectName({
   project,
@@ -69,28 +70,32 @@ function ProjectName({
   }
 
   return (
-    <div>
-      <form onSubmit={save} className="flex items-center gap-2">
-        <Input
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            feedback.clear();
-          }}
-          maxLength={100}
-          readOnly={feedback.pending}
-          aria-label="Project name"
-        />
-        <Button
-          type="submit"
-          variant="secondary"
-          aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
-        >
-          {saveLabel(feedback)}
-        </Button>
-      </form>
-      {feedback.error && <StatusBanner className="mt-2 text-xs">{feedback.error}</StatusBanner>}
-    </div>
+    <form onSubmit={save}>
+      <FormField label="Project name" labelClassName="mb-1.5 text-xs text-muted" error={feedback.error}>
+        {(control) => (
+          <div className="flex items-center gap-2">
+            <Input
+              {...control}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                feedback.clear();
+              }}
+              maxLength={100}
+              readOnly={feedback.pending}
+              aria-label="Project name"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
+            >
+              {saveLabel(feedback)}
+            </Button>
+          </div>
+        )}
+      </FormField>
+    </form>
   );
 }
 
@@ -231,6 +236,8 @@ export function Settings() {
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
+  const triageOn = has("triage");
+  const featuresOn = has("features");
   // Back from a tool's OAuth screen (`?github=connected`): read once, when
   // the list mounts, to open that tool's form. The card clears the param.
   const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
@@ -242,6 +249,7 @@ export function Settings() {
   const tabs: Array<{ key: SettingsTab; label: string }> = [
     { key: "general", label: "General" },
     { key: "install", label: "Install" },
+    ...(triageOn ? [{ key: "automations" as const, label: "Automations" }] : []),
     ...(integrationsOn ? [{ key: "destinations" as const, label: "Destinations" }] : []),
     { key: "tools", label: "Tools" },
   ];
@@ -272,8 +280,12 @@ export function Settings() {
       title="Settings"
       subtitle={
         integrationsOn
-          ? `Project basics, install code, and report destinations for ${project.name}.`
-          : `Project basics, install code, and tools for ${project.name}.`
+          ? triageOn
+            ? `Project basics, install code, automations, and report destinations for ${project.name}.`
+            : `Project basics, install code, and report destinations for ${project.name}.`
+          : triageOn
+            ? `Project basics, install code, automations, and tools for ${project.name}.`
+            : `Project basics, install code, and tools for ${project.name}.`
       }
     >
       <nav aria-label="Settings sections" className="mb-8 flex flex-wrap items-center gap-1">
@@ -352,6 +364,22 @@ export function Settings() {
             </SettingsSection>
           )}
 
+          <SettingsSection
+            label="Widget targeting"
+            hint={
+              admin
+                ? "Control which URL paths, devices, and user segments see the floating widget."
+                : "Control which URL paths, devices, and user segments see the floating widget. Team admins change settings."
+            }
+          >
+            <WidgetTargetingEditor
+              key={`targeting:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
+
           {/* Hidden, like the install tabs, until an SDK can send an app
               report; shown anyway once a project has apps listed (set
               through the API), so a filter is never out of sight. */}
@@ -386,7 +414,10 @@ export function Settings() {
           )}
 
           {project.widgetBranding && (
-            <SettingsSection label="Widget branding" hint="Choose what visitors see below the feedback options.">
+            <SettingsSection
+              label="Widget branding"
+              hint="Match the embedded widget to your brand colors, button text, and logo."
+            >
               <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
@@ -417,7 +448,7 @@ export function Settings() {
               }
             >
               <PortalSettingsEditor
-                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                key={`portal:${project.id}`}
                 project={project}
                 admin={admin}
                 onChange={setProject}
@@ -448,6 +479,7 @@ export function Settings() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <button
@@ -487,6 +519,19 @@ export function Settings() {
           )}
 
           {has("reviewLinks") && <ReviewLinksSection project={project} admin={admin} />}
+        </div>
+      )}
+
+      {activeTab === "automations" && triageOn && (
+        <div>
+          <TriageRulesSettings
+            key={`triage-rules:${project.id}`}
+            projectId={project.id}
+            teamId={project.team.id}
+            canManage={admin}
+            integrationsEnabled={integrationsOn}
+            collaborationEnabled={has("collaboration")}
+          />
         </div>
       )}
 
@@ -588,6 +633,7 @@ export function Settings() {
               key={`import:${project.id}`}
               projectId={project.id}
               admin={admin}
+              featuresEnabled={featuresOn}
               onImported={(added) => {
                 forgetIssueLists();
                 setProject(withImported(project, added));

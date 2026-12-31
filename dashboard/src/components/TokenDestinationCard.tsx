@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { disconnectConfirmationText } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { DestinationStatusBadge, DisconnectButton, InertDimmedSection, InlineConfirm } from "./DestinationControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
@@ -48,11 +49,18 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
   isAvailable: (state: IntegrationsState) => boolean;
   unavailableMessage: string;
   reauthMessage: (label: string) => ReactNode;
-  renderTokenForm: (args: { connection: IntegrationConnection | undefined; onConnected: () => void }) => ReactNode;
+  renderTokenForm: (args: {
+    connection: IntegrationConnection | undefined;
+    onConnected: () => void;
+    onBusyChange: (busy: boolean) => void;
+  }) => ReactNode;
   renderSettings: (props: TokenDestinationSettingsProps<P>) => ReactNode;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [changingToken, setChangingToken] = useState(false);
+  // A token being checked connects even if its card is gone: no Cancel meanwhile.
+  const [checkingToken, setCheckingToken] = useState(false);
   // One action for the whole card: a disconnect and a save or test below must
   // not run at once.
   const { busy, pending, setPending, error: disconnectError, run } = useDestinationAction();
@@ -81,7 +89,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
             enabled={destination?.enabled ?? true}
           />
         </div>
-        {connection && (
+        {connection ? (
           <div className="flex items-center gap-1">
             <span className="mr-1 text-xs text-muted">{connection.label} · token</span>
             <Button
@@ -106,6 +114,19 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
               }}
             />
           </div>
+        ) : (
+          onDismiss && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-dismiss-card
+              disabled={checkingToken}
+              onClick={onDismiss}
+            >
+              Cancel
+            </Button>
+          )
         )}
       </div>
 
@@ -145,11 +166,11 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
         ) : !isAvailable(data.state) ? (
           <p className="text-sm text-muted">{unavailableMessage}</p>
         ) : !connection || changingToken ? (
-          renderTokenForm({ connection, onConnected })
+          renderTokenForm({ connection, onConnected, onBusyChange: setCheckingToken })
         ) : connection.status === "needs_reauth" ? (
           <>
             <p className="text-sm text-error">{reauthMessage(connection.label)}</p>
-            {renderTokenForm({ connection, onConnected })}
+            {renderTokenForm({ connection, onConnected, onBusyChange: setCheckingToken })}
           </>
         ) : (
           <Fragment key={`${connection.id}:${destination?.id ?? "new"}`}>

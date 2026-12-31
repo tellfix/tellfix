@@ -35,6 +35,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "t1", name: "Core", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -425,28 +427,42 @@ describe("Features status filter URL persistence", () => {
 });
 
 describe("Features and the public portal", () => {
-  it("shows nothing of the portal while it is off, even with a slug saved", async () => {
+  it("lets admins stage public features and links to Settings while the portal is off, with no live portal link", async () => {
+    const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalSlug: "web-app" });
     expect(host.textContent).toContain("Dark mode");
-    expect(host.textContent).not.toMatch(/Private|Public/);
     expect(host.querySelector('a[href^="/p/"]')).toBeNull();
+    expect(host.querySelector('a[href="/projects/p1/settings"]')?.textContent).toContain("Portal settings");
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent).toBe("Private");
+    await act(async () => toggle?.click());
+    expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    expect(
+      host.querySelector('button[aria-label="Public (portal off): hide Dark mode from portal"]')?.textContent,
+    ).toBe("Public (portal off)");
   });
 
   it("links to the portal and publishes a feature from its row while it is on", async () => {
     const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalEnabled: true, portalSlug: "web-app" });
     expect(host.querySelector('a[href="/p/web-app/features"]')).not.toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
-    expect(toggle?.textContent).toBe("Private");
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent?.trim()).toBe("Private");
+    expect(toggle?.getAttribute("aria-label")?.startsWith(toggle.textContent?.trim() ?? "")).toBe(true);
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
     // the row says so from the answer, without reading the board again
-    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    const publicToggle = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Public: hide Dark mode from portal"]',
+    );
+    expect(publicToggle?.textContent?.trim()).toBe("Public");
+    expect(publicToggle?.getAttribute("aria-label")?.startsWith(publicToggle.textContent?.trim() ?? "")).toBe(true);
     expect(api.listFeatures).toHaveBeenCalledTimes(1);
     expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
-  it("offers publishing to admins and owners only, on the list and on the feature", async () => {
+  it("offers publishing toggles to admins and owners only, and shows read-only Public status to members", async () => {
     for (const role of ["owner", "admin", "member"] as const) {
       const project = {
         ...PROJECT,
@@ -460,11 +476,20 @@ describe("Features and the public portal", () => {
           expect(host.querySelector("h1")).not.toBeNull();
           const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent));
           expect(toggles, `${role} ${path}`).toHaveLength(role === "member" ? 0 : 1);
+          if (role === "member" && isPublic) {
+            expect(host.textContent).toContain("Public");
+          }
           unmount();
           host.remove();
         }
       }
     }
+  });
+
+  it("hides the Portal settings link from non-admin members when the portal is off", async () => {
+    const memberProject = { ...PROJECT, team: { ...PROJECT.team, role: "member" as const } };
+    const host = await board(memberProject, { feature: { ...FEATURE, isPublic: false } });
+    expect(host.querySelector('a[href="/projects/p1/settings"]')).toBeNull();
   });
 });
 
@@ -615,5 +640,183 @@ describe("Features CSV export", () => {
       await Promise.resolve();
     });
     expect([...zeroReqHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Export"))).toBeUndefined();
+  });
+});
+
+describe("Features empty filtered state", () => {
+  it("renders a reset button when the active status filter matches no features and resets to all", async () => {
+    const shipped = makeFeature({ id: "f1", title: "Dark mode", status: "shipped" });
+    vi.spyOn(api, "listFeatures").mockResolvedValue([shipped]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+
+    const { host, router } = mountApp(["/projects/p1/features"]);
+    await flush();
+
+    expect(findPill(host, "Open")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("No open features.");
+    expect(host.textContent).not.toContain("Dark mode");
+
+    const resetBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Show all features",
+    );
+    expect(resetBtn).toBeDefined();
+
+    clickElement(resetBtn);
+
+    expect(router.state.location.search).toBe("?status=all");
+    expect(findPill(host, "All")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("Dark mode");
+  });
+});
+
+describe("Features inline New feature form", () => {
+  function headerNewFeatureButton(host: HTMLElement): HTMLButtonElement | undefined {
+    return [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "New feature");
+  }
+
+  function setInputValue(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("toggles aria-expanded, dismisses on Cancel click, and returns focus to the header button", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    expect(trigger).toBeDefined();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("form")).toBeNull();
+
+    clickElement(trigger);
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    const form = host.querySelector("form");
+    expect(form).not.toBeNull();
+    const input = form?.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    const cancelBtn = [...(form?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn).toBeDefined();
+    expect(cancelBtn?.type).toBe("button");
+
+    clickElement(cancelBtn);
+    expect(host.querySelector("form")).toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("dismisses on Escape key press and returns focus to the header button", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const input = host.querySelector<HTMLInputElement>("form input");
+    expect(input).not.toBeNull();
+
+    const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      input?.dispatchEvent(ev);
+    });
+
+    expect(ev.defaultPrevented).toBe(true);
+    expect(host.querySelector("form")).toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("ignores Escape during IME composition (isComposing and keyCode 229)", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const input = host.querySelector<HTMLInputElement>("form input");
+    expect(input).not.toBeNull();
+
+    const composingEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input?.dispatchEvent(composingEvent);
+    });
+    expect(composingEvent.defaultPrevented).toBe(false);
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    const safariImeEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(safariImeEvent, "keyCode", { value: 229 });
+    act(() => {
+      input?.dispatchEvent(safariImeEvent);
+    });
+    expect(safariImeEvent.defaultPrevented).toBe(false);
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("blocks Escape and Cancel dismissal while a create request is in flight and keeps errors visible", async () => {
+    let rejectCreate!: (error: Error) => void;
+    vi.spyOn(api, "createFeature").mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+    );
+
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const form = host.querySelector("form");
+    const input = form?.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    if (input) setInputValue(input, "Invoice export");
+
+    // A browser drops the focus of a field as it is disabled; jsdom keeps it,
+    // and won't blur a disabled one, so it goes just before.
+    act(() => input?.blur());
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      form?.requestSubmit();
+    });
+
+    const cancelBtn = [...(form?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn?.disabled).toBe(true);
+    expect(trigger?.disabled).toBe(true);
+
+    // Attempt Escape and Cancel while busy
+    act(() => {
+      form?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      cancelBtn?.click();
+    });
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    // When the request fails, the error stays visible in the open form
+    await act(async () => {
+      rejectCreate(new Error("Title already taken"));
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("Title already taken");
+    expect(cancelBtn?.disabled).toBe(false);
+    // and the field has the focus again, so Escape reaches the form
+    expect(document.activeElement).toBe(input);
+
+    // Now Cancel clears the error, closes the form, and returns focus
+    clickElement(cancelBtn);
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.textContent).not.toContain("Title already taken");
+    expect(document.activeElement).toBe(trigger);
   });
 });
