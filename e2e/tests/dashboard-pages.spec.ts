@@ -14,8 +14,9 @@ test("a desktop page never outgrows the window, and its filters stay readable", 
   browser,
   request,
 }, testInfo) => {
-  // twelve page loads, each waited out until its requests stop
-  test.setTimeout(240_000);
+  // twelve page loads, each waited out until its requests stop: over four
+  // minutes on a small machine
+  test.setTimeout(480_000);
   const { projectId, projectKey, email } = seed("seed-e2e-dashboard-pages.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
