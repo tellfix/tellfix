@@ -1,13 +1,16 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { ReportField } from "@tellfix/shared";
 import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { Camera, ImageOff, Pencil } from "./icons.tsx";
+import { Camera, Pencil } from "./icons.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
+import { deepActiveElement } from "../lib/modal-focus.ts";
+import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
 import { ContentError } from "./ContentError.tsx";
@@ -47,6 +50,7 @@ export function FeatureComposer({
   screenshotUrl,
   capturePending,
   captureFailed,
+  onRetryCapture,
   position,
   onScreenshot,
   onEditMarkup,
@@ -74,7 +78,30 @@ export function FeatureComposer({
   const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const addScreenshotRef = useRef<HTMLButtonElement>(null);
+  const removedFocusRef = useRef(false);
   const hasShot = !!screenshotUrl || !!capturePending;
+  const { pendingRef, retryButtonRef, editMarkupRef, handleRetryCapture } = useCaptureRetryFocus({
+    capturePending,
+    captureFailed,
+    screenshotUrl,
+    onRetryCapture,
+    fallbackRef: textareaRef,
+  });
+
+  const handleRemoveScreenshot = () => {
+    removedFocusRef.current = true;
+    onRemoveScreenshot();
+  };
+
+  useLayoutEffect(() => {
+    if (!removedFocusRef.current || captureFailed || hasShot) return;
+    removedFocusRef.current = false;
+    const active = deepActiveElement();
+    if (!active || active === document.body || active === document.documentElement) {
+      addScreenshotRef.current?.focus();
+    }
+  }, [captureFailed, hasShot]);
 
   const draft = useComposerDraftState({
     hasContent:
@@ -185,16 +212,19 @@ export function FeatureComposer({
       </div>
 
       {captureFailed ? (
-        <p
-          role="alert"
-          aria-live="assertive"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
-        >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your idea still gets
-          through.
-        </p>
+        <CaptureFailedNotice
+          className="mt-3"
+          message="Couldn't grab the screenshot - your idea still gets through."
+          onRetry={handleRetryCapture}
+          onDismiss={handleRemoveScreenshot}
+          retryButtonRef={retryButtonRef}
+        />
       ) : hasShot ? (
-        <div className="mt-3 flex items-center gap-2.5">
+        <div
+          ref={pendingRef}
+          tabIndex={capturePending ? -1 : undefined}
+          className={`mt-3 flex items-center gap-2.5${capturePending ? " rounded-md focus-ring" : ""}`}
+        >
           {screenshotUrl ? (
             <img
               src={screenshotUrl}
@@ -211,18 +241,26 @@ export function FeatureComposer({
             <span className="text-xs text-default">Screenshot attached</span>
             <div className="flex items-center gap-3">
               {onEditMarkup && screenshotUrl && (
-                <CompactActionButton onClick={onEditMarkup} className="text-default hover:text-emphasis">
+                <CompactActionButton
+                  ref={editMarkupRef}
+                  onClick={onEditMarkup}
+                  className="text-default hover:text-emphasis"
+                >
                   <Pencil className="h-3 w-3" /> Edit markup
                 </CompactActionButton>
               )}
-              <CompactActionButton onClick={onRemoveScreenshot} className="text-muted hover:text-emphasis">
+              <CompactActionButton onClick={handleRemoveScreenshot} className="text-muted hover:text-emphasis">
                 Remove
               </CompactActionButton>
             </div>
           </div>
         </div>
       ) : (
-        <CompactActionButton onClick={onScreenshot} className="mt-3 text-default hover:text-emphasis">
+        <CompactActionButton
+          ref={addScreenshotRef}
+          onClick={onScreenshot}
+          className="mt-3 text-default hover:text-emphasis"
+        >
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </CompactActionButton>
       )}

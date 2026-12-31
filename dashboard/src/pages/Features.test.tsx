@@ -668,3 +668,155 @@ describe("Features empty filtered state", () => {
     expect(host.textContent).toContain("Dark mode");
   });
 });
+
+describe("Features inline New feature form", () => {
+  function headerNewFeatureButton(host: HTMLElement): HTMLButtonElement | undefined {
+    return [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "New feature");
+  }
+
+  function setInputValue(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("toggles aria-expanded, dismisses on Cancel click, and returns focus to the header button", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    expect(trigger).toBeDefined();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("form")).toBeNull();
+
+    clickElement(trigger);
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    const form = host.querySelector("form");
+    expect(form).not.toBeNull();
+    const input = form?.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    const cancelBtn = [...(form?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn).toBeDefined();
+    expect(cancelBtn?.type).toBe("button");
+
+    clickElement(cancelBtn);
+    expect(host.querySelector("form")).toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("dismisses on Escape key press and returns focus to the header button", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const input = host.querySelector<HTMLInputElement>("form input");
+    expect(input).not.toBeNull();
+
+    const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      input?.dispatchEvent(ev);
+    });
+
+    expect(ev.defaultPrevented).toBe(true);
+    expect(host.querySelector("form")).toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("ignores Escape during IME composition (isComposing and keyCode 229)", async () => {
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const input = host.querySelector<HTMLInputElement>("form input");
+    expect(input).not.toBeNull();
+
+    const composingEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input?.dispatchEvent(composingEvent);
+    });
+    expect(composingEvent.defaultPrevented).toBe(false);
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    const safariImeEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(safariImeEvent, "keyCode", { value: 229 });
+    act(() => {
+      input?.dispatchEvent(safariImeEvent);
+    });
+    expect(safariImeEvent.defaultPrevented).toBe(false);
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("blocks Escape and Cancel dismissal while a create request is in flight and keeps errors visible", async () => {
+    let rejectCreate!: (error: Error) => void;
+    vi.spyOn(api, "createFeature").mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+    );
+
+    const host = await board(PROJECT);
+    const trigger = headerNewFeatureButton(host);
+    clickElement(trigger);
+
+    const form = host.querySelector("form");
+    const input = form?.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    if (input) setInputValue(input, "Invoice export");
+
+    // A browser drops the focus of a field as it is disabled; jsdom keeps it,
+    // and won't blur a disabled one, so it goes just before.
+    act(() => input?.blur());
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      form?.requestSubmit();
+    });
+
+    const cancelBtn = [...(form?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn?.disabled).toBe(true);
+    expect(trigger?.disabled).toBe(true);
+
+    // Attempt Escape and Cancel while busy
+    act(() => {
+      form?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      cancelBtn?.click();
+    });
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    // When the request fails, the error stays visible in the open form
+    await act(async () => {
+      rejectCreate(new Error("Title already taken"));
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("Title already taken");
+    expect(cancelBtn?.disabled).toBe(false);
+    // and the field has the focus again, so Escape reaches the form
+    expect(document.activeElement).toBe(input);
+
+    // Now Cancel clears the error, closes the form, and returns focus
+    clickElement(cancelBtn);
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.textContent).not.toContain("Title already taken");
+    expect(document.activeElement).toBe(trigger);
+  });
+});

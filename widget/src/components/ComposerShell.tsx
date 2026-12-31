@@ -23,6 +23,8 @@ import type { SubmitBlock } from "../lib/use-submit-block.ts";
 export interface ComposerBaseProps {
   /** The screenshot could not be taken. The report still goes out with words. */
   captureFailed?: boolean;
+  /** Retry capturing the screenshot when `captureFailed` is true. */
+  onRetryCapture?: () => void;
   /** The viewport corner it sits in. */
   position: Position;
   /** Throw the draft away and close. */

@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReportField } from "@tellfix/shared";
 import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { ImageOff, Pencil } from "./icons.tsx";
+import { Pencil } from "./icons.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
+import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
 import { ContentError } from "./ContentError.tsx";
 
@@ -53,6 +55,7 @@ export function Composer({
   onDeleteVoice,
   capturePending,
   captureFailed,
+  onRetryCapture,
   position,
   onCancel,
   onEditMarkup,
@@ -119,6 +122,13 @@ export function Composer({
     () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
     [capturePending, announce],
   );
+  const { pendingRef, retryButtonRef, editMarkupRef, handleRetryCapture } = useCaptureRetryFocus({
+    capturePending,
+    captureFailed,
+    screenshotUrl,
+    onRetryCapture,
+    fallbackRef: textareaRef,
+  });
 
   const canSend = !captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady;
   const block = useSubmitBlock(draft.voiceBusy, canSend);
@@ -167,18 +177,21 @@ export function Composer({
     >
       {capturePending ? (
         // Static words, not a spinner: nothing in the widget moves.
-        <div className="mb-3 flex h-40 items-center justify-center rounded-lg bg-background">
+        <div
+          key="capture-pending"
+          ref={pendingRef}
+          tabIndex={-1}
+          className="mb-3 flex h-40 items-center justify-center rounded-lg bg-background focus-ring"
+        >
           <span className="text-xs text-muted">Grabbing the screenshot…</span>
         </div>
       ) : captureFailed ? (
-        <p
-          role="alert"
-          aria-live="assertive"
-          className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
-        >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
-          through.
-        </p>
+        <CaptureFailedNotice
+          className="mb-3"
+          message="Couldn't grab the screenshot - your note still gets through."
+          onRetry={handleRetryCapture}
+          retryButtonRef={retryButtonRef}
+        />
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="mb-3 overflow-hidden rounded-lg">
@@ -197,6 +210,7 @@ export function Composer({
           <img src={screenshotUrl} alt="Captured screenshot" className="max-h-44 w-full bg-background object-contain" />
           {onEditMarkup && (
             <button
+              ref={editMarkupRef}
               type="button"
               onClick={onEditMarkup}
               className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
