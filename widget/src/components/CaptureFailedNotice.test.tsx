@@ -110,6 +110,77 @@ describe("Composer capture failure recovery", () => {
     expect(alert?.textContent).toContain("Couldn't grab the screenshot - your note still gets through.");
     expect(findButton("Retry capture")).toBeUndefined();
   });
+
+  it("keeps keyboard focus in the screenshot slot while retrying, returns it to Retry capture on failure, and moves it to Edit markup on success", () => {
+    const renderComposer = (props: { capturePending?: boolean; captureFailed?: boolean; screenshotUrl?: string }) => {
+      act(() => {
+        root.render(
+          <Composer
+            {...props}
+            onRetryCapture={() => {}}
+            onEditMarkup={() => {}}
+            position="bottom-right"
+            onCancel={() => {}}
+            onSubmit={() => {}}
+          />,
+        );
+      });
+    };
+
+    renderComposer({ captureFailed: true });
+    const retryBtn = findButton("Retry capture");
+    act(() => retryBtn?.focus());
+    expect(document.activeElement).toBe(retryBtn);
+
+    // Activate Retry capture -> transitions to capturePending
+    act(() => retryBtn?.click());
+    renderComposer({ capturePending: true });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain("Grabbing the screenshot");
+
+    // Repeated failure -> returns focus to Retry capture
+    renderComposer({ captureFailed: true });
+    const retryAgainBtn = findButton("Retry capture");
+    expect(document.activeElement).toBe(retryAgainBtn);
+
+    // Retry again -> succeeds -> moves focus to Edit markup
+    act(() => retryAgainBtn?.click());
+    renderComposer({ capturePending: true });
+    expect(document.activeElement?.textContent).toContain("Grabbing the screenshot");
+
+    renderComposer({ screenshotUrl: "blob:recovered" });
+    expect(document.activeElement).toBe(findButton("Edit markup"));
+  });
+
+  it("does not steal focus if the user moves to the textarea while retry is pending", () => {
+    const renderComposer = (props: { capturePending?: boolean; captureFailed?: boolean; screenshotUrl?: string }) => {
+      act(() => {
+        root.render(
+          <Composer
+            {...props}
+            onRetryCapture={() => {}}
+            onEditMarkup={() => {}}
+            position="bottom-right"
+            onCancel={() => {}}
+            onSubmit={() => {}}
+          />,
+        );
+      });
+    };
+
+    renderComposer({ captureFailed: true });
+    const retryBtn = findButton("Retry capture");
+    act(() => retryBtn?.focus());
+    act(() => retryBtn?.click());
+    renderComposer({ capturePending: true });
+
+    const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+    act(() => textarea?.focus());
+    expect(document.activeElement).toBe(textarea);
+
+    renderComposer({ screenshotUrl: "blob:recovered" });
+    expect(document.activeElement).toBe(textarea);
+  });
 });
 
 describe("FeatureComposer capture failure recovery", () => {
@@ -168,5 +239,42 @@ describe("FeatureComposer capture failure recovery", () => {
     expect(removeBtn).toBeDefined();
     act(() => removeBtn?.click());
     expect(onRemoveScreenshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves keyboard focus across Retry capture and returns focus to Add a screenshot on Remove", () => {
+    const renderFeature = (props: { capturePending?: boolean; captureFailed?: boolean; screenshotUrl?: string }) => {
+      act(() => {
+        root.render(
+          <FeatureComposer
+            {...props}
+            onRetryCapture={() => {}}
+            onEditMarkup={() => {}}
+            onRemoveScreenshot={() => {}}
+            onScreenshot={() => {}}
+            position="bottom-right"
+            onCancel={() => {}}
+            onSubmit={() => {}}
+          />,
+        );
+      });
+    };
+
+    renderFeature({ captureFailed: true });
+    const removeBtn = findButton("Remove");
+    act(() => removeBtn?.focus());
+    act(() => removeBtn?.click());
+    renderFeature({});
+    expect(document.activeElement).toBe(findButton("Add a screenshot"));
+
+    renderFeature({ captureFailed: true });
+    const retryBtn = findButton("Retry capture");
+    act(() => retryBtn?.focus());
+    act(() => retryBtn?.click());
+    renderFeature({ capturePending: true });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain("Screenshot attached");
+
+    renderFeature({ screenshotUrl: "blob:feat-recovered" });
+    expect(document.activeElement).toBe(findButton("Edit markup"));
   });
 });

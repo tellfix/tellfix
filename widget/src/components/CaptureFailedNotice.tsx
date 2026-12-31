@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, RotateCcw } from "./icons.tsx";
 
@@ -8,13 +9,21 @@ export interface CaptureFailedNoticeProps {
   onRetry?: () => void;
   /** Dismiss the failed screenshot state (e.g. restore "Add a screenshot"). */
   onDismiss?: () => void;
+  /** Optional ref for restoring keyboard focus to the Retry capture button. */
+  retryButtonRef?: RefObject<HTMLButtonElement | null>;
   /** Spacing classes applied to the outer notice container. */
   className?: string;
 }
 
 /** Inline alert shown in a composer when screenshot capture fails, with optional
  *  one-click retry and dismiss actions. */
-export function CaptureFailedNotice({ message, onRetry, onDismiss, className }: CaptureFailedNoticeProps) {
+export function CaptureFailedNotice({
+  message,
+  onRetry,
+  onDismiss,
+  retryButtonRef,
+  className,
+}: CaptureFailedNoticeProps) {
   return (
     <div
       role="alert"
@@ -29,6 +38,7 @@ export function CaptureFailedNotice({ message, onRetry, onDismiss, className }: 
         <div className="flex flex-wrap items-center gap-3 pl-5.5">
           {onRetry && (
             <CompactActionButton
+              ref={retryButtonRef}
               onClick={onRetry}
               className="-ml-1.5 px-1.5 font-bold text-emphasis hover:bg-interactive-hover"
             >

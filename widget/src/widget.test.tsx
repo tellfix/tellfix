@@ -2848,20 +2848,24 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         ),
       ).toBe(true);
 
-      // First retry fails again: returns to failed notice and preserves typed note
-      act(() => findButton("Retry capture")?.click());
+      // First retry fails again: returns to failed notice, keeps focus on Retry capture, and preserves typed note
+      const firstRetryBtn = findButton("Retry capture");
+      act(() => firstRetryBtn?.focus());
+      act(() => firstRetryBtn?.click());
       await eventually(() => {
         expect(attempt).toBe(2);
         expect(findButton("Retry capture")).toBeDefined();
       });
+      expect(shadow()?.activeElement).toBe(findButton("Retry capture"));
       expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Checkout button freezes on click");
 
-      // Second retry succeeds: screenshot preview and Edit markup appear, typed note preserved
+      // Second retry succeeds: screenshot preview and Edit markup appear, focus lands on Edit markup, typed note preserved
       act(() => findButton("Retry capture")?.click());
       await eventually(() => {
         expect(shadow()?.querySelector('img[alt="Captured screenshot"]')).not.toBeNull();
       });
       expect(findButton("Edit markup")).toBeDefined();
+      expect(shadow()?.activeElement).toBe(findButton("Edit markup"));
       expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Checkout button freezes on click");
 
       // Submitting sends the preserved text and recovered screenshot
@@ -2947,14 +2951,17 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       ).toBe(true);
       expect(findButton("Remove")).toBeDefined();
 
-      // Clicking Remove clears the alert and restores Add a screenshot without losing draft
-      act(() => findButton("Remove")?.click());
+      // Clicking Remove clears the alert and restores Add a screenshot (with focus) without losing draft
+      const removeBtn = findButton("Remove");
+      act(() => removeBtn?.focus());
+      act(() => removeBtn?.click());
       expect(
         Array.from(shadow()?.querySelectorAll('[role="alert"]') ?? []).some((el) =>
           el.textContent?.includes("Couldn't grab the screenshot"),
         ),
       ).toBe(false);
       expect(findButton("Add a screenshot")).toBeDefined();
+      expect(shadow()?.activeElement).toBe(findButton("Add a screenshot"));
       expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Export reports as CSV");
       expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
 
@@ -2969,11 +2976,14 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       });
 
       shouldFail = false;
-      act(() => findButton("Retry capture")?.click());
+      const featRetryBtn = findButton("Retry capture");
+      act(() => featRetryBtn?.focus());
+      act(() => featRetryBtn?.click());
       await eventually(() => {
         expect(shadow()?.querySelector('img[alt="Attached screenshot"]')).not.toBeNull();
       });
       expect(findButton("Edit markup")).toBeDefined();
+      expect(shadow()?.activeElement).toBe(findButton("Edit markup"));
       expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Export reports as CSV");
       expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
     } finally {
