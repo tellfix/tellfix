@@ -116,6 +116,13 @@ describe("redactUrl, by value", () => {
     expect(redactUrl(url)).toBe(url);
   });
 
+  it("reads an address inside another that ends in half an emoji", () => {
+    for (const redact of [redactUrl, redactAssetUrl, redactSecrets]) {
+      expect(redact("/x?next=/invite/X7K2P9/\uD83D")).toBe("/x?next=%2Finvite%2Fredacted%2F%EF%BF%BD");
+      expect(redact("/x?next=/invite/X7K2P9/\u{1F600}")).toBe("/x?next=%2Finvite%2Fredacted%2F%F0%9F%98%80");
+    }
+  });
+
   it("stays quick on a hostile address", () => {
     const started = performance.now();
     for (const part of ["/a", "a-", "?a=/", "%2F", "a.", "-", "eyJaaaaaa.", "-eyJaaaaaa", "sk-", "//", "Aa1"]) {

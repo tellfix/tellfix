@@ -115,6 +115,10 @@ function decode(text: string): string {
  *  in a format nothing else has. */
 const isSecretValue = (value: string): boolean => hasSecretFormat(decode(value));
 
+/** `encodeURIComponent`, which throws on half an emoji: one badly written link
+ *  on the page must not cost the whole recording. */
+const encode = (text: string): string => encodeURIComponent(text.replace(/[\uD800-\uDFFF]/gu, "\uFFFD"));
+
 const plainName = (name: string): string => name.toLowerCase().replace(/[-_.]/g, "");
 
 /** Whether a name says outright that its value is secret (`csrf-token`,
@@ -373,7 +377,7 @@ function redactAddress(url: string, asset: boolean, depth: number): string {
     if ((name && isSecretParam(name)) || hasSecretFormat(decoded)) return REDACTED;
     if (depth < MAX_NESTED && /^\/|^[a-z][\w+.-]*:\/\//i.test(decoded)) {
       const inner = redactAddress(decoded, asset, depth + 1);
-      return inner === decoded ? value : encodeURIComponent(inner);
+      return inner === decoded ? value : encode(inner);
     }
     // `?t=`, `?k=`: a name that says nothing, as reset links have. `id` does.
     const vague = name.length <= 2 && key !== "id";
