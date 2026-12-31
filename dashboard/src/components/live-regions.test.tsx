@@ -55,6 +55,19 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+/** Each round is its own act(): React holds renders back until an act() ends, so a loop inside one sees nothing. */
+async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 2000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = fn();
+    if (result) return result;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error("Timed out waiting for condition");
+}
+
 function setInputValue(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1444,12 +1457,10 @@ describe("dashboard live regions", () => {
             <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
           </MemoryRouter>,
         );
-        // The connection, then its projects: more than one tick on a busy machine.
-        for (let i = 0; i < 100 && !connHost.querySelector('p[role="alert"]'); i++) {
-          await new Promise((done) => setTimeout(done, 5));
-        }
       });
-      expect(connHost.querySelector('p[role="alert"]')?.textContent).toBe("GitLab projects unreachable");
+      // The connection loads, then its projects off a timer that act() doesn't wait for.
+      const listAlert = await waitFor(() => connHost.querySelector('p[role="alert"]'));
+      expect(listAlert.textContent).toBe("GitLab projects unreachable");
 
       const disconnectBtn = [...connHost.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Disconnect",
