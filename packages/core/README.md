@@ -128,8 +128,36 @@ change, so `useSyncExternalStore` and friends can compare by reference.
 
 ## Privacy
 
+What never leaves the page, whatever the options:
+
+- What the user types: the text in every form field, hidden fields and picked
+  file names included, and rich-text editors. Which boxes are ticked shows. No
+  option turns this off.
+- Secrets in addresses: the page's own, and every link, image, form, frame and
+  inline style in a recording, plus the report's requests and steps. That is
+  the value of a parameter with a secret name (`token`, `api_key`, `code`); a
+  JWT, a known API key or a long random string under any name or in the path;
+  and a short code or UUID after a word like `invite`, `reset` or `verify`.
+  `redactUrl()` does the same for a host that logs addresses itself.
+- Secrets in the page's text, its attributes, console lines, click labels and
+  comments: JWTs, well-known API keys, card numbers, and the addresses above
+  when they are written out. In recordings, also recovery codes in a box that
+  says so ("Backup codes").
+- In a recording, an attribute or `<meta>` tag whose name is secret
+  (`data-api-key`, `csrf-token`).
+
+What stays, because a developer needs it to find the record or the replay
+needs it to draw the page: names, emails and all other text; numbers, slugs,
+UUIDs and ids shorter than a token in addresses; build hashes in file names;
+and the signature or site key an image's address needs to load. So a few
+things can still get through: a short code in a path that says nothing about
+it (`/x/AB12`), a recovery code with no such words near it, a secret split over
+several elements. An unusually long record id (a Firebase user id, 32
+characters of hex) is taken for a token. Put `.rr-mask` or `.rr-block` on what
+must never be recorded.
+
 For a host that shows regulated data, everything a report carries can be cut
-down. None of it is on by default.
+down further. None of this is on by default.
 
 ```ts
 createTellfix({
@@ -147,6 +175,12 @@ createTellfix({
   }),
 });
 ```
+
+Masked means the words in attributes too: `title`, `aria-label`, `alt`,
+`placeholder`, a button's `value`, the usual tooltip attributes
+(`data-tooltip`, `data-title`) and `mailto:` and `tel:` links. Other `data-`
+attributes stay, since stylesheets select on them. A `.rr-block` element keeps
+only its size and class.
 
 With `maskScreenshots`, a screenshot boxes out `.rr-block` elements and covers
 form field values and masked text, line by line. It is off by default because
@@ -201,7 +235,7 @@ draft.startRecording({ audio: true }); // one recording can differ from the inst
 ```
 
 `recording.rrweb` is laid over the engine's defaults, but it cannot loosen
-privacy: `emit`, input masking and the `rr-` classes stay the engine's, and
+privacy: `emit`, `packFn`, input masking and the `rr-` classes stay the engine's, and
 text masking goes through `privacy`.
 
 `replayBuffer` costs the page something while it runs. It loads rrweb without
@@ -345,8 +379,5 @@ async function finish() {
   of rrweb itself should leave `replayBuffer` off.
 - Privacy defaults in recordings: inputs and rich-text editors
   (`contenteditable`) are masked; `.rr-block`, `.rr-mask` and `.rr-ignore` on
-  host elements are honoured. The page address, in the metadata and the
-  replay, loses the values of secret-looking parameters (`token`, `api_key`,
-  `code`, `password`, `tellfix_review`, ...) and of any review-link token, in
-  the query string and after `#`; `redactUrl()` is
-  exported for a host that logs addresses itself. More is opt-in, see Privacy.
+  host elements are honoured. Addresses, text and attributes lose their
+  secrets before an event is kept. More is opt-in, see Privacy.

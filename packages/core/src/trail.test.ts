@@ -49,6 +49,16 @@ describe("console", () => {
     expect(logged(trail).map((m) => m.level)).toEqual(["log", "info", "debug"]);
   });
 
+  it("takes secrets out of a line, one that the cut would halve too", () => {
+    const trail = start({ network: false });
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtYWRlLXVwIn0.c2lnbmF0dXJlLW1hZGUtdXA";
+    console.warn(`GET https://app.test/invite/X7K2P9 failed for ${jwt}`);
+    console.error(`${"x ".repeat(990)}${jwt}`);
+    const [first, second] = logged(trail).map((m) => m.text);
+    expect(first).toBe("GET https://app.test/invite/redacted failed for redacted");
+    expect(second).not.toContain("eyJ");
+  });
+
   it("keeps none when told not to, and leaves the console alone", () => {
     const warn = console.warn;
     const trail = start({ network: false, console: false, actions: false });
@@ -204,6 +214,15 @@ describe("requests", () => {
     await fetch("/api/cart");
     await settle();
     expect(made(trail).map((r) => r.url)).toEqual([`${location.origin}/api/cart`]);
+  });
+
+  it("matches what it's told to leave out against the address as requested", async () => {
+    stubFetch();
+    const trail = start({ console: false, ignore: ["/invite/X7K2P9"] });
+    await fetch("/invite/X7K2P9");
+    await fetch("/invite/Q4M8T2?t=a1b2c3d4e5f6");
+    await settle();
+    expect(made(trail).map((r) => r.url)).toEqual([`${location.origin}/invite/redacted?t=redacted`]);
   });
 
   it("when full, lets go of a request that went fine before a failure", async () => {

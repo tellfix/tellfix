@@ -7,10 +7,10 @@ import type {
   SentryContext,
   SlowInteraction,
 } from "@tellfix/shared";
-import { redactUrl } from "./redact.ts";
+import { redactSecrets, redactUrl } from "./redact.ts";
 import { earlyErrors } from "./early.ts";
 import { cssPath, ownUi } from "./selector.ts";
-import { cut, onConsole, TEXT_MAX, type TrailSnapshot } from "./trail.ts";
+import { cut, logText, onConsole, type TrailSnapshot } from "./trail.ts";
 
 const MAX_ERRORS = 20;
 
@@ -31,7 +31,7 @@ export interface ErrorLog {
 export function captureErrors({ max = MAX_ERRORS }: { max?: number } = {}): ErrorLog {
   const buffer: string[] = [];
   const push = (msg: string) => {
-    buffer.push(cut(msg, TEXT_MAX));
+    buffer.push(logText(msg));
     while (buffer.length > max) buffer.shift();
   };
   // read before the patch below, so nothing is in both
@@ -187,8 +187,7 @@ export interface MetadataInput {
 }
 
 /** Snapshot of the host page (URL, title, viewport, browser) plus `input`, as
- *  a report's `metadata`. The URL loses the values of secret-looking
- *  parameters (`redactUrl`). */
+ *  a report's `metadata`. The URL loses its secrets (`redactUrl`). */
 export function captureMetadata({
   consoleErrors = [],
   trail,
@@ -203,7 +202,7 @@ export function captureMetadata({
 }: MetadataInput = {}): CapturedMetadata {
   return {
     url: redactUrl(location.href),
-    title: document.title,
+    title: redactSecrets(document.title),
     viewport: { width: window.innerWidth, height: window.innerHeight },
     devicePixelRatio: window.devicePixelRatio,
     userAgent: navigator.userAgent,
