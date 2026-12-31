@@ -19,7 +19,7 @@ export function Report() {
   return (
     // Keyed, so each report starts from its own state and, on a wide screen,
     // at the top of its own scroll box; on a phone the window scrolls instead.
-    <div key={issueId} ref={toTop} className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
+    <div key={issueId} ref={toTop} className="relative min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <IssueDetailPane issueId={issueId} projectId={project.id} />
     </div>
   );
