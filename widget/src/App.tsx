@@ -313,6 +313,20 @@ export function App({
     [draft, dispatch],
   );
 
+  // The form's own retry. The form shows no marks, so a new picture without
+  // them would send what the user blurred or cropped out.
+  const retryFormCapture = useCallback(() => {
+    if (marks.length === 0 && !crop) return retryCapture();
+    // The picture landed and only baking the marks failed: bake them again.
+    const landed = report.baseScreenshotUrl !== null;
+    if (!landed) retryCapture();
+    if (crop) draft.markUp(marks, crop);
+    else draft.markUp(marks);
+    // The page may have scrolled since the marks were drawn on it: show where
+    // they fall on the new picture.
+    if (!landed) editMarkup();
+  }, [draft, marks, crop, report.baseScreenshotUrl, retryCapture, editMarkup]);
+
   const startFeature = useCallback(() => {
     dispatch({ type: "feature" });
   }, [dispatch]);
@@ -771,6 +785,7 @@ export function App({
                 onDeleteVoice={clearVoice}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={!report.hasSession ? retryFormCapture : undefined}
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
@@ -800,6 +815,7 @@ export function App({
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={retryFormCapture}
                 position={corner}
                 onScreenshot={startMarkup}
                 onEditMarkup={editMarkup}

@@ -116,10 +116,30 @@ const SCREENS: [string, () => HTMLElement][] = [
     () => render(<Composer position="bottom-right" onCancel={noop} onSubmit={noop} emailMode="required" showName />),
   ],
   [
+    "bug form, capture failed",
+    () =>
+      render(<Composer captureFailed onRetryCapture={noop} position="bottom-right" onCancel={noop} onSubmit={noop} />),
+  ],
+  [
     "feature form",
     () =>
       render(
         <FeatureComposer
+          position="bottom-right"
+          onScreenshot={noop}
+          onRemoveScreenshot={noop}
+          onCancel={noop}
+          onSubmit={noop}
+        />,
+      ),
+  ],
+  [
+    "feature form, capture failed",
+    () =>
+      render(
+        <FeatureComposer
+          captureFailed
+          onRetryCapture={noop}
           position="bottom-right"
           onScreenshot={noop}
           onRemoveScreenshot={noop}
