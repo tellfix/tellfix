@@ -36,6 +36,8 @@ const COARSE_MARKER_TARGET_PX = 44;
 /** How far a coarse-pointer marker may reach past the rail's ends: the bar's gap
  *  there (styles.css), so the first one never covers the edge of Play. */
 const COARSE_MARKER_OVERHANG_PX = 8;
+/** What Tab stops on inside the player. */
+const TAB_STOPS = "button:not([disabled]), input:not([disabled])";
 /** Fallback scrubber width when layout has not measured yet (e.g. jsdom). */
 const DEFAULT_SCRUBBER_WIDTH = 400;
 
@@ -584,6 +586,22 @@ export function SessionReplay({
       if (e.key === "Escape") {
         e.preventDefault();
         setOverlay(false);
+        return;
+      }
+      // The overlay covers the page, so Tab stays on what can be seen.
+      const player = rootRef.current;
+      if (e.key !== "Tab" || !player) return;
+      const stops = player.querySelectorAll<HTMLElement>(TAB_STOPS);
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const at = document.activeElement;
+      const outside = !player.contains(at);
+      if (e.shiftKey && (outside || at === first || at === player)) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && (outside || at === last)) {
+        e.preventDefault();
+        first?.focus();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -677,7 +695,8 @@ export function SessionReplay({
       }
       if (e.key.toLowerCase() === "f") {
         e.preventDefault();
-        toggleExpanded();
+        // held down, it would flicker in and out
+        if (!e.repeat) toggleExpanded();
         return;
       }
       if (e.key === "[") {

@@ -1136,6 +1136,73 @@ describe("SessionReplay", () => {
       }
     });
 
+    it("ignores a held f, so the player doesn't flicker in and out", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: false });
+      try {
+        act(() => root.render(<SessionReplay url="/a.json" vw={1440} vh={900} />));
+        await settle();
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const press = (repeat: boolean) =>
+          act(() => {
+            player?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", repeat, bubbles: true, cancelable: true }));
+          });
+        press(false);
+        press(true);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(true);
+      } finally {
+        fs.restore();
+      }
+    });
+
+    it("keeps Tab inside the player while the overlay covers the page", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: false });
+      const behind = document.createElement("button");
+      document.body.appendChild(behind);
+      try {
+        act(() => root.render(<SessionReplay url="/a.json" vw={1440} vh={900} />));
+        await settle();
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const play = container.querySelector<HTMLButtonElement>('button[aria-label="Play"]');
+        const btn = fsButton();
+        /** Presses Tab with focus on `from`; true when the player moved it. */
+        const tab = (from: HTMLElement | null | undefined, shiftKey = false) => {
+          from?.focus();
+          const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+          act(() => {
+            from?.dispatchEvent(e);
+          });
+          return e.defaultPrevented;
+        };
+
+        expect(tab(btn)).toBe(false); // inline, Tab goes on through the page
+
+        act(() => btn?.click());
+        expect(tab(btn)).toBe(true);
+        expect(document.activeElement).toBe(play);
+        expect(tab(play, true)).toBe(true);
+        expect(document.activeElement).toBe(btn);
+        expect(tab(player, true)).toBe(true);
+        expect(document.activeElement).toBe(btn);
+        expect(tab(behind)).toBe(true);
+        expect(document.activeElement).toBe(play);
+        expect(tab(play)).toBe(false); // between controls, the browser moves it
+
+        act(() => btn?.click());
+        expect(tab(btn)).toBe(false);
+      } finally {
+        behind.remove();
+        fs.restore();
+      }
+    });
+
     it("unclamps syncLayout above 560px when expanded without remounting the replayer", async () => {
       vi.stubGlobal(
         "fetch",
