@@ -185,14 +185,22 @@ function tabsTriggerTargetOffences(name: string, text: string): string[] {
 /** Every desktop `lg:overflow-y-auto` scroll pane must reserve its scrollbar
  *  gutter with `lg:scrollbar-gutter-stable` so centered content does not shift
  *  horizontally when vertical scrollbars toggle. */
-function scrollbarGutterOffences(name: string, text: string): string[] {
+const scrollbarGutterOffences = (name: string, text: string) =>
+  scrollPaneOffences(name, text, /(?<![\w:-])lg:scrollbar-gutter-stable(?![\w-])/);
+
+/** It must also be `relative`: `sr-only` text is absolute, so in a pane that is
+ *  not positioned it escapes to the document and stretches it past the window. */
+const scrollPanePositionOffences = (name: string, text: string) =>
+  scrollPaneOffences(name, text, /(?<![\w:-])relative(?![\w-])/);
+
+/** The desktop scroll panes without the class `required` matches. */
+function scrollPaneOffences(name: string, text: string, required: RegExp): string[] {
   const scrollPane = /(?<![\w:-])lg:overflow-y-auto(?![\w-])/;
-  const stableGutter = /(?<![\w:-])lg:scrollbar-gutter-stable(?![\w-])/;
   return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
     const tag = match[1] ?? "";
     if (text[match.index - 1] === "`") return [];
     const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
-    if (!scrollPane.test(classes) || stableGutter.test(classes)) return [];
+    if (!scrollPane.test(classes) || required.test(classes)) return [];
     const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
     return [`${name}:${newlines + 1}`];
   });
@@ -328,6 +336,22 @@ describe("design rules", () => {
       <div className={cn("min-h-0 flex-1 lg:overflow-y-auto", "lg:scrollbar-gutter-stable")}>
       <div className="max-h-60 overflow-y-auto">`;
     expect(scrollbarGutterOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3"]);
+  });
+
+  it("every desktop lg:overflow-y-auto pane is relative", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      scrollPanePositionOffences(f.name, f.text),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds a desktop lg:overflow-y-auto pane that is not relative", () => {
+    const sample = `
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className={cn("min-h-0 flex-1", "lg:overflow-y-auto")}>
+      <div className="relative min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="max-h-60 overflow-y-auto">`;
+    expect(scrollPanePositionOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3"]);
   });
 
   it("index.css does not set scrollbar-gutter on html", () => {
