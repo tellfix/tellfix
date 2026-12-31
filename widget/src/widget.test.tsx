@@ -2983,4 +2983,147 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       HTMLCanvasElement.prototype.toBlob = origToBlob;
     }
   });
+
+  describe("retrying a failed screenshot the user had blurred", () => {
+    /** Sizes tell the blobs apart: each canvas encodes to one more byte. */
+    let encoded = 0;
+    let shots = 0;
+    const sent: Report[] = [];
+    const sendTransport: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "blur-retry-1" };
+      },
+    };
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, key: string) =>
+        target[key] ?? (key === "getImageData" ? () => ({ data: new Uint8ClampedArray(4) }) : () => {}),
+      set: (target, key: string, value) => {
+        target[key] = value;
+        return true;
+      },
+    });
+
+    beforeEach(() => {
+      encoded = 0;
+      shots = 0;
+      sent.length = 0;
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
+        cb(new Blob(["x".repeat(++encoded)], { type: "image/png" }));
+      });
+      // jsdom lays nothing out, so there is no element under a mark.
+      Object.assign(document, { elementsFromPoint: () => [] });
+      let urls = 0;
+      vi.stubGlobal(
+        "URL",
+        class extends URL {
+          static override createObjectURL = () => `blob:blur-retry-${++urls}`;
+          static override revokeObjectURL = () => {};
+        },
+      );
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    });
+
+    const start = async (shoot: () => Promise<HTMLCanvasElement>) => {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={sendTransport}
+            loader={{
+              rasteriser: async () => ({ domToCanvas: shoot as never }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Screenshot")?.click());
+    };
+    const blurSomething = () => {
+      act(() => findButton("Blur")?.click());
+      const surface = shadow()?.querySelector('[role="application"]');
+      if (!surface) throw new Error("markup surface missing");
+      const fire = (type: string, x: number, y: number) => {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperties(e, {
+          pointerId: { value: 1 },
+          isPrimary: { value: true },
+          pointerType: { value: "mouse" },
+        });
+        surface.dispatchEvent(e);
+      };
+      act(() => {
+        fire("pointerdown", 20, 20);
+        fire("pointermove", 120, 80);
+        fire("pointerup", 120, 80);
+      });
+    };
+    const bitmap = { width: 1024, height: 768, close: () => {} };
+
+    it("bakes the blur onto the same picture again, never attaching it without", async () => {
+      const bake = vi.fn(async () => bitmap);
+      bake.mockRejectedValueOnce(new Error("out of memory"));
+      vi.stubGlobal("createImageBitmap", bake);
+      await start(async () => {
+        shots += 1;
+        return document.createElement("canvas");
+      });
+      await eventually(() => expect(encoded).toBe(1));
+      blurSomething();
+      act(() => findButton("Next")?.click());
+
+      await eventually(() => expect(findButton("Retry capture")).toBeDefined());
+      act(() => findButton("Retry capture")?.click());
+      await eventually(() => expect(shadow()?.querySelector('img[alt="Captured screenshot"]')).not.toBeNull());
+
+      // The page wasn't shot again: the picture was fine, only its blur failed.
+      expect(shots).toBe(1);
+      expect(bake).toHaveBeenCalledTimes(2);
+      act(() => findButton("Send")?.click());
+      await eventually(() => expect(sent).toHaveLength(1));
+      expect(sent[0]?.screenshot?.size).toBe(2);
+    });
+
+    it("shows the marks over the new picture when the page itself has to be shot again", async () => {
+      const bake = vi.fn(async () => bitmap);
+      vi.stubGlobal("createImageBitmap", bake);
+      let fail: (e: Error) => void = () => {};
+      await start(() => {
+        shots += 1;
+        if (shots > 1) return Promise.resolve(document.createElement("canvas"));
+        return new Promise((_, reject) => {
+          fail = reject;
+        });
+      });
+      await eventually(() => expect(shots).toBe(1));
+      blurSomething();
+      await act(async () => fail(new Error("restricted page")));
+      await eventually(() => expect(findButton("Continue without screenshot")).toBeDefined());
+      act(() => findButton("Continue without screenshot")?.click());
+
+      await eventually(() => expect(findButton("Retry capture")).toBeDefined());
+      act(() => findButton("Retry capture")?.click());
+
+      // The page may have scrolled since the blur was drawn, so it is there to check.
+      await eventually(() => expect(findButton("Next")?.disabled).toBe(false));
+      expect(shadow()?.querySelector('[role="application"]')).not.toBeNull();
+      await eventually(() => expect(bake).toHaveBeenCalledTimes(1));
+
+      // Backing out of the check still leaves the blur on.
+      act(() => findButton("Cancel")?.click());
+      await eventually(() => expect(shadow()?.querySelector('img[alt="Captured screenshot"]')).not.toBeNull());
+      act(() => findButton("Send")?.click());
+      await eventually(() => expect(sent).toHaveLength(1));
+      expect(shots).toBe(2);
+      expect(sent[0]?.screenshot?.size).toBe(2);
+    });
+  });
 });
