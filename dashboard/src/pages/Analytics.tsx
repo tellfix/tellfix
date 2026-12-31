@@ -310,7 +310,7 @@ function ProjectAnalyticsView({ project }: { project: Project }) {
   }));
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 lg:px-8 lg:py-8">
+    <div className="relative min-h-0 flex-1 overflow-y-auto px-4 py-6 lg:px-8 lg:py-8">
       <div className="mx-auto flex max-w-6xl flex-col gap-6">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-bold text-emphasis">Analytics</h1>

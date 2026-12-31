@@ -84,6 +84,9 @@ describe("FilterToggleGroup", () => {
           "data-[state=on]:active:opacity-80",
         ]),
       );
+      // Only while off: on a selected item it would outrank a caller's own selected text color.
+      expect(classes).toContain("enabled:data-[state=off]:hover:text-emphasis");
+      expect(classes).not.toContain("enabled:hover:text-emphasis");
     }
   });
 });
