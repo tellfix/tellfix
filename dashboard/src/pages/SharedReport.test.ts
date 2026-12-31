@@ -457,6 +457,135 @@ describe("SharedReport", () => {
     expect(bodyInput.value).toBe("Draft that must stay");
   });
 
+  describe.each(["comment", "reply"] as const)("keyboard focus while posting a %s", (kind) => {
+    /** A filled-in form with focus on its submit button, and the answer to its post still to come. */
+    async function renderFilledForm() {
+      getSharedIssueMock.mockResolvedValue({
+        id: "iss_focus",
+        projectName: "Acme Web",
+        createdAt: "2026-12-15T10:42:00Z",
+        status: "open",
+        priority: "high",
+        kind: "bug",
+        allowGuestComments: true,
+        whiteLabel: false,
+        text: "Checkout button freezes",
+        metadata: {
+          url: "https://app.acme.com/checkout",
+          title: "Checkout",
+          viewport: { width: 1440, height: 900 },
+          devicePixelRatio: 2,
+          userAgent: "Mozilla/5.0",
+          language: "en-US",
+          timezone: "UTC",
+          consoleErrors: [],
+        },
+      });
+      getSharedCommentsMock.mockResolvedValue([
+        {
+          id: "c_root",
+          body: "Can you reproduce this?",
+          authorName: "Alex Rivera",
+          authorKind: "team",
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        },
+      ]);
+      let succeed!: (comment: SharedComment) => void;
+      let fail!: (error: Error) => void;
+      createSharedCommentMock.mockReturnValue(
+        new Promise<SharedComment>((resolve, reject) => {
+          succeed = resolve;
+          fail = reject;
+        }),
+      );
+
+      const host = renderAt("/share/tfs_focus");
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const section = host.querySelector('section[aria-label="Comments"]')!;
+      const form = section.querySelector("form")!;
+      const nameInput = form.querySelector<HTMLInputElement>("#guest-comment-name")!;
+      const emailInput = form.querySelector<HTMLInputElement>("#guest-comment-email")!;
+      const bodyInput = form.querySelector<HTMLTextAreaElement>("#guest-comment-body")!;
+      const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      if (kind === "reply") {
+        act(() => section.querySelector<HTMLButtonElement>('button[aria-label="Reply to Alex Rivera"]')!.click());
+      }
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(nameInput, "Pat");
+        nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(bodyInput, "Every time");
+        bodyInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => submitBtn.focus());
+      return { section, form, fields: [nameInput, emailInput, bodyInput], bodyInput, submitBtn, succeed, fail };
+    }
+
+    const created: SharedComment = {
+      id: "c_new",
+      ...(kind === "reply" && { parentCommentId: "c_root" }),
+      body: "Every time",
+      authorName: "Pat",
+      authorKind: "guest",
+      createdAt: "2026-12-15T11:10:00Z",
+      updatedAt: "2026-12-15T11:10:00Z",
+    };
+
+    it("blocks a second submit without disabling anything, then moves focus to the comment box", async () => {
+      const { form, fields, bodyInput, submitBtn, succeed } = await renderFilledForm();
+
+      await act(async () => submitBtn.click());
+      // A browser takes focus from a disabled control; jsdom doesn't, so check for the attribute.
+      expect([...fields, submitBtn].filter((control) => control.disabled)).toEqual([]);
+      expect(fields.map((field) => field.readOnly)).toEqual([true, true, true]);
+      expect(submitBtn.getAttribute("aria-disabled")).toBe("true");
+      expect(document.activeElement).toBe(submitBtn);
+
+      await act(async () => {
+        submitBtn.click();
+        form.requestSubmit();
+      });
+      expect(createSharedCommentMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => succeed(created));
+      expect(bodyInput.value).toBe("");
+      expect(document.activeElement).toBe(bodyInput);
+      expect(fields.map((field) => field.readOnly)).toEqual([false, false, false]);
+    });
+
+    it("keeps focus on the submit button after a failed post, ready to retry", async () => {
+      const { section, bodyInput, submitBtn, fail } = await renderFilledForm();
+
+      await act(async () => submitBtn.click());
+      expect(submitBtn.disabled).toBe(false);
+      await act(async () => fail(new MockApiError("Couldn't post that", 500)));
+
+      expect(section.textContent).toContain("Couldn't post that");
+      expect(document.activeElement).toBe(submitBtn);
+      expect(submitBtn.disabled).toBe(false);
+      expect(submitBtn.getAttribute("aria-disabled")).toBe("false");
+
+      createSharedCommentMock.mockResolvedValue(created);
+      await act(async () => submitBtn.click());
+      expect(createSharedCommentMock).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(bodyInput);
+    });
+
+    it("leaves focus alone when the guest has moved on before the post finishes", async () => {
+      const { section, submitBtn, succeed } = await renderFilledForm();
+
+      await act(async () => submitBtn.click());
+      act(() => (section as HTMLElement).focus());
+      await act(async () => succeed(created));
+
+      expect(document.activeElement).toBe(section);
+    });
+  });
+
   it("resets the active reply target when the share token changes", async () => {
     const makeIssue = (id: string): SharedIssue => ({
       id,
