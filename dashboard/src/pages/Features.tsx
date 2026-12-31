@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -210,6 +210,30 @@ function FeaturesBoard({ project }: { project: Project }) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const newFeatureButtonRef = useRef<HTMLButtonElement>(null);
+  const newTitleRef = useRef<HTMLInputElement>(null);
+  const returnToNewFeatureButton = useRef(false);
+
+  useEffect(() => {
+    if (newTitle !== null || busy || !returnToNewFeatureButton.current) return;
+    returnToNewFeatureButton.current = false;
+    newFeatureButtonRef.current?.focus();
+  }, [newTitle, busy]);
+
+  // Disabling the field while it saves drops the focus: give it back when the
+  // save fails, so the title can be fixed or Escape can close the form. Only a
+  // lost focus, since by now someone may be typing elsewhere.
+  useEffect(() => {
+    if (titleError === null || busy) return;
+    if (document.activeElement === document.body) newTitleRef.current?.focus();
+  }, [titleError, busy]);
+
+  function closeNewFeature() {
+    if (busy) return;
+    returnToNewFeatureButton.current = true;
+    setTitleError(null);
+    setNewTitle(null);
+  }
 
   const load = useCallback(
     () =>
@@ -402,13 +426,19 @@ function FeaturesBoard({ project }: { project: Project }) {
               </Button>
             )}
             <Button
+              ref={newFeatureButtonRef}
               size="sm"
               variant="secondary"
               // closing mid-create would hide the form the error belongs to
               disabled={busy}
+              aria-expanded={newTitle !== null}
               onClick={() => {
-                setTitleError(null);
-                setNewTitle((t) => (t === null ? "" : null));
+                if (newTitle !== null) {
+                  closeNewFeature();
+                } else {
+                  setTitleError(null);
+                  setNewTitle("");
+                }
               }}
             >
               <Plus /> New feature
@@ -422,6 +452,13 @@ function FeaturesBoard({ project }: { project: Project }) {
         {newTitle !== null && (
           <form
             className="mt-4"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (!busy) closeNewFeature();
+              }
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               if (newTitle.trim()) void start(newTitle.trim());
@@ -432,6 +469,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                 <div className="flex gap-2">
                   <Input
                     {...control}
+                    ref={newTitleRef}
                     autoFocus
                     value={newTitle}
                     onChange={(e) => {
@@ -444,6 +482,9 @@ function FeaturesBoard({ project }: { project: Project }) {
                   />
                   <Button type="submit" disabled={busy || !newTitle.trim()}>
                     Create
+                  </Button>
+                  <Button type="button" variant="ghost" disabled={busy} onClick={closeNewFeature}>
+                    Cancel
                   </Button>
                 </div>
               )}
