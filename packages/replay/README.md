@@ -25,9 +25,13 @@ the recording to fit. On a narrow container (440 px or less) the timeline gets
 a row of its own above the buttons.
 
 Built in: play and pause, a timeline to seek, playback speed (1x, 1.5x, 2x),
-Skip idle (on by default, off for a recording with a voice note) and mute. Pass
-`defaultSpeed={1.5}` (a `ReplaySpeed`) to start faster; it is read once, on
-mount.
+Skip idle (on by default, off for a recording with a voice note), mute and
+fullscreen. Pass `defaultSpeed={1.5}` (a `ReplaySpeed`) to start faster; it is
+read once, on mount.
+
+Fullscreen has no height limit. Where the browser has no fullscreen for the
+player (an iPhone, an iframe without `allow="fullscreen"`), it covers the page
+instead, at `z-index: 9999`.
 
 ### Keyboard
 
@@ -39,6 +43,7 @@ With focus on the player (it is a tab stop) or one of its controls:
 | Left / Right | back or forward 5 s (1 s on the focused timeline) |
 | `[` / `]` | slower or faster |
 | M | mute the voice note |
+| F | enter or leave fullscreen (Escape leaves it too) |
 
 The keys only act while the player has focus, never while typing in a field
 elsewhere on the page, and only these keys are taken: the page's own
