@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
 import { Button } from "../components/ui/button";
@@ -59,7 +60,8 @@ function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId:
     <Link
       to={`/projects/${projectId}/features/${feature.id}`}
       state={{ back }}
-      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
+      // inset focus ring: the list's rounded box would clip one drawn outside
+      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 focus-ring-inset hover:bg-interactive-hover"
     >
       <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
       <span className="min-w-0 flex-1">
@@ -208,6 +210,30 @@ function FeaturesBoard({ project }: { project: Project }) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const newFeatureButtonRef = useRef<HTMLButtonElement>(null);
+  const newTitleRef = useRef<HTMLInputElement>(null);
+  const returnToNewFeatureButton = useRef(false);
+
+  useEffect(() => {
+    if (newTitle !== null || busy || !returnToNewFeatureButton.current) return;
+    returnToNewFeatureButton.current = false;
+    newFeatureButtonRef.current?.focus();
+  }, [newTitle, busy]);
+
+  // Disabling the field while it saves drops the focus: give it back when the
+  // save fails, so the title can be fixed or Escape can close the form. Only a
+  // lost focus, since by now someone may be typing elsewhere.
+  useEffect(() => {
+    if (titleError === null || busy) return;
+    if (document.activeElement === document.body) newTitleRef.current?.focus();
+  }, [titleError, busy]);
+
+  function closeNewFeature() {
+    if (busy) return;
+    returnToNewFeatureButton.current = true;
+    setTitleError(null);
+    setNewTitle(null);
+  }
 
   const load = useCallback(
     () =>
@@ -368,7 +394,7 @@ function FeaturesBoard({ project }: { project: Project }) {
   const admin = canAdmin(project.team.role);
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-3">
@@ -400,13 +426,19 @@ function FeaturesBoard({ project }: { project: Project }) {
               </Button>
             )}
             <Button
+              ref={newFeatureButtonRef}
               size="sm"
               variant="secondary"
               // closing mid-create would hide the form the error belongs to
               disabled={busy}
+              aria-expanded={newTitle !== null}
               onClick={() => {
-                setTitleError(null);
-                setNewTitle((t) => (t === null ? "" : null));
+                if (newTitle !== null) {
+                  closeNewFeature();
+                } else {
+                  setTitleError(null);
+                  setNewTitle("");
+                }
               }}
             >
               <Plus /> New feature
@@ -420,6 +452,13 @@ function FeaturesBoard({ project }: { project: Project }) {
         {newTitle !== null && (
           <form
             className="mt-4"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (!busy) closeNewFeature();
+              }
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               if (newTitle.trim()) void start(newTitle.trim());
@@ -430,6 +469,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                 <div className="flex gap-2">
                   <Input
                     {...control}
+                    ref={newTitleRef}
                     autoFocus
                     value={newTitle}
                     onChange={(e) => {
@@ -442,6 +482,9 @@ function FeaturesBoard({ project }: { project: Project }) {
                   />
                   <Button type="submit" disabled={busy || !newTitle.trim()}>
                     Create
+                  </Button>
+                  <Button type="button" variant="ghost" disabled={busy} onClick={closeNewFeature}>
+                    Cancel
                   </Button>
                 </div>
               )}
@@ -554,7 +597,11 @@ function FeaturesBoard({ project }: { project: Project }) {
                 ))}
               </ul>
             ) : (
-              <p className="pb-4 pt-10 text-center text-sm text-muted">No {active.label.toLowerCase()} features.</p>
+              <EmptyFilteredState
+                message={`No ${active.label.toLowerCase()} features.`}
+                onReset={filter !== "all" ? () => setFilter("all") : undefined}
+                resetLabel="Show all features"
+              />
             )}
           </section>
         )}

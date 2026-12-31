@@ -3,6 +3,12 @@ import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import {
+  computeAnalyticsFromRows,
+  resolveAnalyticsWindow,
+  type AnalyticsIssueRow,
+  type AnalyticsTagMeta,
+} from "../lib/analytics.ts";
 import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
 import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
@@ -42,6 +48,7 @@ import type {
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
+  TriageRuleRecord,
   TrialRecord,
   WaitlistSignupRecord,
 } from "./types.ts";
@@ -415,6 +422,32 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async countByStatus(projectId, filter) {
         return (await readIssues(projectId, filter, { countOnly: true })).counts;
       },
+      async getAnalytics(projectId, query) {
+        const window = resolveAnalyticsWindow(query.range, query.now ?? new Date(), query.since);
+        const minCreatedAt = Math.min(window.previousStart.getTime(), window.windowStart.getTime());
+        const maxCreatedAt = window.windowEnd.getTime();
+        const rows: AnalyticsIssueRow[] = [];
+        let projectTags: AnalyticsTagMeta[] = [];
+        let after: { createdAt: number; id: string } | undefined;
+        let first = true;
+        do {
+          const page = await convex.query(api.issues.analyticsPage, {
+            projectId,
+            minCreatedAt,
+            maxCreatedAt,
+            ...(query.kind !== undefined && { kind: query.kind }),
+            ...(after && { after }),
+            includeTags: first,
+          });
+          if (first) {
+            projectTags = page.projectTags;
+            first = false;
+          }
+          rows.push(...page.rows);
+          after = page.next ?? undefined;
+        } while (after);
+        return computeAnalyticsFromRows(rows, projectTags, window, query.kind ?? null);
+      },
       mergedCounts: (projectId, ids, since) => relatedCounts(projectId, ids, "duplicateOf", since),
       async get(id) {
         return maybe(await convex.query(api.issues.get, { id }), toIssue);
@@ -534,6 +567,39 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
+      async recordEvents(issueId, events, actorId) {
+        if (events.length === 0) return;
+        await convex.mutation(api.issues.recordEvents, {
+          issueId,
+          actorId,
+          events: events.map((e) => ({
+            kind: e.kind,
+            from: e.from,
+            to: e.to,
+            ...(e.ruleName !== undefined && { ruleName: e.ruleName }),
+          })),
+        });
+      },
+      async listRules(projectId) {
+        return (await convex.query(api.issues.listTriageRules, { projectId })).map(toTriageRule);
+      },
+      async getRule(projectId, ruleId) {
+        return maybe(await convex.query(api.issues.getTriageRule, { projectId, ruleId }), toTriageRule);
+      },
+      async createRule(input) {
+        return toTriageRule(await convex.mutation(api.issues.createTriageRule, input));
+      },
+      async updateRule(projectId, ruleId, patch) {
+        return maybe(await convex.mutation(api.issues.updateTriageRule, { projectId, ruleId, ...patch }), toTriageRule);
+      },
+      async deleteRule(projectId, ruleId) {
+        return convex.mutation(api.issues.deleteTriageRule, { projectId, ruleId });
+      },
+      async reorderRules(projectId, ruleIds) {
+        return (await convex.mutation(api.issues.reorderTriageRules, { projectId, ruleIds: [...ruleIds] })).map(
+          toTriageRule,
+        );
+      },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
       },
@@ -564,10 +630,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         const rows = await convex.query(api.collaboration.tagsForIssues, { issueIds: [...issueIds] });
         return new Map(rows.map((r) => [r.issueId, r.tags.map(toProjectTag)]));
       },
-      async setIssueTags(issueId, tagIds, actorId) {
-        return (await convex.mutation(api.collaboration.setIssueTags, { issueId, tagIds: [...tagIds], actorId })).map(
-          toProjectTag,
-        );
+      async setIssueTags(issueId, tagIds, actorId, opts) {
+        return (
+          await convex.mutation(api.collaboration.setIssueTags, {
+            issueId,
+            tagIds: [...tagIds],
+            actorId,
+            ...(opts?.ruleName !== undefined && { ruleName: opts.ruleName }),
+          })
+        ).map(toProjectTag);
       },
       async bulkSetIssueTags(issueIds, tagIds, actorId) {
         await convex.mutation(api.collaboration.bulkSetIssueTags, {
@@ -1367,6 +1438,7 @@ type IssueDoc = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -1386,6 +1458,7 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    attachments?: IssueRecord["attachments"];
     receiptEmailSentAt?: number | null;
     resolutionEmailSentAt?: number | null;
   };
@@ -1418,6 +1491,7 @@ function toIssue({
     eventsKey: row.eventsKey ?? null,
     crashKey: row.crashKey ?? null,
     crash: row.crash ?? null,
+    attachments: row.attachments ?? null,
     status: status ?? "open",
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
@@ -1454,6 +1528,14 @@ function toIssueComment(
 
 function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRecord {
   return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toTriageRule(row: Stamped<TriageRuleRecord, "createdAt" | "updatedAt">): TriageRuleRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
 }
 
 function toFeature(

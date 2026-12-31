@@ -37,6 +37,7 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     importSource: null,
     importId: null,
@@ -128,6 +129,36 @@ describe("purgeExpiredReports", () => {
     ]);
     expect(f.lines).toEqual([
       "[retention] deleted 2 reports created before 2025-12-15T12:00:00.000Z (RETENTION_DAYS=365) and 8 of their files",
+    ]);
+  });
+
+  it("includes attachment keys when purging expired reports", async () => {
+    const f = fixture([
+      issue("with-att", 400, {
+        attachments: [
+          {
+            id: "a1",
+            key: "p/with-att/attachments/a1.har",
+            filename: "trace.har",
+            mime: "application/json",
+            sizeBytes: 512,
+          },
+          {
+            id: "a2",
+            key: "p/with-att/attachments/a2.png",
+            filename: "shot.png",
+            mime: "image/png",
+            sizeBytes: 1024,
+          },
+        ],
+      }),
+    ]);
+    const outcome = await purgeExpiredReports(f.store, f.storage, { days: 365, dryRun: false, now: NOW, log: f.log });
+    expect(outcome).toMatchObject({ status: "purged", reports: 1, files: 3 });
+    expect(f.deleted).toEqual([
+      "p/with-att/screenshot.png",
+      "p/with-att/attachments/a1.har",
+      "p/with-att/attachments/a2.png",
     ]);
   });
 

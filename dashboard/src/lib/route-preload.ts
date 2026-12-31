@@ -14,6 +14,7 @@ type NavigatorWithConnection = Navigator & {
  *  the router clears an object's entries once loaded, and those objects are
  *  shared by every router made from these routes.) */
 export const pages = {
+  Analytics: () => import("../pages/Analytics"),
   Billing: () => import("../pages/Billing"),
   BillingReturn: () => import("../pages/BillingReturn"),
   CliLogin: () => import("../pages/CliLogin"),

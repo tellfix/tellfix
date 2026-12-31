@@ -1,5 +1,6 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
+  AnalyticsRange,
   ApiTokenKind,
   AppInfo,
   BillingPeriod,
@@ -29,14 +30,19 @@ import type {
   IssueTriagePatch,
   IssueKind,
   PlanId,
+  ProjectAnalytics,
   ProjectKey,
   Region,
   ReportPlatform,
   SavedViewFilters,
   SavedViewVisibility,
+  StoredAttachment,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
+  TriageRuleActions,
+  TriageRuleCondition,
+  TriageRuleDelivery,
   WidgetLauncherStyle,
   WidgetTargeting,
 } from "@tellfix/shared";
@@ -299,6 +305,8 @@ export interface IssueRecord {
   audioMime: string | null;
   audioTranscript: string | null;
   audioTranscriptStatus: TranscriptStatus | null;
+  /** User-uploaded supporting file attachments; null when none were attached. */
+  attachments: StoredAttachment[] | null;
   region: Region | null;
   metadata: CapturedMetadata;
   /** For an issue imported from another tool: the tool, and the issue's id
@@ -428,6 +436,7 @@ export type NewIssue = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -439,7 +448,16 @@ export type NewIssue = Omit<
   Partial<
     Pick<
       IssueRecord,
-      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+      | "status"
+      | "priority"
+      | "closeReason"
+      | "assigneeId"
+      | "importSource"
+      | "importId"
+      | "eventsKey"
+      | "crashKey"
+      | "crash"
+      | "attachments"
     >
   > & {
     createdAt?: Date;
@@ -465,8 +483,33 @@ export interface IssueEventRecord {
   kind: IssueEvent["kind"];
   from: string | null;
   to: string | null;
+  ruleName?: string | null;
   createdAt: Date;
 }
+
+/** One ordered per-project triage automation rule. */
+export interface TriageRuleRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  enabled: boolean;
+  position: number;
+  conditions: TriageRuleCondition[];
+  actions: TriageRuleActions;
+  delivery: TriageRuleDelivery;
+  stopOnMatch: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type NewTriageRule = Pick<
+  TriageRuleRecord,
+  "projectId" | "name" | "enabled" | "conditions" | "actions" | "delivery" | "stopOnMatch"
+>;
+
+export type TriageRulePatch = Partial<
+  Pick<TriageRuleRecord, "name" | "enabled" | "conditions" | "actions" | "delivery" | "stopOnMatch">
+>;
 
 export interface FeatureRecord {
   id: string;
@@ -848,6 +891,12 @@ export interface IssueStore {
   /** How many of the project's issues that match the filter are in each
    *  status (every status listed, 0 for none): one read, not one per status. */
   countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
+  /** On-demand feedback analytics rollups for a single project, clamped to
+   *  `query.since` when provided. */
+  getAnalytics(
+    projectId: string,
+    query: { range: AnalyticsRange; kind?: IssueKind; since?: number; now?: Date },
+  ): Promise<ProjectAnalytics>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[], since?: number): Promise<Map<string, number>>;
@@ -968,6 +1017,29 @@ interface TriageStore {
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */
   listEvents(issueId: string): Promise<IssueEventRecord[]>;
+  /** Appends system or automated triage events for an issue. */
+  recordEvents(
+    issueId: string,
+    events: ReadonlyArray<{
+      kind: IssueEvent["kind"];
+      from: string | null;
+      to: string | null;
+      ruleName?: string | null;
+    }>,
+    actorId: string | null,
+  ): Promise<void>;
+  /** Ordered per-project triage rules (`position ASC, createdAt ASC`). */
+  listRules(projectId: string): Promise<TriageRuleRecord[]>;
+  /** One triage rule belonging to `projectId`, or null when missing. */
+  getRule(projectId: string, ruleId: string): Promise<TriageRuleRecord | null>;
+  /** Appends a new triage rule at the end of the project's rule order. */
+  createRule(input: NewTriageRule): Promise<TriageRuleRecord>;
+  /** Updates fields on a project's triage rule. Null when missing. */
+  updateRule(projectId: string, ruleId: string, patch: TriageRulePatch): Promise<TriageRuleRecord | null>;
+  /** Deletes a project's triage rule. True when a row was deleted. */
+  deleteRule(projectId: string, ruleId: string): Promise<boolean>;
+  /** Reorders a project's triage rules to match `ruleIds` (0..n-1) and returns the ordered list. */
+  reorderRules(projectId: string, ruleIds: readonly string[]): Promise<TriageRuleRecord[]>;
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
@@ -1638,7 +1710,12 @@ interface CollaborationStore {
   /** Batch-fetch tags for a list of issues (no N+1). */
   tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
   /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
-  setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  setIssueTags(
+    issueId: string,
+    tagIds: readonly string[],
+    actorId: string | null,
+    opts?: { ruleName?: string | null },
+  ): Promise<ProjectTagRecord[]>;
   /** Atomically replaces tags across multiple issues and logs `tags` events for each issue that changed. */
   bulkSetIssueTags(issueIds: readonly string[], tagIds: readonly string[], actorId: string | null): Promise<void>;
   /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */

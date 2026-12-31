@@ -170,6 +170,7 @@ describe("lazy page routes", () => {
       "/",
       "/projects/:projectId (index)",
       "/projects/:projectId/issues/:issueId",
+      "/projects/:projectId/analytics",
       "/projects/:projectId/features",
       "/projects/:projectId/features/:featureId",
       "/projects/:projectId/settings",
