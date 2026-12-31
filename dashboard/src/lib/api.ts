@@ -1,4 +1,5 @@
 import type {
+  AnalyticsRange,
   ApiToken,
   AzureDevopsProject,
   AzureDevopsTeam,
@@ -10,11 +11,13 @@ import type {
   BillingPeriod,
   BillingState,
   CommentVisibility,
+  CreateTriageRuleInput,
   CreatedApiToken,
   CreatedInvite,
   CreatedIssueShare,
   CreatedReviewLink,
   CreatedTeamInviteLink,
+  CreateSavedViewInput,
   Delivery,
   DestinationInputs,
   DeviceGrant,
@@ -51,13 +54,18 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectAnalytics,
   ProjectInstallStatus,
   ProjectTag,
+  PublicFeatureComment,
   PublicPortal,
+  PublicSubmissionResult,
   PublicVoteResult,
   PublicReplyAudience,
+  ReorderTriageRulesInput,
   ReviewLink,
   ReviewLinks,
+  SavedView,
   SharedComment,
   SharedIssue,
   ProjectDestination,
@@ -86,12 +94,17 @@ import type {
   ShortcutWorkflow,
   SimilarIssue,
   SlackChannel,
+  TriageRule,
   Team,
   TeamInvite,
+  UpdateTriageRuleInput,
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  UpdateSavedViewInput,
   WebhookEndpoint,
+  WidgetLauncherStyle,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
@@ -374,6 +387,39 @@ export const api = {
       },
       { redirects: false },
     ),
+  submitPortalIdea: (
+    slug: string,
+    body: { title: string; description?: string | null; guestName?: string | null; guestEmail?: string | null },
+  ) =>
+    req<PublicSubmissionResult>(
+      `/api/portal/${encodeURIComponent(slug)}/submissions`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
+  listPublicFeatureComments: (slug: string, featureId: string) =>
+    req<PublicFeatureComment[]>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      { credentials: "omit" },
+      { redirects: false },
+    ),
+  createPublicFeatureComment: (
+    slug: string,
+    featureId: string,
+    body: { guestName: string; guestEmail?: string | null; body: string; parentCommentId?: string | null },
+  ) =>
+    req<PublicFeatureComment>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
   /** Public comments on a shared report when guest comments are enabled. */
   getSharedComments: (token: string) =>
     req<SharedComment[]>(
@@ -414,6 +460,9 @@ export const api = {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       replyToEmail?: string | null;
@@ -423,9 +472,28 @@ export const api = {
       portalEnabled?: boolean;
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
+      widgetTargeting?: WidgetTargeting | null;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  uploadProjectLogo: async (id: string, file: File): Promise<Project> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_URL}/api/projects/${id}/logo`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    handleAuthStatus(res.status);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
+      throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, body ?? {});
+    }
+    return res.json() as Promise<Project>;
+  },
+  deleteProjectLogo: (id: string) => req<Project>(`/api/projects/${id}/logo`, { method: "DELETE" }),
   listIssuesPage,
   exportIssuesCsv,
   /** How many of a project's reports are in each status, and in all, with the
@@ -463,6 +531,28 @@ export const api = {
     req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listSavedViews: (scopeId: string) => req<SavedView[]>(`/api/projects/${scopeId}/views`),
+  createSavedView: (scopeId: string, body: CreateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views`, { method: "POST", body: JSON.stringify(body) }),
+  updateSavedView: (scopeId: string, viewId: string, body: UpdateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views/${viewId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSavedView: (scopeId: string, viewId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${scopeId}/views/${viewId}`, { method: "DELETE" }),
+  listTriageRules: (projectId: string) => req<TriageRule[]>(`/api/projects/${projectId}/triage-rules`),
+  createTriageRule: (projectId: string, body: CreateTriageRuleInput) =>
+    req<TriageRule>(`/api/projects/${projectId}/triage-rules`, { method: "POST", body: JSON.stringify(body) }),
+  updateTriageRule: (projectId: string, ruleId: string, body: UpdateTriageRuleInput) =>
+    req<TriageRule>(`/api/projects/${projectId}/triage-rules/${ruleId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteTriageRule: (projectId: string, ruleId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${projectId}/triage-rules/${ruleId}`, { method: "DELETE" }),
+  reorderTriageRules: (projectId: string, body: ReorderTriageRulesInput) =>
+    req<TriageRule[]>(`/api/projects/${projectId}/triage-rules/reorder`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
   /** Who a public comment on this report would reach if it were sent now. */
   getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),
@@ -487,11 +577,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ resolved }),
     }),
+  retryIssueCommentSync: (issueId: string, commentId: string, destinationId?: string) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/retry-sync`, {
+      method: "POST",
+      body: JSON.stringify(destinationId ? { destinationId } : {}),
+    }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),
 
   listFeatures: (projectId: string) => req<Feature[]>(`/api/projects/${projectId}/features`),
+  getProjectAnalytics: (
+    projectId: string,
+    opts?: { range?: AnalyticsRange; kind?: Issue["kind"]; signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.range) qs.set("range", opts.range);
+    if (opts?.kind) qs.set("kind", opts.kind);
+    const query = qs.toString();
+    return req<ProjectAnalytics>(
+      `/api/projects/${projectId}/analytics${query ? `?${query}` : ""}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    );
+  },
   createFeature: (
     projectId: string,
     body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },
@@ -511,6 +619,11 @@ export const api = {
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>
     req<Feature>(`/api/features/${id}/merge`, { method: "POST", body: JSON.stringify({ into }) }),
+  listFeatureComments: (id: string) => req<PublicFeatureComment[]>(`/api/features/${id}/comments`),
+  createFeatureComment: (id: string, body: { body: string; parentCommentId?: string | null }) =>
+    req<PublicFeatureComment>(`/api/features/${id}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  deleteFeatureComment: (id: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/features/${id}/comments/${commentId}`, { method: "DELETE" }),
 
   getIntegrations: (teamId: string) => req<IntegrationsState>(`/api/integrations?teamId=${encodeURIComponent(teamId)}`),
   /** Returns the GitHub App install url to send the browser to. */

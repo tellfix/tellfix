@@ -35,6 +35,8 @@ export interface BridgeReport {
   screenshot?: Blob;
   session?: Blob;
   audio?: Blob;
+  /** Files the reporter attached, with the names they had. */
+  attachments?: File[];
 }
 
 /** What comes back for each request. */

@@ -308,6 +308,9 @@ export function groupUndoPatches(
 /** Concise confirmation copy for a bulk triage toast. */
 export function describeBulkPatch(count: number, patch: IssueTriagePatch): string {
   const target = count === 1 ? "1 report" : `${count} reports`;
+  if (typeof patch.duplicateOf === "string") {
+    return `Merged ${target}`;
+  }
   if (patch.status !== undefined) {
     if (patch.status === "closed" && patch.closeReason) {
       return `Closed ${target} as ${closeReasonLabel(patch.closeReason)}`;
@@ -328,7 +331,7 @@ export function describeBulkPatch(count: number, patch: IssueTriagePatch): strin
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
 export function describeEvent(event: IssueEvent): string {
-  const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
+  const who = event.actor ? (event.actor.name ?? "Someone") : event.ruleName ? `Rule "${event.ruleName}"` : "Tellfix";
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into ${event.targetTitle ?? "another report"}`;

@@ -41,6 +41,10 @@ export function sharedFileUrl(publicUrl: string, token: string, kind: SharedFile
   return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/${kind}`;
 }
 
+export function sharedAttachmentUrl(publicUrl: string, token: string, attachmentId: string): string {
+  return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
 /** Whether a guest request asked for the plain-text Markdown representation
  *  (via `?format=markdown`, `?format=md`, or `Accept: text/markdown`). */
 export function wantsMarkdown(formatParam: string | undefined, acceptHeader: string | undefined): boolean {
@@ -169,6 +173,7 @@ export function formatSharedIssueMarkdown(issue: SharedIssue): string {
     ["Session replay", issue.session?.url],
     ["App events", issue.events?.url],
     ["Crash report", issue.crash?.url],
+    ...(issue.attachments?.map((att): [string, string | undefined] => [att.filename, att.url]) ?? []),
   ];
   const presentAttachments = attachments.filter((pair): pair is [string, string] => Boolean(pair[1]));
   if (presentAttachments.length > 0) {

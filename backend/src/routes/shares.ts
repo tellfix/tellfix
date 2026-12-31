@@ -17,6 +17,7 @@ import {
   formatSharedIssueMarkdown,
   isSharedFileKind,
   newShareToken,
+  sharedAttachmentUrl,
   sharedFileUrl,
   type SharedFileKind,
   shareUrl,
@@ -65,14 +66,14 @@ const updateSchema = z
 
 /** A guest's name on one line: it goes into an email subject. Control
  *  characters, line breaks and the marks that reverse text become spaces. */
-function singleLine(value: string): string {
+export function singleLine(value: string): string {
   return value
     .replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-const guestCommentSchema = z.object({
+export const guestCommentSchema = z.object({
   guestName: z.string().transform(singleLine).pipe(z.string().min(1).max(80)),
   guestEmail: z
     .string()
@@ -204,7 +205,12 @@ async function liveShare(c: Context<AppEnv>, token: string) {
     // A lapsed plan or history window locks the report for the Team, and so for its guests.
     const benefits = teamBenefitsFromOwners(deps, resolved.owners, now);
     if (!benefits || !inHistory(resolved.issue, benefits.since)) return null;
-    return { share: resolved.share, issue: resolved.issue, project: resolved.project };
+    return {
+      share: resolved.share,
+      issue: resolved.issue,
+      project: resolved.project,
+      whiteLabel: benefits.branding === "white-label",
+    };
   }
   const share = await shares.findByTokenHash(tokenHash);
   if (!share || !shareWorks(share, now)) return null;
@@ -215,7 +221,7 @@ async function liveShare(c: Context<AppEnv>, token: string) {
   // A lapsed plan locks the report for the Team, and so for its guests.
   const benefits = await teamBenefits(c, project.teamId);
   if (!benefits || !inHistory(issue, benefits.since)) return null;
-  return { share, issue, project };
+  return { share, issue, project, whiteLabel: benefits.branding === "white-label" };
 }
 
 async function limited(c: Context<AppEnv>, kind: "report" | "files" | "commentWrite"): Promise<Response | null> {
@@ -248,7 +254,7 @@ async function limitedByToken(c: Context<AppEnv>, tokenHash: string): Promise<Re
 }
 
 /** Loads display names (never emails) for team authors of public comments. */
-async function loadTeamDisplayNames(
+export async function loadTeamDisplayNames(
   store: AppEnv["Variables"]["store"],
   teamId: string,
   authorIds: Iterable<string | null>,
@@ -304,13 +310,17 @@ export const sharedRoute = new Hono<AppEnv>()
     const live = await liveShare(c, c.req.param("token"));
     if (!live) return c.json({ error: "Not found" }, 404);
     const { options } = c.get("deps");
-    const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, c.req.param("token"), kind);
+    const token = c.req.param("token");
+    const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, token, kind);
+    const attachmentUrl = (attachmentId: string) => sharedAttachmentUrl(options.publicUrl, token, attachmentId);
     const shared = toSharedIssue(
       live.issue,
       live.project,
       fileUrl,
       live.share.includeReporter,
       live.share.allowGuestComments,
+      live.whiteLabel,
+      attachmentUrl,
     );
     if (wantsMarkdown(c.req.query("format"), c.req.header("accept"))) {
       return c.text(formatSharedIssueMarkdown(shared), 200, { "Content-Type": "text/markdown; charset=utf-8" });
@@ -396,6 +406,16 @@ export const sharedRoute = new Hono<AppEnv>()
       return c.json<SharedComment>(toSharedComment(created, new Map()), 201);
     },
   )
+  .get("/:token/files/attachments/:attachmentId", async (c) => {
+    const tooMany = await limited(c, "files");
+    if (tooMany) return tooMany;
+    const live = await liveShare(c, c.req.param("token"));
+    const attachmentId = c.req.param("attachmentId");
+    const attachment = live?.issue.attachments?.find((a) => a.id === attachmentId);
+    const key = attachment?.key;
+    if (!key || !isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
+    return protectedFile(c.get("deps").storage, key, c.req.header("range"), GUEST_HEADERS);
+  })
   .get("/:token/files/:kind", async (c) => {
     const tooMany = await limited(c, "files");
     if (tooMany) return tooMany;

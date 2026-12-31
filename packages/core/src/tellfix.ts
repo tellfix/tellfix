@@ -102,6 +102,10 @@ export interface Tellfix {
   subscribeReplay?(listener: () => void): () => void;
   /** Replaces the details sent with every report from now on. */
   setFields(fields: ReportField[]): void;
+  /** Current host-supplied report fields, if any. */
+  getFields?(): ReportField[] | undefined;
+  /** Subscribe to changes made via `setFields()`. */
+  subscribeFields?(listener: () => void): () => void;
   /** Where Sentry ids come from from now on: your Sentry namespace, ids
    *  passed by hand, `true` for `window.Sentry`, or `false` for none. */
   setSentry(source: SentrySource): void;
@@ -121,7 +125,8 @@ export interface Tellfix {
    *  nothing or fails. Never rejects. */
   access(): Promise<WidgetAccess>;
   /** Whether a UI should hold its launcher back until `access()` answers, as
-   *  the transport says: only for a project that hid the widget last time.
+   *  the transport says: only for a project that hid the widget last time, or
+   *  has targeting rules that may.
    *  Otherwise the launcher shows at once and goes if `access()` says so. */
   holdForAccess(): boolean;
   /** Cancel every draft and stop collecting console errors. Final: after it,
@@ -150,6 +155,7 @@ export function createTellfix({
   let who = identity;
   const identityListeners = new Set<() => void>();
   let details = fields;
+  const fieldsListeners = new Set<() => void>();
   let sentrySource = sentry;
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
   const trail = startTrail(trailOption, consoleErrors !== false, privacy);
@@ -218,7 +224,18 @@ export function createTellfix({
       };
     },
     setFields(next) {
-      if (!destroyed) details = next;
+      if (destroyed) return;
+      details = next;
+      for (const listener of fieldsListeners) listener();
+    },
+    getFields() {
+      return details;
+    },
+    subscribeFields(listener) {
+      fieldsListeners.add(listener);
+      return () => {
+        fieldsListeners.delete(listener);
+      };
     },
     setSentry(next) {
       if (!destroyed) sentrySource = next;

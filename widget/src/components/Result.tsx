@@ -127,7 +127,7 @@ export function Result({
                   onClick={() => {
                     void handleCopy();
                   }}
-                  className="whitespace-nowrap rounded-lg bg-brand px-2.5 py-1.5 font-bold text-on-brand hover:bg-brand-hover"
+                  className="whitespace-nowrap rounded-lg bg-brand px-2.5 py-1.5 font-bold text-on-brand hover:bg-brand-hover active:bg-brand-hover"
                 >
                   {copyState === "copied" ? (
                     <Check className="h-3.5 w-3.5 shrink-0" />

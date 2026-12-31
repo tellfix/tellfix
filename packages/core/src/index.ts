@@ -116,6 +116,30 @@ export {
   type CaptureShortcut,
   type ShortcutModePreference,
 } from "./shortcuts.ts";
+export {
+  DESKTOP_MIN_WIDTH,
+  MAX_TARGETING_EXCLUDE_PATHS,
+  MAX_TARGETING_FIELD_LENGTH,
+  MAX_TARGETING_INCLUDE_PATHS,
+  MAX_TARGETING_PATH_LENGTH,
+  MAX_TARGETING_SEGMENTS,
+  MAX_TARGETING_VALUE_LENGTH,
+  TABLET_MIN_WIDTH,
+  WIDGET_TARGETING_DEVICES,
+  WIDGET_TARGETING_OPERATORS,
+  detectDeviceType,
+  evaluateWidgetTargeting,
+  matchPathPattern,
+  matchesSegmentRule,
+  normalizePathname,
+  normalizeWidgetTargeting,
+  parseWidgetTargeting,
+  validateTargetingPathPattern,
+  type PathPatternValidation,
+  type TargetingContext,
+  type TargetingEvaluation,
+  type TargetingEvaluationReason,
+} from "./targeting.ts";
 export * from "./marks.ts";
 export type {
   CapturedMetadata,
@@ -130,4 +154,8 @@ export type {
   SentryContext,
   ShortcutMode,
   WidgetAccess,
+  WidgetTargeting,
+  WidgetTargetingDevice,
+  WidgetTargetingSegmentOperator,
+  WidgetTargetingSegmentRule,
 } from "@tellfix/shared";

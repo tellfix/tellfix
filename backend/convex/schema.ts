@@ -4,6 +4,8 @@ import { v } from "convex/values";
 import {
   apiTokenKind,
   billingPeriod,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   deliveryStatus,
@@ -19,8 +21,13 @@ import {
   provider,
   subscriptionStatus,
   teamRole,
+  triageRuleActions,
+  triageRuleCondition,
+  triageRuleDelivery,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetLauncherStyle,
+  widgetTargeting,
 } from "./validators.ts";
 
 const statusCounts = v.object({
@@ -134,6 +141,8 @@ export default defineSchema({
     allowedOrigins: v.array(v.string()),
     // Absent on projects from before app projects: any app.
     allowedApps: v.optional(v.array(v.string())),
+    // Client-side widget visibility rules (URL paths, devices, user segments).
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     // The Sentry organization's slug; absent or null when unset.
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     // The project's own OpenAI key, sealed by the backend, for duplicate
@@ -142,6 +151,10 @@ export default defineSchema({
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     widgetBrand: v.optional(nullable(v.string())),
+    widgetColor: v.optional(nullable(v.string())),
+    widgetLauncherStyle: v.optional(widgetLauncherStyle),
+    widgetLauncherLabel: v.optional(nullable(v.string())),
+    widgetLogoKey: v.optional(nullable(v.string())),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),
@@ -151,6 +164,8 @@ export default defineSchema({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins (lib/install-status.ts). Absent before the first.
     installOkOrigin: v.optional(nullable(v.string())),
@@ -169,6 +184,14 @@ export default defineSchema({
         feature: statusCounts,
         oldest: v.optional(nullable(v.number())),
         cursor: nullable(v.string()),
+      }),
+    ),
+    // Missing before migrations:usageBuckets. A non-null cursor means daily
+    // usage buckets are still being backfilled for issues before `cutoff`.
+    usageIndex: v.optional(
+      v.object({
+        cursor: nullable(v.string()),
+        cutoff: v.number(),
       }),
     ),
     // How many of those are feature requests, kept the same way. Absent on
@@ -237,6 +260,23 @@ export default defineSchema({
     .index("by_feature_email", ["featureId", "voterEmail"])
     .index("by_project", ["projectId"]),
 
+  featureComments: defineTable({
+    id: v.string(),
+    featureId: v.string(),
+    projectId: v.string(),
+    authorId: nullable(v.string()),
+    guestName: nullable(v.string()),
+    guestEmail: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_feature", ["featureId", "createdAt"])
+    .index("by_parent", ["parentCommentId"])
+    .index("by_project", ["projectId"]),
+
   // Append-only triage log; removed with its issue (projects.remove).
   issueEvents: defineTable({
     id: v.string(),
@@ -245,8 +285,26 @@ export default defineSchema({
     kind: issueEventKind,
     from: nullable(v.string()),
     to: nullable(v.string()),
+    ruleName: v.optional(nullable(v.string())),
     createdAt: v.number(),
   }).index("by_issue", ["issueId", "createdAt"]),
+
+  // Ordered per-project triage automation rules; removed with their project.
+  triageRules: defineTable({
+    id: v.string(),
+    projectId: v.string(),
+    name: v.string(),
+    enabled: v.boolean(),
+    position: v.number(),
+    conditions: v.array(triageRuleCondition),
+    actions: triageRuleActions,
+    delivery: triageRuleDelivery,
+    stopOnMatch: v.boolean(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_project", ["projectId", "position", "createdAt"]),
 
   // Normalized project-level tags governed by team admins.
   projectTags: defineTable({
@@ -308,6 +366,21 @@ export default defineSchema({
   })
     .index("by_provider_dest_external_id", ["provider", "destinationId", "externalCommentId"])
     .index("by_comment", ["commentId"])
+    .index("by_destination", ["destinationId"]),
+
+  // Per-destination outbound sync status for public Tellfix comments.
+  issueCommentSyncs: defineTable({
+    commentId: v.string(),
+    destinationId: v.string(),
+    provider,
+    status: commentSyncStatus,
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+    attempts: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_comment", ["commentId"])
+    .index("by_comment_dest", ["commentId", "destinationId"])
     .index("by_destination", ["destinationId"]),
 
   // Teammates @mentioned in comments.
@@ -421,6 +494,14 @@ export default defineSchema({
     threshold: v.number(),
     sentAt: v.number(),
   }).index("by_user_period_threshold", ["userId", "periodStart", "threshold"]),
+
+  // Daily billable issue counts per project (UTC midnight buckets), maintained
+  // by issues.create / issues.removeMany and backfilled by migrations:usageBuckets.
+  usageBuckets: defineTable({
+    projectId: v.string(),
+    dayStart: v.number(),
+    count: v.number(),
+  }).index("by_project_day", ["projectId", "dayStart"]),
 
   webhookEvents: defineTable({
     id: v.string(),
@@ -538,4 +619,23 @@ export default defineSchema({
     email: v.string(),
     createdAt: v.number(),
   }).index("by_project_email", ["projectId", "email"]),
+
+  // Named personal and team saved report filter views.
+  savedViews: defineTable({
+    id: v.string(),
+    projectId: nullable(v.string()),
+    teamId: nullable(v.string()),
+    createdBy: v.string(),
+    name: v.string(),
+    visibility: v.union(v.literal("personal"), v.literal("team")),
+    pinned: v.boolean(),
+    filters: v.any(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    // projectId is null for every All-projects view of the deployment, so those
+    // are always read by their creator or team too.
+    .index("by_project_creator", ["projectId", "createdBy"])
+    .index("by_project_team", ["projectId", "teamId"]),
 });
