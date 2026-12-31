@@ -105,11 +105,13 @@ function GuestCommentsSection({ token }: { token: string }) {
 
   function startReply(root: SharedComment) {
     setReplyState({ token, id: root.id, authorName: root.authorName });
+    setSubmitError(null);
     bodyRef.current?.focus();
   }
 
   function cancelReply() {
     setReplyState(null);
+    setSubmitError(null);
     bodyRef.current?.focus();
   }
 
@@ -216,7 +218,7 @@ function GuestCommentsSection({ token }: { token: string }) {
                   onClick={() => startReply(root)}
                   disabled={busy}
                   aria-label={`Reply to ${root.authorName}`}
-                  className="-ml-2 min-h-6 rounded-md px-2 py-1 text-xs font-bold text-muted hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:opacity-60 focus-ring"
+                  className="-ml-2 min-h-6 rounded-md px-2 py-1 text-xs font-bold text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis enabled:active:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                 >
                   Reply
                 </button>
@@ -229,6 +231,8 @@ function GuestCommentsSection({ token }: { token: string }) {
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onKeyDown={(e) => {
+          // Escape while composing closes the input method's suggestions, not the reply.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Escape" && replyTarget && !busy) {
             e.preventDefault();
             cancelReply();
@@ -245,7 +249,7 @@ function GuestCommentsSection({ token }: { token: string }) {
               type="button"
               onClick={cancelReply}
               disabled={busy}
-              className="-mr-1 min-h-6 shrink-0 rounded-md px-2 py-1 text-xs font-bold text-muted hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:opacity-60 focus-ring"
+              className="-mr-1 min-h-6 shrink-0 rounded-md px-2 py-1 text-xs font-bold text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis enabled:active:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
             >
               Cancel
             </button>

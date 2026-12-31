@@ -255,6 +255,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -363,6 +364,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -418,6 +420,13 @@ describe("SharedReport", () => {
       replyBtn.click();
     });
     expect(section.textContent).toContain("Replying to Alex Rivera");
+    // Not the Escape that closes an input method's suggestions, though.
+    act(() => {
+      bodyInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(section.textContent).toContain("Replying to Alex Rivera");
     act(() => {
       bodyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
@@ -439,6 +448,13 @@ describe("SharedReport", () => {
     });
     expect(section.textContent).toContain("Parent comment not found");
     expect(bodyInput.value).toBe("Draft that must stay");
+
+    // Cancelling the reply takes its error away, and still keeps the draft.
+    act(() => {
+      [...section.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!.click();
+    });
+    expect(section.textContent).not.toContain("Parent comment not found");
+    expect(bodyInput.value).toBe("Draft that must stay");
   });
 
   it("resets the active reply target when the share token changes", async () => {
@@ -450,6 +466,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
