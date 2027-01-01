@@ -378,8 +378,8 @@ instance, so it works outside our flow.
 | `Chooser` | screenshot, record, or suggest a feature | `onScreenshot`, `onRecord`, `onFeature?`, `onMove?`, `onCancel` |
 | `MarkupOverlay` | drawing on the frozen page | `onDone(marks)`, `onCancel` |
 | `RecordOverlay` | the bar while a session records | `onStop` |
-| `Composer` | a bug report's words and voice | `onSubmit(text, audio, email?, name?, attachments?)`, `onCancel` |
-| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance, email?, name?, attachments?)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
+| `Composer` | a bug report's words and voice | `onSubmit(text, audio, email?, name?, attachments?, formFields?)`, `onCancel` |
+| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance, email?, name?, attachments?, formFields?)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
 | `Result` | sending, sent or failed | `onClose` |
 
 Their props are exported as `LauncherProps`, `ChooserProps` and so on, with
@@ -423,8 +423,9 @@ brings its own React.
 `Composer` and `FeatureComposer` also get the project's [form fields](#form-fields)
 that you may want to show, as `formFields`. Pass the answers on as the last
 argument of `onSubmit`, a list of `{ label, value }`: it is
-`onSubmit(text, audio, email, name, formFields)` for a bug report and
-`onSubmit(text, audio, importance, email, name, formFields)` for a feature.
+`onSubmit(text, audio, email, name, attachments, formFields)` for a bug report and
+`onSubmit(text, audio, importance, email, name, attachments, formFields)` for a
+feature. Pass `undefined` for `attachments` when there are none.
 
 Your component renders inside the widget's shadow root, so two things
 follow. Your page's stylesheets don't reach it: bring its CSS along (a

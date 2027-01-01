@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import type { WidgetFormField } from "@tellfix/shared";
 import { ChevronDown } from "./icons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { formFieldText, isFormFieldMissing, MAX_FORM_FIELD_VALUE, type FormFieldValues } from "../lib/form-fields.ts";
 
 export interface CustomFormFieldsProps {
@@ -54,12 +56,13 @@ function CustomFieldRow({
   showError: boolean;
   registerControl?: (id: string, el: HTMLElement | null) => void;
 }) {
+  const m = useWidgetMessages();
   const inputId = useId();
   const errorId = useId();
   const [touched, setTouched] = useState(false);
 
   const invalid = (touched || showError) && isFormFieldMissing(field, value);
-  const errorMessage = `${field.label} is required`;
+  const errorMessage = formatMessage(m.fieldRequiredError, { label: field.label });
 
   if (field.type === "checkbox") {
     const checked = value === true;
@@ -130,7 +133,7 @@ function CustomFieldRow({
               textValue ? "text-default" : "text-muted"
             } ${borderClass}`}
           >
-            <option value="">{`Select ${field.label.toLowerCase()}…`}</option>
+            <option value="">{m.fieldSelectPlaceholder}</option>
             {(field.options ?? []).map((opt) => (
               <option key={opt} value={opt} className="bg-elevated text-default">
                 {opt}

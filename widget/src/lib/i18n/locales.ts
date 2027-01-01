@@ -103,6 +103,9 @@ const ES_MESSAGES: WidgetMessages = {
   nameOptionalLabel: "Tu nombre (opcional)",
   namePlaceholder: "María García",
 
+  fieldRequiredError: "Campo obligatorio: {label}",
+  fieldSelectPlaceholder: "Selecciona una opción…",
+
   fixedSingleTitle: "Corregido desde que lo reportaste",
   fixedMultipleTitle: "{count} errores que reportaste fueron corregidos",
   fixedDefaultBody: "Gracias por reportarlo. El equipo lo ha corregido.",
@@ -364,6 +367,9 @@ const FR_MESSAGES: WidgetMessages = {
   emailPlaceholder: "vous@entreprise.com",
   nameOptionalLabel: "Votre nom (optionnel)",
   namePlaceholder: "Camille Dupont",
+
+  fieldRequiredError: "Champ obligatoire : {label}",
+  fieldSelectPlaceholder: "Sélectionnez une option…",
 
   fixedSingleTitle: "Corrigé depuis votre signalement",
   fixedMultipleTitle: "{count} bugs signalés ont été corrigés",
@@ -627,6 +633,9 @@ const DE_MESSAGES: WidgetMessages = {
   nameOptionalLabel: "Dein Name (optional)",
   namePlaceholder: "Max Mustermann",
 
+  fieldRequiredError: "Pflichtfeld: {label}",
+  fieldSelectPlaceholder: "Option auswählen…",
+
   fixedSingleTitle: "Behoben seit deiner Meldung",
   fixedMultipleTitle: "{count} gemeldete Fehler wurden behoben",
   fixedDefaultBody: "Danke für deine Meldung. Das Team hat es behoben.",
@@ -887,6 +896,9 @@ const PT_MESSAGES: WidgetMessages = {
   emailPlaceholder: "voce@empresa.com",
   nameOptionalLabel: "Seu nome (opcional)",
   namePlaceholder: "Ana Silva",
+
+  fieldRequiredError: "Campo obrigatório: {label}",
+  fieldSelectPlaceholder: "Selecione uma opção…",
 
   fixedSingleTitle: "Corrigido desde o seu relato",
   fixedMultipleTitle: "{count} bugs que você relatou foram corrigidos",
@@ -1150,6 +1162,9 @@ const JA_MESSAGES: WidgetMessages = {
   nameOptionalLabel: "お名前（任意）",
   namePlaceholder: "山田 太郎",
 
+  fieldRequiredError: "{label}は必須です",
+  fieldSelectPlaceholder: "選択してください",
+
   fixedSingleTitle: "ご報告いただいた問題を修正しました",
   fixedMultipleTitle: "ご報告いただいた{count}件の問題を修正しました",
   fixedDefaultBody: "ご報告ありがとうございます。チームが修正しました。",
@@ -1408,6 +1423,9 @@ const NL_MESSAGES: WidgetMessages = {
   emailPlaceholder: "jij@bedrijf.nl",
   nameOptionalLabel: "Je naam (optioneel)",
   namePlaceholder: "Sanne de Vries",
+
+  fieldRequiredError: "Verplicht veld: {label}",
+  fieldSelectPlaceholder: "Kies een optie…",
 
   fixedSingleTitle: "Opgelost sinds je melding",
   fixedMultipleTitle: "{count} gemelde bugs zijn opgelost",
@@ -1671,6 +1689,9 @@ const IT_MESSAGES: WidgetMessages = {
   emailPlaceholder: "tu@azienda.it",
   nameOptionalLabel: "Il tuo nome (opzionale)",
   namePlaceholder: "Giulia Rossi",
+
+  fieldRequiredError: "Campo obbligatorio: {label}",
+  fieldSelectPlaceholder: "Seleziona un'opzione…",
 
   fixedSingleTitle: "Risolto dopo la tua segnalazione",
   fixedMultipleTitle: "{count} bug che hai segnalato sono stati risolti",

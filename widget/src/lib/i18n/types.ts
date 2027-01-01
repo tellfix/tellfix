@@ -111,6 +111,11 @@ export interface WidgetMessages extends LauncherMessages {
   nameOptionalLabel: string;
   namePlaceholder: string;
 
+  // The project's own form fields
+  /** `{label}` is the field's own label, in the project's words. */
+  fieldRequiredError: string;
+  fieldSelectPlaceholder: string;
+
   // Fixed notice
   fixedSingleTitle: string;
   /** `{count}` placeholder is replaced with the number of fixed reports. */
