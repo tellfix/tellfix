@@ -2,8 +2,8 @@ import type { eventWithTime, recordOptions } from "rrweb";
 import { startAudioRecording, type AudioRecorder } from "./audio.ts";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { BLOCK_CLASS, IGNORE_CLASS, MASK_CLASS, recordMaskOptions, type PrivacyOptions } from "./privacy.ts";
-import { redactUrl } from "./redact.ts";
 import { takeRrweb } from "./recorder-turn.ts";
+import { eventScrubber } from "./scrub.ts";
 
 export interface SessionCapture {
   session: Blob;
@@ -20,6 +20,7 @@ export interface SessionCapture {
 export type RrwebRecordOptions = Omit<
   recordOptions<eventWithTime>,
   | "emit"
+  | "packFn"
   | "maskAllInputs"
   | "maskInputOptions"
   | "maskInputFn"
@@ -79,26 +80,9 @@ export interface SessionRecording {
   setMicMuted: (muted: boolean) => void;
 }
 
-/** rrweb's `EventType.FullSnapshot`. */
-export const FULL_SNAPSHOT_EVENT = 2;
-
-/** rrweb's `EventType.Meta`. A type-only import keeps rrweb out of the loader
- *  chunk, so the number is written here. */
-export const META_EVENT = 4;
-
 /** The longest `stop()` waits for the voice track before sending the session
  *  without it. */
 const MIC_STOP_TIMEOUT_MS = 5_000;
-
-/** Scrub sensitive URL parameters from rrweb Meta events. */
-export function scrubEvent(event: eventWithTime): void {
-  // A Meta event carries the page address; it gets the same scrub as the
-  // report's own URL, or the replay would hand the secret over anyway.
-  if ((event.type as number) === META_EVENT) {
-    const data = event.data as { href?: unknown } | undefined;
-    if (typeof data?.href === "string") data.href = redactUrl(data.href);
-  }
-}
 
 /** Mandatory privacy options spread after any host rrweb options so input and
  *  text masking cannot be loosened. */
@@ -111,6 +95,9 @@ export function privacyRecordOptions(privacy?: PrivacyOptions) {
     blockClass: BLOCK_CLASS,
     ignoreClass: IGNORE_CLASS,
     maskTextClass: MASK_CLASS,
+    // A packed event is one string: nothing could be taken out of it. The log
+    // is gzipped as a whole anyway, and no replay of ours unpacks one.
+    packFn: undefined,
     ...recordMaskOptions(privacy),
   };
 }
@@ -122,8 +109,8 @@ export function canSessionRecord(): boolean {
 
 /** Record the host app's DOM as an rrweb session - captures only this page.
  *  Private by default: input values and rich-text editor contents are masked
- *  before anything leaves the browser, and the page address loses its
- *  secrets (`redactUrl`); customers can add `.rr-block` / `.rr-mask` / `.rr-ignore`, or mask
+ *  before anything leaves the browser, and every address, the page's text and
+ *  its attributes lose their secrets (scrub.ts); customers can add `.rr-block` / `.rr-mask` / `.rr-ignore`, or mask
  *  more text through `privacy`.
  *  Voice narration via the mic is best-effort: the user may deny the prompt
  *  (or dismiss it) and the DOM recording carries on without audio.
@@ -169,6 +156,7 @@ export function startSessionRecording({
     if (stopped) return undefined;
     // On the replay's timeline, which leaves paused time out: loaded during
     // a pause, the replay starts where the pause did.
+    const scrub = eventScrubber(privacy, (id) => record.mirror?.getNode(id) ?? null);
     startedAt = (paused && pausedAt !== null ? pausedAt : Date.now()) - totalPausedMs;
     rrwebRecord = record;
     // A replay buffer steps aside until this recording's rrweb has stopped.
@@ -187,7 +175,7 @@ export function startSessionRecording({
           if (totalPausedMs > 0 && typeof event.timestamp === "number") {
             event.timestamp -= totalPausedMs;
           }
-          scrubEvent(event);
+          scrub(event);
           events.push(event);
         },
         // privacy: never let typed values (passwords, emails, PII) leave as
