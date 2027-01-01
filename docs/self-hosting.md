@@ -1221,10 +1221,91 @@ without `AzureWebJobsStorage`, set both to 0.
 ## Docker with Postgres
 
 `compose.yaml` at the repo root runs Postgres, migrations, the API and the
-static dashboard behind Caddy. See its header comment for the settings it reads.
-Every `docker compose up` runs the `migrate` service to completion before the
-API starts, and a failed migration keeps the API down, so an upgrade migrates
-itself.
+static dashboard behind Caddy. Its header comment lists the settings it reads.
+You need `git`, `openssl` and Docker with Compose v2.
+
+**1. Get a release.** Pick one from
+[Releases](https://github.com/tellfix/tellfix/releases) and clone its tag.
+`main` changes several times a day; a release doesn't.
+
+```sh
+git clone --branch <tag> --depth 1 https://github.com/tellfix/tellfix.git
+cd tellfix
+```
+
+**2. Write the settings.** These are for a trial on your own machine, with
+made-up data:
+
+```sh
+cat > .env <<EOF
+APP_HOST=http://localhost
+VITE_API_URL=http://localhost
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+EOF
+cat > backend/.env <<EOF
+AUTH_SECRET=$(openssl rand -base64 32)
+PUBLIC_API_URL=http://localhost
+AUTH_URL=http://localhost/api/auth
+DASHBOARD_ORIGIN=http://localhost
+STORAGE_DRIVER=local
+EMAIL_DRIVER=console
+EOF
+```
+
+`VITE_API_URL` is built into the dashboard. Without it the dashboard calls
+Tellfix's cloud instead of your API, so build again after changing it.
+
+**3. Start it**, with ports 80 and 443 free. The first build takes several
+minutes.
+
+```sh
+docker compose up -d --build
+```
+
+**4. Sign in** at <http://localhost> with any email address. This setup sends
+no email; the sign-in link is in the API's log:
+
+```sh
+docker compose logs api | grep magic-link
+```
+
+**5. Send a report.** Create a project, copy its key (`pk_...`) from Settings →
+Install, and save this as `test-site/index.html`:
+
+```html
+<!doctype html>
+<title>Test shop</title>
+<h1>Test shop</h1>
+<script src="http://localhost/widget.js"
+        data-project="pk_..."
+        data-endpoint="http://localhost/ingest"></script>
+```
+
+Serve it with `python3 -m http.server 3000 -d test-site`, open
+<http://localhost:3000>, press the feedback button, take a screenshot, type what
+is wrong and send it. The report is now under Reports in the dashboard.
+
+The script tag shown in the dashboard loads `widget.js` from Tellfix's cloud.
+Change its `src` to your own address, as above, to use your release's widget.
+
+**For real use**, change these:
+
+- **Address:** set `APP_HOST=feedback.example.com` (no `http://`) and Caddy gets
+  a certificate for it, once its DNS points at this host and ports 80 and 443
+  are open. Set `VITE_API_URL`, `PUBLIC_API_URL`, `AUTH_URL` and
+  `DASHBOARD_ORIGIN` to match, with `https://`. If another proxy owns those
+  ports, use `compose.behind-proxy.yaml`.
+- **Files:** use `s3` or `r2`. `local` is for development only.
+- **Sign-in:** set up email or Google, and set `AUTH_ALLOWED_EMAIL_DOMAINS`.
+  Until then, anyone who can reach the dashboard and receive its sign-in email
+  can start a Team.
+- **Backups:** back up the database, your file store and both `.env` files.
+  `docker compose down -v` deletes the database.
+
+**To upgrade**, back up, check out the newer release's tag and run
+`docker compose up -d --build` again. Every `docker compose up` runs the
+`migrate` service to completion before the API starts, and a failed migration
+keeps the API down, so an upgrade migrates itself.
 
 ## Azure Functions with Convex
 

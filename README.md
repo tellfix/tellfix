@@ -49,10 +49,12 @@ The MCP server is described in [docs/mcp.md](docs/mcp.md).
 
 ## Run it yourself
 
-`docker compose up -d --build` from this folder starts Postgres, the API and
-the dashboard behind Caddy. [docs/self-hosting.md](docs/self-hosting.md) has
-the settings, the other databases and file stores, and the Azure and
-Cloudflare hosts.
+Docker Compose builds and runs Postgres, the API and the dashboard behind
+Caddy. Pick a version from
+[Releases](https://github.com/tellfix/tellfix/releases) and follow
+[Docker with Postgres](docs/self-hosting.md#docker-with-postgres).
+[docs/self-hosting.md](docs/self-hosting.md) also has the settings, the other
+databases and file stores, and the Azure and Cloudflare hosts.
 
 ## Work on it
 
