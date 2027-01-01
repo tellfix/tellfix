@@ -70,7 +70,7 @@ test("a full page is stitched in order, and a blur lands on what it covers", asy
   expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(1265);
   await page.evaluate(() => window.scrollTo({ top: 900, behavior: "instant" }));
   await choose(page, "Full page");
-  await expect(page.getByText("Freezing the page…")).toBeVisible();
+  await expect(page.getByRole("application").getByText("Freezing the page…")).toBeVisible();
   await expect(snapshot(page)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
 
@@ -155,7 +155,7 @@ test("cancelling a full-page capture gives the page straight back", async ({ pag
   await choose(page, "Full page");
   await expect.poll(() => page.evaluate(() => window.scrollY)).not.toBe(900);
   await page.keyboard.press("Escape");
-  await expect(page.getByText("Freezing the page…")).toBeHidden();
+  await expect(page.getByRole("application").getByText("Freezing the page…")).toBeHidden();
   expect(await page.evaluate(() => window.scrollY)).toBe(900);
   await page.waitForTimeout(1500);
   expect(await page.evaluate(() => window.scrollY)).toBe(900);

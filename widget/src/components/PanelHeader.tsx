@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 
 interface PanelHeaderProps {
   title: ReactNode;
@@ -18,13 +19,13 @@ export function PanelHeader({
   titleId,
   logoUrl,
   onClose,
-  closeLabel = "Close",
+  closeLabel,
   closeAutoFocus,
   className = "mb-3",
 }: PanelHeaderProps) {
+  const m = useWidgetMessages();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showLogo = Boolean(logoUrl && failedUrl !== logoUrl);
-
   return (
     <div className={`${className} flex items-center justify-between gap-2`}>
       <div className="flex min-w-0 items-center gap-2">
@@ -42,7 +43,7 @@ export function PanelHeader({
       </div>
       <IconButton
         onClick={onClose}
-        aria-label={closeLabel}
+        aria-label={closeLabel ?? m.close}
         autoFocus={closeAutoFocus}
         className="-mr-1 text-muted hover:text-emphasis"
       >

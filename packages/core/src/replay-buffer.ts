@@ -2,13 +2,8 @@ import type { eventWithTime } from "rrweb";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { runInBackground } from "./recorder-turn.ts";
-import {
-  FULL_SNAPSHOT_EVENT,
-  META_EVENT,
-  privacyRecordOptions,
-  scrubEvent,
-  type RrwebRecordOptions,
-} from "./session.ts";
+import { eventScrubber, FULL_SNAPSHOT_EVENT, META_EVENT } from "./scrub.ts";
+import { privacyRecordOptions, type RrwebRecordOptions } from "./session.ts";
 
 /** Default replay window (60 seconds). */
 export const DEFAULT_REPLAY_WINDOW_MS = 60_000;
@@ -154,8 +149,9 @@ export function startReplayBuffer({
     };
     takeSnapshot = checkout;
 
+    const scrub = eventScrubber(privacy, (id) => record.mirror?.getNode(id) ?? null);
     const emit = (event: eventWithTime) => {
-      scrubEvent(event);
+      scrub(event);
       const type = event.type as number;
       if (type === META_EVENT) {
         meta = event;
@@ -196,8 +192,7 @@ export function startReplayBuffer({
             recordCanvas: false,
             collectFonts: false,
             ...rrweb,
-            // The buffer reads its own events, and is nothing without the page.
-            packFn: undefined,
+            // The buffer is nothing without the page.
             recordDOM: true,
             checkoutEveryNms: checkoutMs,
             emit,

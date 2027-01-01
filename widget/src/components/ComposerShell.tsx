@@ -13,9 +13,10 @@ import {
   toReportFormFields,
   type FormFieldValues,
 } from "../lib/form-fields.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
-import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
+import { getSubmitBlocker } from "../lib/submit-validation.ts";
 import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
 import type { SubmitBlock } from "../lib/use-submit-block.ts";
 
@@ -106,6 +107,7 @@ export function ComposerShell({
   onSubmit,
   children,
 }: ComposerShellProps) {
+  const m = useWidgetMessages();
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
   const [formSubmitAttempted, setFormSubmitAttempted] = useState(false);
@@ -183,7 +185,7 @@ export function ComposerShell({
         </p>
       )}
       {draft.showConfirm && (
-        <DiscardStrip message="Discard this draft?" onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
+        <DiscardStrip message={m.discardDraft} onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
       )}
 
       {children}
@@ -211,7 +213,7 @@ export function ComposerShell({
 
       {block.on === "voice" && (
         <p id={block.id} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
-          {VOICE_BUSY_ERROR}
+          {m.voiceBusyError}
         </p>
       )}
 

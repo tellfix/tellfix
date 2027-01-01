@@ -1403,6 +1403,8 @@ function toProject(
     nameCapture: row.nameCapture ?? false,
     widgetFormFields: row.widgetFormFields ?? [],
     widgetBrand: row.widgetBrand ?? null,
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     widgetColor: row.widgetColor ?? null,
     widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
     widgetLauncherLabel: row.widgetLauncherLabel ?? null,

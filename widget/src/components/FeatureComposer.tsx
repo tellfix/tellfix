@@ -13,13 +13,10 @@ import { deepActiveElement } from "../lib/modal-focus.ts";
 import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { ContentError } from "./ContentError.tsx";
 
-const IMPORTANCE: Array<{ value: Importance; label: string }> = [
-  { value: "nice", label: "Nice to have" },
-  { value: "important", label: "Important" },
-  { value: "critical", label: "Blocking me" },
-];
+const IMPORTANCE_VALUES: readonly Importance[] = ["nice", "important", "critical"];
 
 export interface FeatureComposerProps extends ComposerBaseProps {
   /** The attached screenshot, marked up, as an object URL. */
@@ -70,6 +67,12 @@ export function FeatureComposer({
   onKeepEditing,
   onConfirmDiscard,
 }: FeatureComposerProps) {
+  const m = useWidgetMessages();
+  const importanceLabels: Record<Importance, string> = {
+    nice: m.importanceNice,
+    important: m.importanceImportant,
+    critical: m.importanceCritical,
+  };
   const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
   const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
@@ -143,8 +146,8 @@ export function FeatureComposer({
 
   return (
     <ComposerShell
-      title="Suggest a feature"
-      submitLabel="Send idea"
+      title={m.featureTitle}
+      submitLabel={m.featureSubmitLabel}
       position={position}
       caption={caption}
       emailMode={emailMode}
@@ -175,38 +178,38 @@ export function FeatureComposer({
           autoFocus
           data-autofocus=""
           onChange={(e) => handleTextChange(e.target.value)}
-          placeholder="What are you trying to do, and what's in the way?"
-          aria-label="Your idea"
+          placeholder={m.featurePlaceholder}
+          aria-label={m.featureAriaLabel}
           {...block.field}
           className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
         />
         <VoiceNote
           key={draft.voiceKey}
           onChange={setAudio}
-          prompt="Or say it out loud"
+          prompt={m.featureVoicePrompt}
           onPhaseChange={draft.setVoicePhase}
           active={active}
         />
       </div>
-      <ContentError block={block} message="Describe your idea or record a voice note." />
+      <ContentError block={block} message={m.featureContentRequired} />
 
-      <p className="mb-1.5 mt-3 text-xs text-muted">How much does it matter to you?</p>
-      <div className="flex gap-1.5" role="group" aria-label="How much it matters">
-        {IMPORTANCE.map((option) => (
+      <p className="mb-1.5 mt-3 text-xs text-muted">{m.importancePrompt}</p>
+      <div className="flex gap-1.5" role="group" aria-label={m.importanceGroupLabel}>
+        {IMPORTANCE_VALUES.map((value) => (
           <button
-            key={option.value}
+            key={value}
             type="button"
-            aria-pressed={importance === option.value}
-            onClick={() => toggleImportance(option.value)}
+            aria-pressed={importance === value}
+            onClick={() => toggleImportance(value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
-              importance === option.value
+              importance === value
                 ? "border-interactive bg-interactive-hover text-emphasis active:opacity-80"
                 : "border-default text-default hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             }`}
           >
-            {option.label}
+            {importanceLabels[value]}
           </button>
         ))}
       </div>
@@ -214,7 +217,7 @@ export function FeatureComposer({
       {captureFailed ? (
         <CaptureFailedNotice
           className="mt-3"
-          message="Couldn't grab the screenshot - your idea still gets through."
+          message={m.captureFailedFeature}
           onRetry={handleRetryCapture}
           onDismiss={handleRemoveScreenshot}
           retryButtonRef={retryButtonRef}
@@ -228,7 +231,7 @@ export function FeatureComposer({
           {screenshotUrl ? (
             <img
               src={screenshotUrl}
-              alt="Attached screenshot"
+              alt={m.attachedScreenshotAlt}
               className="h-12 w-20 shrink-0 rounded-md bg-background object-cover object-top"
             />
           ) : (
@@ -238,7 +241,7 @@ export function FeatureComposer({
             </span>
           )}
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-            <span className="text-xs text-default">Screenshot attached</span>
+            <span className="text-xs text-default">{m.screenshotAttached}</span>
             <div className="flex items-center gap-3">
               {onEditMarkup && screenshotUrl && (
                 <CompactActionButton
@@ -246,11 +249,11 @@ export function FeatureComposer({
                   onClick={onEditMarkup}
                   className="text-default hover:text-emphasis"
                 >
-                  <Pencil className="h-3 w-3" /> Edit markup
+                  <Pencil className="h-3 w-3" /> {m.editMarkup}
                 </CompactActionButton>
               )}
               <CompactActionButton onClick={handleRemoveScreenshot} className="text-muted hover:text-emphasis">
-                Remove
+                {m.removeScreenshot}
               </CompactActionButton>
             </div>
           </div>
@@ -261,7 +264,7 @@ export function FeatureComposer({
           onClick={onScreenshot}
           className="mt-3 text-default hover:text-emphasis"
         >
-          <Camera className="h-3.5 w-3.5" /> Add a screenshot
+          <Camera className="h-3.5 w-3.5" /> {m.addScreenshot}
         </CompactActionButton>
       )}
 

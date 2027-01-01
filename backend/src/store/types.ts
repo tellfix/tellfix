@@ -43,7 +43,9 @@ import type {
   TriageRuleActions,
   TriageRuleCondition,
   TriageRuleDelivery,
+  WidgetCopyOverrides,
   WidgetLauncherStyle,
+  WidgetLocaleSetting,
   WidgetTargeting,
 } from "@tellfix/shared";
 
@@ -166,6 +168,10 @@ export interface ProjectRecord {
   widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** Project default widget language (`"auto"` or a built-in locale). */
+  widgetLocale?: WidgetLocaleSetting;
+  /** Optional plain-text overrides for key widget labels. */
+  widgetCopy?: WidgetCopyOverrides;
   /** 6-digit #RRGGBB accent color; null for default monochrome. */
   widgetColor?: string | null;
   /** Floating launcher shape; default "circle". */
@@ -230,6 +236,8 @@ type NewProject = Omit<
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetLocale"
+  | "widgetCopy"
   | "widgetColor"
   | "widgetLauncherStyle"
   | "widgetLauncherLabel"
@@ -748,6 +756,8 @@ interface ProjectStore {
       nameCapture?: boolean;
       widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
       widgetBrand?: string | null;
+      widgetLocale?: WidgetLocaleSetting;
+      widgetCopy?: WidgetCopyOverrides;
       widgetColor?: string | null;
       widgetLauncherStyle?: WidgetLauncherStyle;
       widgetLauncherLabel?: string | null;

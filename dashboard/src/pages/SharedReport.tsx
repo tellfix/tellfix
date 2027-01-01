@@ -66,6 +66,7 @@ function GuestCommentsSection({ token }: { token: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const sectionRef = useRef<HTMLElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
@@ -134,6 +135,8 @@ function GuestCommentsSection({ token }: { token: string }) {
     const trimmedEmail = guestEmail.trim();
     if (!trimmedName || !trimmedBody || busy) return;
     const targetId = replyTarget?.id ?? null;
+    // While busy the fields are read-only and the button aria-disabled, not
+    // disabled: that would drop the guest's focus.
     setBusy(true);
     setSubmitError(null);
     try {
@@ -144,6 +147,9 @@ function GuestCommentsSection({ token }: { token: string }) {
         ...(targetId && { parentCommentId: targetId }),
       });
       setComments((prev) => [...prev, created]);
+      // Emptying the box disables the submit button, which would drop its focus.
+      // A guest who has moved on to the rest of the page stays there.
+      if (formRef.current?.contains(document.activeElement)) bodyRef.current?.focus();
       setBody("");
       setReplyState(null);
       announce(targetId ? "Reply posted." : "Comment posted.", "polite");
@@ -229,6 +235,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       )}
 
       <form
+        ref={formRef}
         onSubmit={(e) => void handleSubmit(e)}
         onKeyDown={(e) => {
           // Escape while composing closes the input method's suggestions, not the reply.
@@ -271,7 +278,7 @@ function GuestCommentsSection({ token }: { token: string }) {
                 maxLength={80}
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
-                disabled={busy}
+                readOnly={busy}
                 placeholder="Jane Doe"
                 className="h-8 rounded-md bg-background px-2.5 text-xs"
               />
@@ -291,7 +298,7 @@ function GuestCommentsSection({ token }: { token: string }) {
                 maxLength={254}
                 value={guestEmail}
                 onChange={(e) => setGuestEmail(e.target.value)}
-                disabled={busy}
+                readOnly={busy}
                 placeholder="jane@example.com"
                 className="h-8 rounded-md bg-background px-2.5 text-xs"
               />
@@ -310,7 +317,7 @@ function GuestCommentsSection({ token }: { token: string }) {
             rows={3}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            disabled={busy}
+            readOnly={busy}
             placeholder={replyTarget ? "Write a reply…" : "Add a comment or extra details…"}
             className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
           />
@@ -318,7 +325,7 @@ function GuestCommentsSection({ token }: { token: string }) {
         {submitError && <StatusBanner className="text-xs">{submitError}</StatusBanner>}
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">Visible to anyone with this share link</span>
-          <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
+          <Button type="submit" size="sm" aria-disabled={busy} disabled={!guestName.trim() || !body.trim()}>
             {busy ? "Posting…" : replyTarget ? "Post reply" : "Post comment"}
           </Button>
         </div>

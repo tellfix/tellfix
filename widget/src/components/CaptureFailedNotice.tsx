@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, RotateCcw } from "./icons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 
 export interface CaptureFailedNoticeProps {
   /** Composer-specific explanation shown when screenshot capture fails. */
@@ -24,6 +25,7 @@ export function CaptureFailedNotice({
   retryButtonRef,
   className,
 }: CaptureFailedNoticeProps) {
+  const m = useWidgetMessages();
   return (
     <div
       role="alert"
@@ -42,12 +44,12 @@ export function CaptureFailedNotice({
               onClick={onRetry}
               className="-ml-1.5 px-1.5 font-bold text-emphasis hover:bg-interactive-hover"
             >
-              <RotateCcw className="h-3 w-3" /> Retry capture
+              <RotateCcw className="h-3 w-3" /> {m.markupRetryCapture}
             </CompactActionButton>
           )}
           {onDismiss && (
             <CompactActionButton onClick={onDismiss} className="text-muted hover:text-emphasis">
-              Remove
+              {m.removeScreenshot}
             </CompactActionButton>
           )}
         </div>

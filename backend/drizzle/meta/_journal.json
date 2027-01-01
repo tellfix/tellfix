@@ -377,7 +377,14 @@
       "idx": 53,
       "version": "7",
       "when": 1798569738000,
-      "tag": "0053_widget_form_fields",
+      "tag": "0053_widget_locale_and_copy",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798569739000,
+      "tag": "0054_widget_form_fields",
       "breakpoints": true
     }
   ]

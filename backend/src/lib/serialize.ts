@@ -404,6 +404,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string |
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
     ...(row.widgetFormFields !== undefined && { widgetFormFields: row.widgetFormFields }),
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     widgetColor: row.widgetColor ?? null,
     widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
     widgetLauncherLabel: row.widgetLauncherLabel ?? null,

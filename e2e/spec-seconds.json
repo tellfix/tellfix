@@ -26,6 +26,7 @@
   "triage.spec.ts": 14,
   "webhook.spec.ts": 14,
   "widget-isolation.spec.ts": 1,
+  "widget-locale.spec.ts": 38,
   "wrike.spec.ts": 17,
   "zendesk.spec.ts": 16
 }

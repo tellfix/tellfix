@@ -633,7 +633,7 @@ describe("VoiceNote live announcements", () => {
       recordBtn.focus();
       recordBtn.click();
     });
-    expect(polite()).toBe("Waiting for the microphone...");
+    expect(polite()).toBe("Waiting for the microphone…");
     expect(document.activeElement).toBe(recordBtn);
 
     mic.grant();

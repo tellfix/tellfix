@@ -355,6 +355,14 @@ describe("docs/self-hosting.md", () => {
   });
 });
 
+describe("docs/mcp-registry/server.json", () => {
+  it("links this repository, so MCP catalogs can show the source", () => {
+    const server = JSON.parse(read("docs/mcp-registry/server.json"));
+    expect(server.repository).toEqual({ url: "https://github.com/tellfix/tellfix", source: "github" });
+    expect(server.remotes).toEqual([{ type: "streamable-http", url: "https://app.tellfix.app/mcp" }]);
+  });
+});
+
 describe("lint", () => {
   it("is switched off only for one line at a time, with a reason", () => {
     const source = execFileSync("git", ["ls-files", "*.ts", "*.tsx", "*.js", "*.mjs"], {

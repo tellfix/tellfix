@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isSecretHeader, isSecretParam, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+import {
+  isSecretHeader,
+  isSecretParam,
+  redactAssetUrl,
+  redactBody,
+  redactHeaders,
+  redactSecrets,
+  redactUrl,
+} from "./redact.ts";
 
 describe("redactUrl", () => {
   it("takes secret values out of the query string and keeps the rest as written", () => {
@@ -51,6 +59,118 @@ describe("redactUrl", () => {
   it("matches an encoded name, and survives a malformed one", () => {
     expect(redactUrl("https://a.test/?%74oken=x")).toBe("https://a.test/?%74oken=redacted");
     expect(redactUrl("https://a.test/?%E0%A4%A=x")).toBe("https://a.test/?%E0%A4%A=x");
+  });
+});
+
+describe("redactUrl, by value", () => {
+  const RANDOM = "Vb7kQ2xLr9TzWm4NcY8pHs3JdF6gKa1e";
+  const HEX = "9f3a7c1e5b2d48f60a1c3e5d7b9f2a4c";
+  const UUID = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+
+  it.each([
+    // a long random string, whatever its name and wherever it is
+    [`https://a.test/p?t=${RANDOM}&step=2`, "https://a.test/p?t=redacted&step=2"],
+    [`https://a.test/p?ref=${HEX}`, "https://a.test/p?ref=redacted"],
+    [`https://a.test/p?${RANDOM}`, "https://a.test/p?redacted"],
+    [`https://a.test/files/${RANDOM}/edit`, "https://a.test/files/redacted/edit"],
+    [`https://a.test/docs/${RANDOM}.pdf`, "https://a.test/docs/redacted.pdf"],
+    [`https://a.test/p#${RANDOM}`, "https://a.test/p#redacted"],
+    // a short code, where one is expected
+    ["https://a.test/invite/X7K2P9", "https://a.test/invite/redacted"],
+    [`https://a.test/invite/${UUID}`, "https://a.test/invite/redacted"],
+    ["https://a.test/#/verify-email/ab12cd34ef", "https://a.test/#/verify-email/redacted"],
+    ["https://a.test/resetPassword/MQ/c3k5a7-9f3a7c1e5b2d", "https://a.test/resetPassword/MQ/redacted"],
+    ["https://a.test/reset?t=a1b2c3d4e5f6", "https://a.test/reset?t=redacted"],
+    ["https://a.test/signup?invite=AB12CD34", "https://a.test/signup?invite=redacted"],
+    // the other places an address keeps one
+    ["https://a.test/cart;jsessionid=1A2B3C?x=1", "https://a.test/cart;jsessionid=redacted?x=1"],
+    ["https://jane:hunter2@a.test/x", "https://redacted@a.test/x"],
+    [
+      `https://a.test/login?next=${encodeURIComponent(`/reset?token=abc&x=1`)}`,
+      `https://a.test/login?next=${encodeURIComponent("/reset?token=redacted&x=1")}`,
+    ],
+  ])("%s", (url, clean) => {
+    expect(redactUrl(url)).toBe(clean);
+    expect(redactUrl(clean)).toBe(clean);
+  });
+
+  it.each([
+    `https://a.test/projects/${UUID}/issues/4821`,
+    `https://a.test/projects?id=${UUID}&page=2`,
+    "https://a.test/users/65f1c2b3a4d5e6f708192a3b", // Mongo
+    "https://a.test/orders/01JGF8Z6Q4X7N2M9T5R3V1W0YK", // ULID
+    "https://a.test/p/cm3x9k2v70001l508h4gq9z7b", // cuid
+    "https://a.test/d/V1StGXR8_Z5jdHi6B-myT", // nanoid
+    "https://a.test/blog/how-we-built-our-very-long-article-title-9f8e7d6c5b4a",
+    "https://a.test/docs/getUserAccountSettingsForTeam2",
+    "https://a.test/orders/ORD-2026-00123",
+    "https://a.test/invites/42/edit",
+    "https://a.test/reset-password/step2",
+    "https://a.test/verify/email?plan=pro&team=acme-2026",
+    `https://a.test/assets/index-${RANDOM}.js`,
+    `https://a.test/_next/static/${HEX}/app.css?v=3`,
+    "https://a.test/s?from=2026-12-31T14:00:00.000Z&to=20261231T150000Z",
+    "https://myapp-git-main-9f3a7c1e5b2d48f60a1c3e5d7b9f2a4c.preview.test/home",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s",
+  ])("keeps %s", (url) => {
+    expect(redactUrl(url)).toBe(url);
+  });
+
+  it("reads an address inside another that ends in half an emoji", () => {
+    for (const redact of [redactUrl, redactAssetUrl, redactSecrets]) {
+      expect(redact("/x?next=/invite/X7K2P9/\uD83D")).toBe("/x?next=%2Finvite%2Fredacted%2F%EF%BF%BD");
+      expect(redact("/x?next=/invite/X7K2P9/\u{1F600}")).toBe("/x?next=%2Finvite%2Fredacted%2F%F0%9F%98%80");
+    }
+  });
+
+  it("stays quick on a hostile address", () => {
+    const started = performance.now();
+    for (const part of ["/a", "a-", "?a=/", "%2F", "a.", "-", "eyJaaaaaa.", "-eyJaaaaaa", "sk-", "//", "Aa1"]) {
+      redactUrl(`https://a.test/${part.repeat(20_000)}`);
+      redactSecrets(part.repeat(20_000));
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});
+
+describe("redactAssetUrl", () => {
+  it("takes a visitor's own token out of an image's address, and keeps what loads it", () => {
+    expect(redactAssetUrl("https://a.test/me.png?access_token=abc&w=64")).toBe(
+      "https://a.test/me.png?access_token=redacted&w=64",
+    );
+    expect(redactAssetUrl("https://a.test/invite/X7K2P9/qr.png")).toBe("https://a.test/invite/redacted/qr.png");
+    for (const url of [
+      "https://a.test/share/X7K2P9/photo.png",
+      "https://a.test/i.png?sig=abc%2F&se=2026-12-31",
+      "https://x.supabase.co/storage/v1/object/sign/a/b.png?token=eyJhbGciOiJIUzI1NiJ9.eyJ1cmwiOiJhIn0.bWFkZXVw",
+      "/_next/image?url=%2Fhero.png&w=640&q=75",
+    ])
+      expect(redactAssetUrl(url)).toBe(url);
+  });
+});
+
+describe("addresses in headers and bodies", () => {
+  it("cleans them like the request's own", () => {
+    expect(redactHeaders({ location: "/reset?t=a1b2c3d4e5f6", link: "<https://a.test/p?page=2>" })).toEqual({
+      location: "/reset?t=redacted",
+      link: "<https://a.test/p?page=2>",
+    });
+    expect(redactBody(`{"url":"https://a.test/invite/X7K2P9","id":"cm3x9k2v70001l508h4gq9z7b"}`)).toBe(
+      `{"url":"https://a.test/invite/redacted","id":"cm3x9k2v70001l508h4gq9z7b"}`,
+    );
+  });
+});
+
+describe("redactSecrets", () => {
+  it("cleans the addresses in a stack trace and leaves its files readable", () => {
+    expect(
+      redactSecrets("Failed https://a.test/api?token=abc123: at f (https://a.test/assets/index-BX3k9ZpQ.js:10:5)"),
+    ).toBe("Failed https://a.test/api?token=redacted: at f (https://a.test/assets/index-BX3k9ZpQ.js:10:5)");
+  });
+
+  it("leaves long decimals and ids that are not cards alone", () => {
+    for (const text of ["translate(0.4242424242424242)", "id 7242424242424242", "at 1798706261619 ms"])
+      expect(redactSecrets(text)).toBe(text);
   });
 });
 

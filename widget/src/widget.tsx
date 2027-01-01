@@ -1,4 +1,14 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   canSessionRecord,
@@ -13,13 +23,18 @@ import type {
   ReportField,
   TriggerMode,
   WidgetAccess,
+  WidgetCopyOverrides,
   WidgetFormField,
   WidgetLauncherStyle,
+  WidgetLocaleSetting,
   WidgetTargeting,
   WidgetTheme,
 } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
+import { EN_MESSAGES } from "./lib/i18n/en.ts";
+import { WidgetI18nContext } from "./lib/i18n/context.ts";
+import { launcherMessages } from "./lib/i18n/launcher-messages.ts";
 import { Launcher } from "./components/Launcher.tsx";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { ErrorStatusPopover, LoadingStatusPopover, WidgetErrorBoundary } from "./components/StatusPopover.tsx";
@@ -100,6 +115,8 @@ export interface TellfixWidgetProps {
   emailCapture?: EmailCaptureMode;
   /** Override whether to show the optional guest name field. */
   nameCapture?: boolean;
+  /** Override the project's widget locale (`"auto"` or a built-in locale like `"fr"`). */
+  locale?: string;
 }
 
 /**
@@ -123,6 +140,7 @@ export function TellfixWidget({
   caption,
   emailCapture,
   nameCapture,
+  locale,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
   const handoff = useContext(LoaderHandoffContext);
@@ -204,6 +222,13 @@ export function TellfixWidget({
   useEffect(() => {
     if (host) applyBrandTokens(host.container, access.widgetColor);
   }, [host, access.widgetColor]);
+  // The launcher and the popovers beside it are drawn before the UI, which
+  // carries every language's catalog, has loaded: they get just their own words.
+  const uiLocale = locale ?? access.widgetLocale;
+  const launcherWords = useMemo(
+    () => ({ ...EN_MESSAGES, ...launcherMessages(uiLocale, access.widgetCopy) }),
+    [uiLocale, access.widgetCopy],
+  );
   // "Fixed since you reported it", asked once per instance, and only on a
   // page view that gets the widget, for a user who hasn't opted out. The UI
   // dismisses it once it is on screen, so the next page doesn't repeat it.
@@ -368,43 +393,47 @@ export function TellfixWidget({
 
   return createPortal(
     <LiveAnnouncerProvider>
-      {!wanted ? (
-        idleLauncher
-      ) : (
-        <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
-          {/* a host's own launcher waits for the stylesheet, as it always has */}
-          <Suspense fallback={loadingFallback}>
-            <ShortcutModeContext value={shortcutMode}>
-              <LazyWidgetUi
-                tellfix={tellfix}
-                hostEl={host.element}
-                // the UI draws our launcher only for `floating`
-                trigger={launcher ? "floating" : "manual"}
-                position={position}
-                featureRequests={featureRequests}
-                commentsForAgent={commentsForAgent}
-                draggable={draggable}
-                pageShortcuts={offered}
-                components={components}
-                caption={caption}
-                emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-                nameCapture={nameCapture ?? access.nameCapture ?? false}
-                formFields={access.formFields}
-                widgetBrand={access.pending ? "" : access.widgetBrand}
-                widgetLauncherStyle={access.widgetLauncherStyle}
-                widgetLauncherLabel={access.widgetLauncherLabel}
-                widgetLogoUrl={access.widgetLogoUrl}
-                accessPending={access.pending}
-                reviewerEmail={access.reviewerEmail}
-                reviewerName={access.reviewerName}
-                fixed={notice}
-                onFixedClose={clearFixed}
-                draftScope={optInScope ?? "default"}
-              />
-            </ShortcutModeContext>
-          </Suspense>
-        </WidgetErrorBoundary>
-      )}
+      <WidgetI18nContext value={launcherWords}>
+        {!wanted ? (
+          idleLauncher
+        ) : (
+          <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
+            {/* a host's own launcher waits for the stylesheet, as it always has */}
+            <Suspense fallback={loadingFallback}>
+              <ShortcutModeContext value={shortcutMode}>
+                <LazyWidgetUi
+                  tellfix={tellfix}
+                  hostEl={host.element}
+                  // the UI draws our launcher only for `floating`
+                  trigger={launcher ? "floating" : "manual"}
+                  position={position}
+                  featureRequests={featureRequests}
+                  commentsForAgent={commentsForAgent}
+                  draggable={draggable}
+                  pageShortcuts={offered}
+                  components={components}
+                  caption={caption}
+                  emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+                  nameCapture={nameCapture ?? access.nameCapture ?? false}
+                  formFields={access.formFields}
+                  widgetBrand={access.pending ? "" : access.widgetBrand}
+                  locale={uiLocale}
+                  copy={access.widgetCopy}
+                  widgetLauncherStyle={access.widgetLauncherStyle}
+                  widgetLauncherLabel={access.widgetLauncherLabel}
+                  widgetLogoUrl={access.widgetLogoUrl}
+                  accessPending={access.pending}
+                  reviewerEmail={access.reviewerEmail}
+                  reviewerName={access.reviewerName}
+                  fixed={notice}
+                  onFixedClose={clearFixed}
+                  draftScope={optInScope ?? "default"}
+                />
+              </ShortcutModeContext>
+            </Suspense>
+          </WidgetErrorBoundary>
+        )}
+      </WidgetI18nContext>
     </LiveAnnouncerProvider>,
     host.container,
   );
@@ -422,6 +451,8 @@ function useAccess(
   nameCapture?: boolean;
   formFields?: WidgetFormField[];
   widgetBrand?: string;
+  widgetLocale?: WidgetLocaleSetting;
+  widgetCopy?: WidgetCopyOverrides;
   widgetColor?: string;
   widgetLauncherStyle?: WidgetLauncherStyle;
   widgetLauncherLabel?: string;
@@ -437,6 +468,8 @@ function useAccess(
     nameCapture?: boolean;
     formFields?: WidgetFormField[];
     widgetBrand?: string;
+    widgetLocale?: WidgetLocaleSetting;
+    widgetCopy?: WidgetCopyOverrides;
     widgetColor?: string;
     widgetLauncherStyle?: WidgetLauncherStyle;
     widgetLauncherLabel?: string;
@@ -453,6 +486,8 @@ function useAccess(
           nameCapture: initial.nameCapture,
           formFields: initial.formFields,
           widgetBrand: initial.widgetBrand,
+          widgetLocale: initial.widgetLocale,
+          widgetCopy: initial.widgetCopy,
           widgetColor: initial.widgetColor,
           widgetLauncherStyle: initial.widgetLauncherStyle,
           widgetLauncherLabel: initial.widgetLauncherLabel,
@@ -475,6 +510,8 @@ function useAccess(
           nameCapture,
           formFields,
           widgetBrand,
+          widgetLocale,
+          widgetCopy,
           widgetColor,
           widgetLauncherStyle,
           widgetLauncherLabel,
@@ -490,6 +527,8 @@ function useAccess(
               nameCapture,
               formFields,
               widgetBrand,
+              widgetLocale,
+              widgetCopy,
               widgetColor,
               widgetLauncherStyle,
               widgetLauncherLabel,
@@ -513,6 +552,8 @@ function useAccess(
       nameCapture: answer.nameCapture,
       formFields: answer.formFields,
       widgetBrand: answer.widgetBrand,
+      widgetLocale: answer.widgetLocale,
+      widgetCopy: answer.widgetCopy,
       widgetColor: answer.widgetColor,
       widgetLauncherStyle: answer.widgetLauncherStyle,
       widgetLauncherLabel: answer.widgetLauncherLabel,

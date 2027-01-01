@@ -13,13 +13,15 @@ import {
   Undo2,
   X,
 } from "./icons.tsx";
-import { boundsOf, colorName, DEFAULT_COLOR, nextColor, type Annotations, type Mark, type Tool } from "@tellfix/core";
+import { boundsOf, DEFAULT_COLOR, nextColor, type Annotations, type Mark, type Tool } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { placeNote } from "../lib/note-placement.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
-import { describeMark } from "../lib/mark-label.ts";
+import { useLatestMessages, useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
+import { anchorStatus, canvasLabel, colorLabel, describeMark, toolLabels } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { IconButton } from "./Buttons.tsx";
@@ -32,36 +34,11 @@ import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
  *  else arms the drawing surface. */
 type RecordTool = Exclude<Tool, "crop"> | null;
 
-function recordCanvasAriaLabel(tool: Exclude<RecordTool, null>): string {
-  switch (tool) {
-    case "box":
-      return "Recording annotation canvas, Box tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
-    case "arrow":
-      return "Recording annotation canvas, Arrow tool. Use arrow keys to move reticle, Enter or Space to place endpoints, Escape to cancel.";
-    case "text":
-      return "Recording annotation canvas, Text tool. Use arrow keys to move reticle, Enter or Space to place text note.";
-    case "blur":
-      return "Recording annotation canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
-    case "pen":
-      return "Recording annotation canvas, Draw tool.";
-    case "select":
-      return "Recording annotation canvas, Select tool.";
-  }
-}
-
-function recordAnchorStatus(tool: TwoPointTool): string {
-  if (tool === "arrow") {
-    return "Arrow start point set. Move to endpoint and click or press Enter to finish, or Escape to cancel.";
-  }
-  const name = tool === "blur" ? "Blur" : "Box";
-  return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
-}
-
-const TOOLS: { tool: Exclude<RecordTool, null | "select">; label: string; Icon: typeof Square }[] = [
-  { tool: "box", label: "Box", Icon: Square },
-  { tool: "arrow", label: "Arrow", Icon: ArrowUpRight },
-  { tool: "pen", label: "Draw", Icon: Pencil },
-  { tool: "text", label: "Text", Icon: Type },
+const TOOLS: { tool: Exclude<RecordTool, null | "select">; Icon: typeof Square }[] = [
+  { tool: "box", Icon: Square },
+  { tool: "arrow", Icon: ArrowUpRight },
+  { tool: "pen", Icon: Pencil },
+  { tool: "text", Icon: Type },
 ];
 
 /** The bar shown while a session records: the clock, the mic, and tools to
@@ -98,12 +75,16 @@ export function RecordOverlay({
   paused = false,
   onPauseToggle,
 }: RecordOverlayProps) {
+  const words = useWidgetMessages();
+  const latest = useLatestMessages();
+  const labels = toolLabels(words);
   const [secs, setSecs] = useState(0);
   const maxSecs = maxMs === undefined ? null : Math.max(1, Math.round(maxMs / 1000));
   const elapsedSecs = maxSecs === null ? secs : Math.min(secs, maxSecs);
   const endingSoon = maxSecs !== null && maxSecs - elapsedSecs <= 10;
   const [tool, setTool] = useState<RecordTool>(null);
   const [color, setColor] = useState(DEFAULT_COLOR);
+  const colorTitle = formatMessage(words.colorLabel, { color: colorLabel(color, words) });
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [statusMessage, setStatusMessage] = useStatus();
   const { announce, hasProvider } = useLiveAnnouncer();
@@ -164,15 +145,15 @@ export function RecordOverlay({
 
   // Said once when recording starts, leaving the ticking timer outside live regions.
   useEffect(() => {
-    if (hasProvider) return announce("Recording started", "polite");
-    setStatusMessage("Recording started");
+    if (hasProvider) return announce(latest.current.recordingStarted, "polite");
+    setStatusMessage(latest.current.recordingStarted);
     return undefined;
-  }, [announce, hasProvider, setStatusMessage]);
+  }, [announce, hasProvider, latest, setStatusMessage]);
 
   // Said once, as the clock crosses into the last ten seconds.
   useEffect(() => {
-    if (endingSoon) setStatusMessage("Recording ending soon.");
-  }, [endingSoon, setStatusMessage]);
+    if (endingSoon) setStatusMessage(latest.current.recordingEndingSoonStatus);
+  }, [endingSoon, latest, setStatusMessage]);
 
   // A finished mark goes straight to the host page, where rrweb records it as
   // ordinary mutations. It stays there until the user takes it away, so the
@@ -182,21 +163,22 @@ export function RecordOverlay({
       annotations.show(m);
       sync();
       drawn.current[m.kind] += 1;
-      setStatusMessage(`${describeMark(m, drawn.current[m.kind])} created.`);
+      const mark = describeMark(m, drawn.current[m.kind], words);
+      setStatusMessage(formatMessage(words.markCreated, { mark }));
     },
-    [annotations, setStatusMessage, sync],
+    [annotations, words, setStatusMessage, sync],
   );
 
   const undo = useCallback(() => {
-    if (annotations.undo()) setStatusMessage("Last mark undone.");
+    if (annotations.undo()) setStatusMessage(words.markUndone);
     sync();
-  }, [annotations, setStatusMessage, sync]);
+  }, [annotations, words, setStatusMessage, sync]);
 
   const clearAll = useCallback(() => {
     annotations.clear();
     sync();
-    setStatusMessage("All marks cleared.");
-  }, [annotations, setStatusMessage, sync]);
+    setStatusMessage(words.marksCleared);
+  }, [annotations, words, setStatusMessage, sync]);
 
   // One mark at a time: the user moved on to another screen and that box now
   // points at nothing, but the others still matter.
@@ -205,10 +187,10 @@ export function RecordOverlay({
   const removeMark = annotations.remove?.bind(annotations);
   const remove = useCallback(
     (id: string) => {
-      if (removeMark?.(id)) setStatusMessage("Mark deleted.");
+      if (removeMark?.(id)) setStatusMessage(words.markDeletedAny);
       sync();
     },
-    [removeMark, setStatusMessage, sync],
+    [words, removeMark, setStatusMessage, sync],
   );
 
   useEffect(() => {
@@ -228,9 +210,9 @@ export function RecordOverlay({
 
   const onAnchor = useCallback(
     (_point: { x: number; y: number }, t: TwoPointTool) => {
-      setStatusMessage(recordAnchorStatus(t));
+      setStatusMessage(anchorStatus(t, words));
     },
-    [setStatusMessage],
+    [words, setStatusMessage],
   );
 
   const {
@@ -259,9 +241,9 @@ export function RecordOverlay({
       };
       annotations.show(mark);
       sync();
-      setStatusMessage(`${describeMark(mark, 1)} added.`);
+      setStatusMessage(formatMessage(words.markAdded, { mark: describeMark(mark, 1, words) }));
     }
-  }, [annotations, color, setStatusMessage, sync, typing]);
+  }, [annotations, color, words, setStatusMessage, sync, typing]);
 
   const reticleActive = !typing && (tool === "box" || tool === "arrow" || tool === "text");
 
@@ -277,14 +259,14 @@ export function RecordOverlay({
       if (tool === "text") {
         typedByKeyboard.current = true;
         setTyping({ ...noteAt(point), value: "" });
-        setStatusMessage("Text input opened.");
+        setStatusMessage(words.textInputOpened);
         return;
       }
       if (isTwoPointTool(tool)) {
         placePoint(tool, point);
       }
     },
-    [noteAt, placePoint, setStatusMessage, tool, typing],
+    [words, noteAt, placePoint, setStatusMessage, tool, typing],
   );
 
   const reticle = useKeyboardReticle({
@@ -311,11 +293,11 @@ export function RecordOverlay({
       refocusSurface();
     } else if (anchor) {
       cancelDrawing();
-      setStatusMessage("Placement cancelled.");
+      setStatusMessage(words.placementCancelled);
     } else {
       setTool(null);
     }
-  }, [anchor, cancelDrawing, refocusSurface, setStatusMessage, typing]);
+  }, [anchor, cancelDrawing, words, refocusSurface, setStatusMessage, typing]);
 
   const shouldConfirmDiscard = elapsedSecs > 3 || onPage > 0 || !!typing?.value.trim();
   const requestDiscard = () => {
@@ -341,7 +323,7 @@ export function RecordOverlay({
           role="application"
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
           tabIndex={0}
-          aria-label={recordCanvasAriaLabel(tool)}
+          aria-label={canvasLabel(words.canvasRecording, tool, words)}
           className={`fixed inset-0 z-[2147483646] touch-none select-none focus-ring-none ${
             tool === "text" ? "cursor-text" : "cursor-crosshair"
           }`}
@@ -357,7 +339,7 @@ export function RecordOverlay({
             if (tool === "text") {
               typedByKeyboard.current = false;
               setTyping({ ...noteAt({ x: e.clientX, y: e.clientY }), value: "" });
-              setStatusMessage("Text input opened.");
+              setStatusMessage(words.textInputOpened);
               return;
             }
             if (isDragTool(tool)) begin(tool, e);
@@ -417,8 +399,8 @@ export function RecordOverlay({
               <button
                 key={m.id}
                 type="button"
-                title="Remove mark"
-                aria-label="Remove mark"
+                title={words.recordingRemoveMark}
+                aria-label={words.recordingRemoveMark}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
                 className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[11px] pointer-coarse:before:content-['']"
@@ -443,9 +425,8 @@ export function RecordOverlay({
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex flex-col items-center gap-2">
         {confirmDiscard && onCancel && (
           <DiscardStrip
-            message="Discard recording?"
-            keepLabel="Keep"
-            discardLabel="Discard"
+            message={words.recordingDiscardConfirm}
+            keepLabel={words.keep}
             onKeep={keepRecording}
             onDiscard={confirmDiscardRecording}
             dismissPriority={35}
@@ -468,14 +449,14 @@ export function RecordOverlay({
               aria-hidden="true"
               className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`}
             />
-            <span className="sr-only">{paused ? "Recording paused" : "Recording"}</span>
+            <span className="sr-only">{paused ? words.recordingPaused : words.recording}</span>
             <span className="tabular-nums">
               {fmtDuration(elapsedSecs)}
               {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}
             </span>
             {/* Read out through the overlay's status region (a live region
               mounted with its text already in it is often not spoken). */}
-            {endingSoon && <span className="text-xs font-bold text-error">Ending soon</span>}
+            {endingSoon && <span className="text-xs font-bold text-error">{words.recordingEndingSoon}</span>}
           </span>
 
           {/* Voice is on by default, so this has to *say* so rather than being an
@@ -486,13 +467,7 @@ export function RecordOverlay({
             type="button"
             onClick={() => setMuted((m) => !m)}
             disabled={!micOn}
-            title={
-              !micOn
-                ? "No mic - the recording has no voice"
-                : muted
-                  ? "Voice off - click to record narration again"
-                  : "Voice on - click to mute"
-            }
+            title={!micOn ? words.recordingNoMic : muted ? words.recordingVoiceOffHint : words.recordingVoiceOnHint}
             aria-pressed={!muted && micOn}
             className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent disabled:active:text-muted ${
               micOn && !muted
@@ -501,7 +476,7 @@ export function RecordOverlay({
             }`}
           >
             {micOn && !muted ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-            {micOn && !muted ? "Voice on" : "Voice off"}
+            {micOn && !muted ? words.recordingVoiceOn : words.recordingVoiceOff}
           </button>
 
           <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
@@ -509,7 +484,7 @@ export function RecordOverlay({
           {/* Hands-off is a tool like any other, and it's the default: the user is
             recording their app, not drawing on it, most of the time. */}
           <ToolButton
-            label="Use the page"
+            label={words.recordingUsePage}
             active={tool === null}
             onClick={() => {
               commitTyping();
@@ -520,10 +495,10 @@ export function RecordOverlay({
             <MousePointer2 className="h-4 w-4" />
           </ToolButton>
 
-          {TOOLS.map(({ tool: t, label, Icon }) => (
+          {TOOLS.map(({ tool: t, Icon }) => (
             <ToolButton
               key={t}
-              label={label}
+              label={labels[t]}
               active={tool === t}
               onClick={() => {
                 commitTyping();
@@ -537,8 +512,8 @@ export function RecordOverlay({
 
           <button
             type="button"
-            title={`Colour: ${colorName(color)}`}
-            aria-label={`Colour: ${colorName(color)}`}
+            title={colorTitle}
+            aria-label={colorTitle}
             onClick={() => setColor(nextColor)}
             className="flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
           >
@@ -546,8 +521,8 @@ export function RecordOverlay({
           </button>
 
           <IconButton
-            title="Undo last mark"
-            aria-label="Undo last mark"
+            title={words.recordingUndoMark}
+            aria-label={words.recordingUndoMark}
             disabled={onPage === 0}
             onClick={undo}
             className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -555,8 +530,8 @@ export function RecordOverlay({
             <Undo2 className="h-4 w-4" />
           </IconButton>
           <IconButton
-            title="Clear all marks"
-            aria-label="Clear all marks"
+            title={words.recordingClearMarks}
+            aria-label={words.recordingClearMarks}
             disabled={onPage === 0}
             onClick={clearAll}
             className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -570,12 +545,12 @@ export function RecordOverlay({
             <button
               type="button"
               onClick={onPauseToggle}
-              aria-label={paused ? "Resume recording" : "Pause recording"}
-              title={paused ? "Resume recording" : "Pause recording"}
+              aria-label={paused ? words.recordingResumeLabel : words.recordingPauseLabel}
+              title={paused ? words.recordingResumeLabel : words.recordingPauseLabel}
               className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             >
               {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-              {paused ? "Resume" : "Pause"}
+              {paused ? words.recordingResume : words.recordingPause}
             </button>
           )}
 
@@ -583,13 +558,13 @@ export function RecordOverlay({
             <button
               ref={discardBtnRef}
               type="button"
-              title="Discard recording"
-              aria-label="Discard recording"
+              title={words.recordingDiscardLabel}
+              aria-label={words.recordingDiscardLabel}
               onClick={requestDiscard}
               className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             >
               <X className="h-3.5 w-3.5" />
-              Discard
+              {words.discard}
             </button>
           )}
 
@@ -598,7 +573,7 @@ export function RecordOverlay({
             onClick={onStop}
             className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover active:bg-brand-hover"
           >
-            <Square className="h-3 w-3" /> Stop
+            <Square className="h-3 w-3" /> {words.recordingStop}
           </button>
         </div>
       </div>
