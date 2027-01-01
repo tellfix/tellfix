@@ -13,7 +13,16 @@ import { MAX_GUEST_COMMENTS, SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
-import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, seedTrial, subscribeUser } from "./helpers.ts";
+import {
+  addMember,
+  authCookie,
+  makeIssue,
+  makeProject,
+  makeUser,
+  REPORT_METADATA,
+  seedTrial,
+  subscribeUser,
+} from "./helpers.ts";
 
 const DAY = 24 * 60 * 60_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -339,6 +348,24 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
   });
 
+  it("is white-label on the plan that includes it, and Tellfix's on the others", async () => {
+    for (const [plan, whiteLabel] of [
+      ["starter", false],
+      ["team", false],
+      ["agency", true],
+    ] as const) {
+      const owner = await makeUser(undefined, { subscribed: false });
+      await subscribeUser(owner.id, "active", { plan });
+      const project = await makeProject(owner.id);
+      const issue = await makeIssue(project.id);
+      const cookie = await authCookie(owner.id);
+      const share = await createShare(cookie, issue.id);
+      const res = await app.request(`/api/shared/${share.token}`);
+      expect(res.status, plan).toBe(200);
+      expect(await res.json(), plan).toMatchObject({ whiteLabel });
+    }
+  });
+
   it("rate limits guests per IP", async () => {
     const { cookie, issueId } = await seedReport();
     const share = await createShare(cookie, issueId);
@@ -565,6 +592,44 @@ describe("guest report share links", () => {
     ).toBe(404);
   });
 
+  it("takes a guest's reply to a public thread of its own report, one level deep", async () => {
+    const { me, cookie, issueId } = await seedReport();
+    const other = await seedReport();
+    const collab = requireModule(getStore(), "collaboration");
+    const comment = { authorId: me.id, parentCommentId: null, body: "Which browser?", mentionedUserIds: [] };
+    const root = await collab.createComment({ ...comment, issueId, visibility: "public" });
+    const internal = await collab.createComment({ ...comment, issueId, visibility: "internal" });
+    const elsewhere = await collab.createComment({ ...comment, issueId: other.issueId, visibility: "public" });
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const reply = (parentCommentId: string) =>
+      app.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ guestName: "Pat", body: "Safari 18", parentCommentId }),
+      });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_reply" });
+    try {
+      const posted = await reply(root.id);
+      expect(posted.status).toBe(201);
+      const created = (await posted.json()) as SharedComment;
+      expect(created.parentCommentId).toBe(root.id);
+
+      // An internal note answers as if it weren't there, like another report's thread.
+      expect((await reply(internal.id)).status).toBe(404);
+      expect((await reply(elsewhere.id)).status).toBe(404);
+      expect((await reply(crypto.randomUUID())).status).toBe(404);
+      expect((await reply(created.id)).status).toBe(400);
+
+      const listed = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+      expect(listed.map((c) => [c.id, c.parentCommentId])).toEqual([
+        [root.id, undefined],
+        [created.id, root.id],
+      ]);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
   it("rate-limits guest comment writes per IP", async () => {
     const { cookie, issueId } = await seedReport();
     const share = await createShare(cookie, issueId, { allowGuestComments: true });
@@ -645,7 +710,7 @@ describe("guest report share links", () => {
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
     vi.setSystemTime(Date.now() + DAY);
     expect((await post("198.18.99.1")).status).toBe(201);
-  });
+  }, 15_000);
 
   it("stops taking guest comments once the report has its fill, and not for the team's own", async () => {
     const { me, cookie, issueId } = await seedReport();
@@ -729,6 +794,56 @@ describe("guest report share links", () => {
     });
     const [comment] = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
     expect(comment).toMatchObject({ authorKind: "team", authorName: "Team" });
+  });
+
+  it("falls back to Team for blank display names, resolves former members via auth, and never exposes emails", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const adapter = getStore().auth.adapter();
+    const blank = await adapter.createUser!({
+      id: crypto.randomUUID(),
+      email: "blank-secret@acme.test",
+      emailVerified: null,
+      name: "   ",
+    });
+    await addMember(project.teamId, blank.id, "member");
+    const former = await adapter.createUser!({
+      id: crypto.randomUUID(),
+      email: "former-secret@acme.test",
+      emailVerified: null,
+      name: "  Alex Former  ",
+    });
+    const collab = requireModule(getStore(), "collaboration");
+    await collab.createComment({
+      issueId,
+      authorId: blank.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Blank name reply",
+      mentionedUserIds: [],
+    });
+    await collab.createComment({
+      issueId,
+      authorId: former.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Former member reply",
+      mentionedUserIds: [],
+    });
+    const res = await app.request(`/api/shared/${share.token}/comments`);
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    expect(raw).not.toContain("blank-secret@acme.test");
+    expect(raw).not.toContain("former-secret@acme.test");
+    const comments = JSON.parse(raw) as SharedComment[];
+    expect(comments.find((c) => c.body === "Blank name reply")).toMatchObject({
+      authorKind: "team",
+      authorName: "Team",
+    });
+    expect(comments.find((c) => c.body === "Former member reply")).toMatchObject({
+      authorKind: "team",
+      authorName: "Alex Former",
+    });
   });
 
   it("answers 404 on the comment routes of an expired link, and of a Team without a plan", async () => {

@@ -173,7 +173,11 @@ function RadioGroupItem({
       tabIndex={group.tabStop === value && !isDisabled ? 0 : -1}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      className={cn("focus-ring disabled:opacity-50 aria-disabled:opacity-50", className)}
+      className={cn(
+        // Pressed only while it can be picked: browsers match :active on a disabled button too.
+        "focus-ring enabled:not-aria-disabled:data-[state=unchecked]:active:bg-interactive-hover enabled:not-aria-disabled:data-[state=checked]:active:opacity-80 disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60",
+        className,
+      )}
       {...props}
     />
   );

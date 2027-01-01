@@ -27,6 +27,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "t1", name: "Acme", role: "owner" },
   createdAt: "2026-11-01T09:00:00.000Z",
   issueCount: 0,

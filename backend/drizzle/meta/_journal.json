@@ -316,6 +316,76 @@
       "when": 1797964075826,
       "tag": "0044_issues_project_priority_created",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797972561973,
+      "tag": "0045_comment_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798026000000,
+      "tag": "0046_widget_visual_branding",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798026001000,
+      "tag": "0047_portal_submissions_and_comments",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798043302272,
+      "tag": "0048_saved_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798043303000,
+      "tag": "0049_widget_targeting",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798569735963,
+      "tag": "0050_comment_sync_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798569736000,
+      "tag": "0051_issue_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798569737000,
+      "tag": "0052_triage_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798569738000,
+      "tag": "0053_widget_locale_and_copy",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798569739000,
+      "tag": "0054_widget_form_fields",
+      "breakpoints": true
     }
   ]
 }

@@ -1,48 +1,55 @@
-export type IntegrationProvider =
-  | "github"
-  | "azure-devops"
-  | "slack"
-  | "linear"
-  | "webhook"
-  | "teams"
-  | "discord"
-  | "shortcut"
-  | "gitlab"
-  | "jira"
-  | "clickup"
-  | "trello"
-  | "asana"
-  | "notion"
-  | "zendesk"
-  | "intercom"
-  | "monday"
-  | "basecamp"
-  | "wrike"
-  | "teamwork";
+export const INTEGRATION_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "slack",
+  "linear",
+  "webhook",
+  "teams",
+  "discord",
+  "shortcut",
+  "gitlab",
+  "jira",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+] as const;
+
+export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 
 /** The trackers with two-way status sync: a report and the item it was sent
  *  as move between done and not done together. The backend's syncs
  *  (backend/src/integrations/syncs.ts) can only be for these, and the
  *  plan catalogue (@tellfix/pricing) says which tools sync from this list. */
-export type StatusSyncProvider = Extract<
-  IntegrationProvider,
-  | "github"
-  | "azure-devops"
-  | "linear"
-  | "shortcut"
-  | "gitlab"
-  | "jira"
-  | "clickup"
-  | "trello"
-  | "asana"
-  | "notion"
-  | "zendesk"
-  | "intercom"
-  | "monday"
-  | "basecamp"
-  | "wrike"
-  | "teamwork"
->;
+export const STATUS_SYNC_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "linear",
+  "shortcut",
+  "gitlab",
+  "jira",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+] as const satisfies readonly IntegrationProvider[];
+
+export type StatusSyncProvider = (typeof STATUS_SYNC_PROVIDERS)[number];
+
+/** The trackers with two-way comment sync. */
+export type CommentSyncProvider = Extract<IntegrationProvider, "github" | "linear" | "jira">;
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
@@ -84,6 +91,8 @@ export interface GithubDestinationConfig {
   /** Whether closing or reopening the issue on one side does the same on the
    *  other. Absent (saved before two-way sync) means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and GitHub. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** Where a work item's sprint comes from. `current` is looked up at send time,
@@ -171,6 +180,11 @@ export interface SlackDestinationConfig {
   channel: SlackChannelRef;
   /** Where feature requests post instead. Absent: the same channel. */
   featureChannel?: SlackChannelRef;
+  /** Whether Slack alerts include interactive triage controls. Absent means
+   *  off: they need Interactivity turned on in the Slack app. */
+  interactiveActions?: boolean;
+  /** Whether triage changes and public replies post in the alert's thread. Absent means on. */
+  threadUpdates?: boolean;
 }
 
 /** Something in Linear a destination keeps: Linear is called with the id; the
@@ -198,6 +212,8 @@ export interface LinearDestinationConfig {
   /** Whether an issue reaching a completed or canceled state on one side
    *  does the same on the other. Absent means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and Linear. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** What a webhook can be sent: a new report, a report's status changing,
@@ -316,6 +332,8 @@ export interface JiraDestinationConfig {
   /** Whether done in Jira resolves the report, and resolving, closing or
    *  reopening it in Tellfix moves the Jira issue. Absent means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and Jira. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** The webhook ClickUp tells Tellfix about the list's tasks through. The
@@ -696,7 +714,12 @@ export interface DestinationInputs {
     feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
   };
   /** Channel ids only: the backend reads each one's name from Slack. */
-  slack: { channelId: string; featureChannelId?: string };
+  slack: {
+    channelId: string;
+    featureChannelId?: string;
+    interactiveActions?: boolean;
+    threadUpdates?: boolean;
+  };
   /** Ids only: the backend checks each against Linear and keeps its name. */
   linear: {
     teamId: string;
@@ -704,6 +727,7 @@ export interface DestinationInputs {
     bug: { labelIds: string[]; stateId?: string };
     feature: { labelIds: string[]; stateId?: string };
     syncStatus?: boolean;
+    syncComments?: boolean;
   };
   webhook: WebhookDestinationConfig;
   teams: ChatWebhookDestinationConfig;
@@ -825,6 +849,8 @@ export type ProjectDestination = {
     config: DestinationConfigs[P];
     enabled: boolean;
     label?: string;
+    /** Status of the underlying integration connection (`active` or `needs_reauth`). */
+    connectionStatus?: ConnectionStatus;
     /** Set while a webhook is paused because its reports kept failing:
      *  when, after how many in a row, and the last one's error. Resume
      *  (saving it `enabled`) clears it. */

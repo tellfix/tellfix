@@ -4,6 +4,8 @@ import { KeyRound } from "lucide-react";
 import { api } from "../lib/api";
 import { useSaveFeedback } from "../lib/use-save-feedback";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FormField } from "./ui/form-field";
+import { Input } from "./ui/input";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -76,32 +78,45 @@ export function AiKeyEditor({
             e.preventDefault();
             if (input.trim()) void save(input.trim());
           }}
-          className="flex min-w-0 items-center gap-2"
         >
-          <input
-            ref={inputRef}
-            type="password"
-            autoComplete="off"
-            aria-label="OpenAI API key"
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-              feedback.clear();
-            }}
-            placeholder="sk-…"
-            readOnly={feedback.pending}
-            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring sm:w-72 sm:flex-none"
-          />
-          <button
-            type="submit"
-            aria-disabled={feedback.pending || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
+          <FormField
+            label="OpenAI API key"
+            labelClassName="mb-1.5 text-xs text-muted"
+            error={feedback.error}
+            errorClassName="mt-2.5 text-xs"
           >
-            {feedback.pending ? "Saving…" : "Save"}
-          </button>
+            {(control) => (
+              <div className="flex min-w-0 items-center gap-2">
+                <Input
+                  {...control}
+                  ref={inputRef}
+                  type="password"
+                  autoComplete="off"
+                  aria-label="OpenAI API key"
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    feedback.clear();
+                  }}
+                  placeholder="sk-…"
+                  readOnly={feedback.pending}
+                  className="h-8 flex-1 rounded-md sm:w-72 sm:flex-none"
+                />
+                <button
+                  type="submit"
+                  aria-disabled={feedback.pending || !input.trim()}
+                  className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:border-default aria-disabled:bg-elevated aria-disabled:text-muted aria-disabled:opacity-60"
+                >
+                  {feedback.pending ? "Saving…" : "Save"}
+                </button>
+              </div>
+            )}
+          </FormField>
         </form>
       )}
-      {feedback.error && !confirmRemove && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
+      {hasKey && feedback.error && !confirmRemove && (
+        <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>
+      )}
       <ConfirmDialog
         open={confirmRemove}
         title="Remove OpenAI key?"

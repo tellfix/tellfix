@@ -24,10 +24,12 @@ export type PopupMessage =
 
 /** A report as the content script passes it on: runtime messages carry
  *  JSON, so each file travels as a `data:` URL. */
-export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio"> & {
+export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio" | "attachments"> & {
   screenshot?: string;
   session?: string;
   audio?: string;
+  /** A `data:` URL has no room for a file's name, so it goes beside it. */
+  attachments?: { name: string; data: string }[];
 };
 
 /** From a tab's content script, for the widget the extension put there,
@@ -37,7 +39,7 @@ export type ContentMessage =
   | { type: "report"; key: string; report: WireReport };
 
 /** A sign-in in progress, as the popup shows it. */
-export interface LoginView {
+interface LoginView {
   userCode: string;
   verificationUrl: string;
 }
@@ -55,6 +57,8 @@ export interface Status {
   projectsLoaded: boolean;
   /** Why the last project fetch failed while projects are unloaded. */
   projectsError: string | null;
+  /** Why the last keyboard shortcut on this tab failed, consumed when the popup opens. */
+  commandError: string | null;
   /** The project this tab's reports go to, if there is one yet. */
   projectId: string | null;
   page: { ok: true; origin: string | null } | { ok: false; reason: string };

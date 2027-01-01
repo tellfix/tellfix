@@ -16,6 +16,8 @@ export type PendingAction =
   | "choose-project"
   | "toggle-auto-capture"
   | "open"
+  | "open-screenshot"
+  | "open-record"
   | "open-dashboard";
 
 export interface PopupActions {
@@ -29,10 +31,12 @@ export interface PopupActions {
   chooseDestination?(target: OpenTarget): void;
   toggleAutoCapture?(enabled: boolean): void;
   openDashboard?(): void;
+  dismissCommandError?(): void;
 }
 
 export interface PopupViewState {
   error?: string | null;
+  commandError?: string | null;
   pending?: PendingAction | null;
   notice?: string | null;
   destination?: OpenTarget;
@@ -109,6 +113,10 @@ interface PopupInstance {
   root: HTMLElement;
   heading: HTMLHeadingElement;
   email: HTMLSpanElement;
+  content: HTMLDivElement;
+  commandErrorBanner: HTMLDivElement;
+  commandErrorMessage: HTMLParagraphElement;
+  commandErrorDismiss: HTMLButtonElement;
   view: HTMLDivElement;
   alert: HTMLParagraphElement;
   footer: HTMLElement;
@@ -175,6 +183,10 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
       return "Saving...";
     case "open":
       return "Opening...";
+    case "open-screenshot":
+      return "Starting screenshot...";
+    case "open-record":
+      return "Starting recording...";
     case "open-dashboard":
       return "Opening dashboard...";
     default:
@@ -263,6 +275,7 @@ function getInstance(root: HTMLElement): PopupInstance {
 
   let heading: HTMLHeadingElement;
   let email: HTMLSpanElement;
+  let content: HTMLDivElement;
   let view: HTMLDivElement;
   let alert: HTMLParagraphElement;
   let footer: HTMLElement;
@@ -282,6 +295,7 @@ function getInstance(root: HTMLElement): PopupInstance {
   ) {
     heading = existingHeading;
     email = existingEmail;
+    content = existingContent;
     view = existingView;
     alert = existingAlert;
     footer = existingFooter;
@@ -295,7 +309,7 @@ function getInstance(root: HTMLElement): PopupInstance {
 
     view = el(doc, "div", { className: "view" });
     alert = el(doc, "p", { className: "error" });
-    const content = el(doc, "div", { className: "content" }, view, alert);
+    content = el(doc, "div", { className: "content" }, view, alert);
 
     footerActions = el(doc, "div", { className: "footer-actions" });
     statusNote = el(doc, "span", { className: "status-note" });
@@ -309,10 +323,27 @@ function getInstance(root: HTMLElement): PopupInstance {
   statusNote.setAttribute("role", "status");
   statusNote.setAttribute("aria-live", "polite");
 
+  const commandErrorTitle = el(doc, "span", { className: "command-error-title" }, "Shortcut failed");
+  const commandErrorDismiss = el(doc, "button", { className: "link command-error-dismiss", type: "button" }, "Dismiss");
+  const commandErrorHeader = el(
+    doc,
+    "div",
+    { className: "command-error-header" },
+    commandErrorTitle,
+    commandErrorDismiss,
+  );
+  const commandErrorMessage = el(doc, "p", { className: "command-error-message" });
+  const commandErrorBanner = el(doc, "div", { className: "command-error" }, commandErrorHeader, commandErrorMessage);
+  commandErrorBanner.setAttribute("role", "alert");
+
   const inst: PopupInstance = {
     root,
     heading,
     email,
+    content,
+    commandErrorBanner,
+    commandErrorMessage,
+    commandErrorDismiss,
     view,
     alert,
     footer,
@@ -325,6 +356,7 @@ function getInstance(root: HTMLElement): PopupInstance {
     alertTicket: 0,
     lastErrorSeq: undefined,
   };
+  commandErrorDismiss.addEventListener("click", () => inst.actions.dismissCommandError?.());
   instances.set(root, inst);
   return inst;
 }
@@ -447,7 +479,7 @@ function mountReady(inst: PopupInstance): ReadyRefs {
     el(doc, "div", { className: "select-wrap" }, select, chevron),
   );
 
-  const reason = el(doc, "p", { className: "muted" });
+  const reason = el(doc, "p", { className: "muted", id: "action-reason" });
   const screenshotBtn = button(doc, "Screenshot", "primary", () => inst.actions.open(inst.destination, "screenshot"));
   const recordBtn = button(doc, "Record", "primary", () => inst.actions.open(inst.destination, "record"));
   const captureActions = el(doc, "div", { className: "capture-actions" }, screenshotBtn, recordBtn);
@@ -546,6 +578,7 @@ export function showPopupError(root: HTMLElement, message: string, retry?: () =>
   inst.email.hidden = true;
   setText(inst.email, "");
   inst.email.title = "";
+  inst.commandErrorBanner.remove();
   inst.view.replaceChildren();
   inst.footerActions.replaceChildren();
   setText(inst.statusNote, "");
@@ -566,6 +599,7 @@ export function drawPopup(
 ): void {
   const view: PopupViewState = typeof state === "string" || state === null ? { error: state } : state;
   const error = view.error ?? null;
+  const commandError = view.commandError !== undefined ? view.commandError : (status?.commandError ?? null);
   const pending = view.pending ?? null;
   const busy = pending !== null;
   const mode = viewModeFor(status);
@@ -694,6 +728,8 @@ export function drawPopup(
     const canDirectCapture = !canUsePageWidget || destination === "extension";
     const captureDisabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
 
+    setText(refs.screenshotBtn, pending === "open-screenshot" ? "Starting..." : "Screenshot");
+    setText(refs.recordBtn, pending === "open-record" ? "Starting..." : "Record");
     refs.screenshotBtn.disabled = captureDisabled;
     refs.recordBtn.disabled = captureDisabled;
     if (canDirectCapture) {
@@ -704,12 +740,27 @@ export function drawPopup(
       if (refs.reportBtn.className !== "primary") refs.reportBtn.className = "primary";
     }
 
-    if (!status.page.ok) {
-      setText(refs.reason, status.page.reason);
+    const needsProject = status.page.ok && destination === "extension" && !activeProjectId;
+    const reasonText = !status.page.ok
+      ? status.page.reason
+      : needsProject
+        ? "Choose a project above to capture or report on this page."
+        : null;
+
+    if (reasonText) {
+      setText(refs.reason, reasonText);
       const anchor = refs.captureActions.parentNode === inst.view ? refs.captureActions : refs.reportBtn;
       if (refs.reason.parentNode !== inst.view) inst.view.insertBefore(refs.reason, anchor);
     } else if (refs.reason.parentNode) {
       refs.reason.remove();
+    }
+
+    if (needsProject) {
+      if (refs.select.getAttribute("aria-describedby") !== refs.reason.id) {
+        refs.select.setAttribute("aria-describedby", refs.reason.id);
+      }
+    } else if (refs.select.hasAttribute("aria-describedby")) {
+      refs.select.removeAttribute("aria-describedby");
     }
 
     let reportLabel = "Report a bug on this page";
@@ -744,6 +795,28 @@ export function drawPopup(
     refs.refreshBtn.disabled = busy;
     setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
     refs.signOutBtn.disabled = busy;
+  }
+
+  // Dismissible banner for the last failed shortcut on this tab, deduplicated
+  // against errors already surfaced elsewhere in the popup.
+  const pageReason = status && !status.page.ok ? status.page.reason : null;
+  const visibleCommandError =
+    status &&
+    commandError &&
+    commandError !== status.loginError &&
+    commandError !== status.projectsError &&
+    commandError !== pageReason &&
+    commandError !== error
+      ? commandError
+      : null;
+  if (visibleCommandError) {
+    setText(inst.commandErrorMessage, visibleCommandError);
+    inst.commandErrorDismiss.disabled = busy;
+    if (inst.commandErrorBanner.parentNode !== inst.content) {
+      inst.content.insertBefore(inst.commandErrorBanner, inst.view);
+    }
+  } else if (inst.commandErrorBanner.parentNode) {
+    inst.commandErrorBanner.remove();
   }
 
   // Persistent alert region for loginError, projectsError, and action errors

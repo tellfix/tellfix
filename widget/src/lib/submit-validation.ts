@@ -4,15 +4,12 @@ import { isEmailReady } from "./email.ts";
 /** Why a composer submit attempt was blocked, checked in priority order. */
 export type SubmitBlocker = "voice" | "content" | "email";
 
-export interface SubmitValidationInput {
+interface SubmitValidationInput {
   voiceBusy: boolean;
   hasContent: boolean;
   emailMode: EmailCaptureMode;
   email: string;
 }
-
-/** Shared copy when a visitor clicks Send while a voice note is still recording. */
-export const VOICE_BUSY_ERROR = "Stop recording before sending.";
 
 /** Returns the highest-priority blocker preventing submission, or null when ready. */
 export function getSubmitBlocker({

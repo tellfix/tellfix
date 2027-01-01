@@ -1,11 +1,12 @@
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, ProjectDestination, TeamMember } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { ConfirmProvider } from "./ConfirmProvider";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1124,5 +1125,541 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(updateComment).toHaveBeenCalledWith(ISSUE.id, REPLY_COMMENT.id, { body: "Updated reply body" });
     expect(editReplyArea()).toBeNull();
     expect(host.textContent).toContain("Updated reply body");
+  });
+});
+
+describe("IssueDiscussionPanel outbound comment sync failures", () => {
+  it("shows inline failure notices with Reconnect link and Retry button on root comments and replies", async () => {
+    const failedRoot: IssueComment = {
+      ...ROOT_COMMENT,
+      id: "c_pub_root",
+      visibility: "public",
+      body: "Deployed fix to staging",
+      outboundSyncs: [
+        {
+          destinationId: "dest-lin",
+          provider: "linear",
+          status: "failed",
+          error: "Reconnect Linear to grant comment access",
+          errorCode: "needs_reauth",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:00:00.000Z",
+        },
+      ],
+    };
+    const failedReply: IssueComment = {
+      ...REPLY_COMMENT,
+      id: "c_pub_reply",
+      parentCommentId: failedRoot.id,
+      visibility: "public",
+      body: "Also verified on Safari",
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "failed",
+          error: "GitHub returned 502",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:05:00.000Z",
+        },
+      ],
+    };
+
+    const retryMock = vi.spyOn(api, "retryIssueCommentSync").mockResolvedValue({
+      ...failedReply,
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "synced",
+          attempts: 2,
+          updatedAt: "2026-07-01T11:06:00.000Z",
+        },
+      ],
+    });
+    const onSyncRetried = vi.fn();
+
+    function Harness() {
+      const [comments, setComments] = useState<IssueComment[]>([failedRoot, failedReply]);
+      return (
+        <ConfirmProvider>
+          <IssueDiscussionPanel
+            issue={ISSUE}
+            comments={comments}
+            events={[]}
+            members={MEMBERS}
+            currentUserId="u1"
+            teamAdmin
+            collaborationOn
+            onCommentsChange={setComments}
+            onSyncRetried={onSyncRetried}
+          />
+        </ConfirmProvider>
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<Harness />));
+
+    // Root comment shows Linear failure + Reconnect Linear link
+    expect(host.textContent).toContain("Failed to sync to Linear: Reconnect Linear to grant comment access");
+    const reconnect = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Reconnect Linear");
+    expect(reconnect?.getAttribute("href")).toBe(`/projects/${ISSUE.projectId}/settings?tab=destinations`);
+
+    // Reply shows GitHub failure without Reconnect link
+    expect(host.textContent).toContain("Failed to sync to GitHub: GitHub returned 502");
+    expect([...host.querySelectorAll("a")].some((a) => a.textContent?.includes("Reconnect GitHub"))).toBe(false);
+
+    // Clicking Retry on the GitHub reply calls retryIssueCommentSync and clears the error
+    const ghRetry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry syncing comment to GitHub"]')!;
+    expect(ghRetry).not.toBeNull();
+    await act(async () => {
+      ghRetry.click();
+    });
+    await flush();
+
+    expect(retryMock).toHaveBeenCalledWith(ISSUE.id, failedReply.id, "dest-gh");
+    expect(onSyncRetried).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("Failed to sync to GitHub");
+    expect(host.textContent).toContain("Failed to sync to Linear");
+  });
+
+  const FAILED: IssueComment = {
+    ...SAMPLE_COMMENT,
+    visibility: "public",
+    outboundSyncs: [
+      {
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "failed",
+        error: "GitHub returned 502",
+        attempts: 1,
+        updatedAt: "2026-07-01T11:05:00.000Z",
+      },
+    ],
+  };
+  const syncedAgain: IssueComment = {
+    ...FAILED,
+    outboundSyncs: [
+      {
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "synced",
+        attempts: 2,
+        updatedAt: "2026-07-01T11:06:00.000Z",
+      },
+    ],
+  };
+
+  function mountFailed(destinations: ProjectDestination[] = []) {
+    const added: { comment?: (comment: IssueComment) => void } = {};
+    function Harness() {
+      const [comments, setComments] = useState<IssueComment[]>([FAILED]);
+      useEffect(() => {
+        added.comment = (comment) => setComments((prev) => [...prev, comment]);
+      }, []);
+      return (
+        <ConfirmProvider>
+          <IssueDiscussionPanel
+            issue={ISSUE}
+            comments={comments}
+            events={[]}
+            members={MEMBERS}
+            currentUserId="u1"
+            teamAdmin
+            collaborationOn
+            destinations={destinations}
+            onCommentsChange={setComments}
+          />
+        </ConfirmProvider>
+      );
+    }
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<Harness />));
+    const retry = () => host.querySelector<HTMLButtonElement>('button[aria-label="Retry syncing comment to GitHub"]');
+    return { host, retry, addComment: (comment: IssueComment) => act(() => added.comment!(comment)) };
+  }
+
+  it("keeps a comment that arrived while a retry was out, and moves focus off the button that goes", async () => {
+    let answer: (comment: IssueComment) => void = () => {};
+    vi.spyOn(api, "retryIssueCommentSync").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { host, retry, addComment } = mountFailed();
+    act(() => {
+      retry()!.focus();
+      retry()!.click();
+    });
+    addComment({ ...SAMPLE_COMMENT, id: "c-later", body: "Posted while it retried" });
+    retry()!.blur(); // a browser drops focus from a disabled button; jsdom doesn't
+    await act(async () => answer(syncedAgain));
+    await flush();
+
+    expect(retry()).toBeNull();
+    expect(host.textContent).toContain("Posted while it retried");
+    expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  });
+
+  it("offers no retry once comment sync is off for the destination", () => {
+    const destination = (syncComments: boolean): ProjectDestination => ({
+      id: "dest-gh",
+      projectId: "p1",
+      connectionId: "c-gh",
+      provider: "github",
+      connectionStatus: "active",
+      config: { owner: "acme", repo: "web", labels: [], syncComments },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(mountFailed([destination(true)]).retry()).not.toBeNull();
+    expect(mountFailed([destination(false)]).retry()).toBeNull();
+  });
+});
+
+function LivePanelHarness({ initialComments = [] }: { initialComments?: IssueComment[] }) {
+  const [comments, setComments] = useState<IssueComment[]>(initialComments);
+  return (
+    <LiveAnnouncerProvider>
+      <ConfirmProvider>
+        <IssueDiscussionPanel
+          issue={ISSUE}
+          comments={comments}
+          events={[]}
+          members={MEMBERS}
+          currentUserId="u1"
+          teamAdmin
+          collaborationOn
+          onCommentsChange={setComments}
+        />
+      </ConfirmProvider>
+    </LiveAnnouncerProvider>
+  );
+}
+
+describe("IssueDiscussionPanel live-region announcements", () => {
+  it("announces comment post, public reply, thread reply, resolve/reopen, edit, and delete politely without stealing focus", async () => {
+    vi.spyOn(api, "getPublicReplyAudience").mockResolvedValue({
+      reporterEmail: "user@example.com",
+      onShareLink: false,
+    });
+    const createComment = vi
+      .spyOn(api, "createIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        visibility: "internal",
+      })
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_public",
+        body: "We are looking into this",
+        visibility: "public",
+      })
+      .mockResolvedValueOnce({
+        ...REPLY_COMMENT,
+        id: "c_new_reply",
+        parentCommentId: "c_new_internal",
+        body: "Found the root cause",
+        visibility: "internal",
+      });
+    vi.spyOn(api, "resolveIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        resolvedAt: "2026-07-01T04:00:00.000Z",
+      })
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        resolvedAt: undefined,
+      });
+    vi.spyOn(api, "updateIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Updated root",
+      })
+      .mockResolvedValueOnce({
+        ...REPLY_COMMENT,
+        id: "c_new_reply",
+        parentCommentId: "c_new_internal",
+        body: "Updated reply",
+      });
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(<LivePanelHarness />);
+    });
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+
+    // Post internal root comment
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    expect(composer).not.toBeNull();
+    if (!composer || !composer.form) throw new Error("Composer missing");
+    act(() => composer.focus());
+    setFieldValue(composer, "Investigating now");
+    await act(async () => {
+      composer.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Comment posted");
+    expect(document.activeElement).toBe(composer);
+
+    // Switch to Discussion tab so threads are visible
+    const discussionTab = host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0];
+    activateTab(discussionTab);
+
+    // Post public root reply
+    const publicRadio = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (r) => r.textContent?.trim() === "Public reply",
+    );
+    expect(publicRadio).toBeDefined();
+    act(() => publicRadio?.click());
+    await flush();
+    const publicComposer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public reply"]');
+    expect(publicComposer).not.toBeNull();
+    if (!publicComposer || !publicComposer.form) throw new Error("Public composer missing");
+    setFieldValue(publicComposer, "We are looking into this");
+    await act(async () => {
+      publicComposer.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Public reply posted");
+
+    // Post internal reply
+    const replyInput = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]');
+    expect(replyInput).not.toBeNull();
+    if (!replyInput || !replyInput.form) throw new Error("Reply input missing");
+    act(() => replyInput.focus());
+    setFieldValue(replyInput, "Found the root cause");
+    await act(async () => {
+      replyInput.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Reply posted");
+    expect(document.activeElement).toBe(replyInput);
+    expect(createComment).toHaveBeenCalledTimes(3);
+
+    // Resolve and reopen thread
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    expect(resolveBtn).not.toBeNull();
+    await act(async () => {
+      resolveBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread resolved");
+
+    const reopenBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reopen thread"]');
+    expect(reopenBtn).not.toBeNull();
+    await act(async () => {
+      reopenBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread reopened");
+
+    // Edit root comment
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]');
+    act(() => editCommentBtn?.click());
+    const editCommentArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    expect(editCommentArea).not.toBeNull();
+    if (editCommentArea) setFieldValue(editCommentArea, "Updated root");
+    const saveCommentBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Save",
+    );
+    await act(async () => {
+      saveCommentBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Comment updated");
+
+    // Edit reply
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    act(() => editReplyBtn?.click());
+    const editReplyArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editReplyArea).not.toBeNull();
+    if (editReplyArea) setFieldValue(editReplyArea, "Updated reply");
+    const saveReplyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Save",
+    );
+    await act(async () => {
+      saveReplyBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Reply updated");
+
+    // Delete reply
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+    act(() => deleteReplyBtn?.click());
+    const confirmDeleteReply = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete reply",
+    );
+    await act(async () => {
+      confirmDeleteReply?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Reply deleted");
+
+    // Delete standalone comment (now has 0 replies)
+    const deleteCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    act(() => deleteCommentBtn?.click());
+    const confirmDeleteComment = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete comment",
+    );
+    await act(async () => {
+      confirmDeleteComment?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Comment deleted");
+  });
+
+  it("gives focus back to what was disabled while it saved, unless it has moved on", async () => {
+    const pending: Array<(comment: IssueComment) => void> = [];
+    const later = () => new Promise<IssueComment>((resolve) => pending.push(resolve));
+    vi.spyOn(api, "createIssueComment").mockImplementation(later);
+    vi.spyOn(api, "resolveIssueComment").mockImplementation(later);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<LivePanelHarness initialComments={[ROOT_COMMENT]} />));
+
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]');
+    const resolve = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    if (!composer?.form || !reply?.form || !resolve) throw new Error("Controls missing");
+
+    // jsdom leaves focus on a disabled control, and won't blur() it either.
+    const elsewhere = host.appendChild(document.createElement("button"));
+    /** Starts a save, drops focus as a browser does, and lets the save through. */
+    const save = async (control: HTMLElement, start: () => void, saved: IssueComment, movedTo?: HTMLElement) => {
+      act(() => control.focus());
+      await act(async () => start());
+      expect(control.matches(":disabled")).toBe(true);
+      act(() => {
+        elsewhere.focus();
+        elsewhere.blur();
+      });
+      expect(document.activeElement).toBe(document.body);
+      act(() => movedTo?.focus());
+      await act(async () => pending.shift()?.(saved));
+      await flush();
+    };
+    const submit = (form: HTMLFormElement) => () =>
+      void form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    setFieldValue(composer, "On it");
+    await save(composer, submit(composer.form), { ...ROOT_COMMENT, id: "c_a", body: "On it" });
+    expect(document.activeElement).toBe(composer);
+
+    setFieldValue(reply, "Found it");
+    await save(reply, submit(reply.form), { ...REPLY_COMMENT, id: "c_b", body: "Found it" });
+    expect(document.activeElement).toBe(reply);
+
+    await save(resolve, () => resolve.click(), { ...ROOT_COMMENT, resolvedAt: "2026-07-01T04:00:00.000Z" });
+    expect(document.activeElement).toBe(resolve);
+
+    const tab = host.querySelector<HTMLButtonElement>('[role="tab"]');
+    if (!tab) throw new Error("Tab missing");
+    setFieldValue(composer, "One more");
+    await save(composer, submit(composer.form), { ...ROOT_COMMENT, id: "c_c", body: "One more" }, tab);
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("announces Thread deleted when deleting a root comment with replies, and does not announce politely on failure", async () => {
+    vi.spyOn(api, "resolveIssueComment").mockRejectedValueOnce(new Error("Resolve failed"));
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValueOnce({ ok: true });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(<LivePanelHarness initialComments={[ROOT_COMMENT, REPLY_COMMENT]} />);
+    });
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+
+    // Failed resolve shows role="alert" error banner without duplicate polite announcement
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    await act(async () => {
+      resolveBtn?.click();
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]:not([data-live-announcer])')?.textContent).toContain("Resolve failed");
+    expect(polite()).toBe("");
+
+    // Deleting root comment with a reply announces "Thread deleted"
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    act(() => deleteThreadBtn?.click());
+    const confirmDeleteThread = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete thread",
+    );
+    await act(async () => {
+      confirmDeleteThread?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread deleted");
+  });
+
+  it("renders inline loading notices with role='status' and aria-live='polite' without moving focus", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <IssueDiscussionPanel
+            issue={makeIssue()}
+            comments={[]}
+            commentsLoading
+            events={[]}
+            eventsLoading
+            members={[]}
+            membersLoading
+            teamAdmin
+            collaborationOn
+            onCommentsChange={vi.fn()}
+          />
+        </LiveAnnouncerProvider>,
+      );
+    });
+
+    const inlineStatuses = () => [...host.querySelectorAll('[role="status"]:not([data-live-announcer])')];
+    const activityStatuses = inlineStatuses();
+    expect(activityStatuses.map((el) => el.textContent?.trim())).toEqual([
+      "Loading activity...",
+      "Loading discussion...",
+    ]);
+    for (const el of activityStatuses) {
+      expect(el.getAttribute("aria-live")).toBe("polite");
+    }
+
+    // Trigger @mention loading notice while keeping focus on composer textarea
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    expect(textarea).not.toBeNull();
+    if (textarea) {
+      act(() => textarea.focus());
+      setFieldValue(textarea, "Hey @s");
+    }
+    const mentionStatus = inlineStatuses().find((el) => el.textContent?.trim() === "Loading teammates...");
+    expect(mentionStatus).toBeDefined();
+    expect(mentionStatus?.getAttribute("aria-live")).toBe("polite");
+    expect(document.activeElement).toBe(textarea);
+
+    // Switch to Discussion tab and verify its Loading discussion... banner
+    const discussionTab = host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0];
+    activateTab(discussionTab);
+    const discussionStatus = inlineStatuses().find((el) => el.textContent?.trim() === "Loading discussion...");
+    expect(discussionStatus).toBeDefined();
+    expect(discussionStatus?.getAttribute("aria-live")).toBe("polite");
   });
 });

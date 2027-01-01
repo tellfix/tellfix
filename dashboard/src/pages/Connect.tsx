@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { McpConnectRequest } from "@tellfix/shared";
@@ -7,13 +7,13 @@ import { ConsentActions, ConsentMessage, ConsentRow, ConsentShell } from "../com
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
+import { errorMessage, useConsentLoader } from "../lib/use-consent-loader";
 
-type State =
-  | { kind: "loading" }
-  | { kind: "ready"; request: McpConnectRequest }
-  | { kind: "gone" }
-  | { kind: "failed"; message: string }
-  | { kind: "leaving"; decision: "approve" | "deny" };
+type ConnectExtra = { kind: "leaving"; decision: "approve" | "deny" };
+
+function isNotFound(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
+}
 
 /** `/connect` - where an MCP client (Claude, ChatGPT, Cursor, VS Code...)
  *  sends its person to give it access, by way of /api/oauth/authorize. See
@@ -38,44 +38,25 @@ export function Connect() {
 
 function Answer({ request }: { request: string }) {
   const { data: session } = useSession();
-  const [state, setState] = useState<State>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  const load = useCallback(() => api.getMcpConnect(request), [request]);
+  const { state, retry, setGone, setExtra } = useConsentLoader<McpConnectRequest, ConnectExtra>({
+    load,
+    isGone: isNotFound,
+  });
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getMcpConnect(request)
-      .then((asked) => {
-        if (!cancelled) setState({ kind: "ready", request: asked });
-      })
-      .catch((e: unknown) => {
-        if (cancelled || isAuthRedirect(e)) return;
-        if (e instanceof ApiError && e.status === 404) setState({ kind: "gone" });
-        else setState({ kind: "failed", message: (e as Error).message });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [request, attempt]);
-
-  const retry = () => {
-    setState({ kind: "loading" });
-    setAttempt((n) => n + 1);
-  };
 
   async function answer(decision: "approve" | "deny") {
     setBusy(decision);
     setError(null);
     try {
       const { redirectTo } = await api.answerMcpConnect(request, decision);
-      setState({ kind: "leaving", decision });
+      setExtra({ kind: "leaving", decision });
       window.location.assign(redirectTo);
     } catch (e) {
       if (isAuthRedirect(e)) return;
-      if (e instanceof ApiError && e.status === 404) setState({ kind: "gone" });
-      else setError((e as Error).message);
+      if (isNotFound(e)) setGone();
+      else setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -107,7 +88,7 @@ function Answer({ request }: { request: string }) {
     );
   }
 
-  const asked = state.request;
+  const asked = state.data;
   const me = session?.user?.email;
 
   return (

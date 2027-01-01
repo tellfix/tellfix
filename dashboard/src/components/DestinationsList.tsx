@@ -5,6 +5,7 @@ import { destinationEditors } from "../lib/destination-loaders";
 import { DESTINATION_PROVIDERS, destinationSummary, isProviderAvailable } from "../lib/destinations";
 import { SUPPORT_URL } from "../lib/support";
 import { DestinationDataProvider, useDestinationData } from "../lib/use-destination-data";
+import { DestinationDismissProvider } from "../lib/use-destination-dismiss";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -27,9 +28,10 @@ function PanelFocusEffect({
     if (!panel || !consumeFocusTarget(provider)) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== panel) return;
-    const control = panel.querySelector<HTMLElement>(
-      "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
-    );
+    const control =
+      panel.querySelector<HTMLElement>(
+        "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled, [data-dismiss-card]), a[href]",
+      ) ?? panel.querySelector<HTMLElement>("button:not(:disabled)");
     (control ?? panel).focus();
   }, [provider, panelRef, consumeFocusTarget]);
   return null;
@@ -78,15 +80,20 @@ function DestinationFormPanel({
 function DestinationPanel({
   provider,
   project,
+  onDismiss,
   isFocusTarget,
   consumeFocusTarget,
 }: {
   provider: IntegrationProvider;
   project: Project;
+  onDismiss?: (provider: IntegrationProvider) => void;
   isFocusTarget: (provider: IntegrationProvider) => boolean;
   consumeFocusTarget: (provider: IntegrationProvider) => boolean;
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const dismiss = useCallback(() => {
+    onDismiss?.(provider);
+  }, [onDismiss, provider]);
   // The button that opened this is gone: hold focus here until the editor's
   // code is in. An editor already loaded took it in its own effect, before this.
   useEffect(() => {
@@ -99,12 +106,14 @@ function DestinationPanel({
       tabIndex={-1}
       ref={panelRef}
     >
-      <DestinationFormPanel
-        provider={provider}
-        project={project}
-        panelRef={panelRef}
-        consumeFocusTarget={consumeFocusTarget}
-      />
+      <DestinationDismissProvider onDismiss={onDismiss ? dismiss : undefined}>
+        <DestinationFormPanel
+          provider={provider}
+          project={project}
+          panelRef={panelRef}
+          consumeFocusTarget={consumeFocusTarget}
+        />
+      </DestinationDismissProvider>
     </div>
   );
 }
@@ -124,12 +133,26 @@ export function DestinationsList({
   );
 
   const focusOnOpen = useRef<IntegrationProvider | null>(null);
+  const focusOnDismiss = useRef<IntegrationProvider | null>(null);
+  const pickerButtonRefs = useRef<Partial<Record<IntegrationProvider, HTMLButtonElement | null>>>({});
   const isFocusTarget = useCallback((provider: IntegrationProvider) => focusOnOpen.current === provider, []);
   const consumeFocusTarget = useCallback((provider: IntegrationProvider) => {
     if (focusOnOpen.current !== provider) return false;
     focusOnOpen.current = null;
     return true;
   }, []);
+  const dismissProvider = useCallback((provider: IntegrationProvider) => {
+    if (focusOnOpen.current === provider) focusOnOpen.current = null;
+    focusOnDismiss.current = provider;
+    setOpenedProviders((prev) => prev.filter((item) => item !== provider));
+  }, []);
+
+  useEffect(() => {
+    const provider = focusOnDismiss.current;
+    if (!provider || openedProviders.includes(provider)) return;
+    focusOnDismiss.current = null;
+    pickerButtonRefs.current[provider]?.focus();
+  }, [openedProviders]);
   // Nothing loaded yet: there are no cards to show, only the way to try again.
   if (error && !data) {
     return (
@@ -221,6 +244,7 @@ export function DestinationsList({
             key={provider}
             provider={provider}
             project={project}
+            onDismiss={activeSet.has(provider) ? undefined : dismissProvider}
             isFocusTarget={isFocusTarget}
             consumeFocusTarget={consumeFocusTarget}
           />
@@ -232,10 +256,14 @@ export function DestinationsList({
               {availableToAdd.map(({ provider, name }) => (
                 <Button
                   key={provider}
+                  ref={(el) => {
+                    pickerButtonRefs.current[provider] = el;
+                  }}
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    focusOnDismiss.current = null;
                     focusOnOpen.current = provider;
                     setOpenedProviders((prev) => (prev.includes(provider) ? prev : [...prev, provider]));
                   }}

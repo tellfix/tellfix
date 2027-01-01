@@ -13,8 +13,8 @@ export interface JiraWebhookCall {
   fetch?: FetchLike;
 }
 
-/** The events Tellfix listens for: an issue changed (its status among them). */
-export const JIRA_WEBHOOK_EVENTS = ["jira:issue_updated"] as const;
+/** The events Tellfix listens for: issue updates (status) and new comments. */
+export const JIRA_WEBHOOK_EVENTS = ["jira:issue_updated", "comment_created"] as const;
 
 /** `project IN (10000, 10001)`: the projects whose issues are watched, by id,
  *  which outlives a project's key being changed. */

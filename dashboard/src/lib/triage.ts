@@ -182,9 +182,83 @@ function isEmptyPatch(patch: IssueTriagePatch): boolean {
 }
 
 /** Max issues accepted by a single PATCH /api/issues call. */
-export const TRIAGE_BATCH_LIMIT = 100;
+const TRIAGE_BATCH_LIMIT = 100;
 
-export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
+/** Max bulk triage or delete batches kept in flight at once. */
+export const BULK_BATCH_CONCURRENCY = 4;
+
+interface BatchRunResult<R> {
+  results: R[];
+  error?: unknown;
+}
+
+/**
+ * Runs `run` over `batches` with at most `concurrency` calls in flight.
+ * Stops starting queued batches once one rejects, waits for any already
+ * in-flight batches to settle, and returns all succeeded results in input
+ * order alongside the first error.
+ */
+export async function runBatches<T, R>(
+  batches: readonly T[],
+  run: (batch: T) => Promise<R>,
+  concurrency = BULK_BATCH_CONCURRENCY,
+): Promise<BatchRunResult<R>> {
+  if (batches.length === 0) return { results: [] };
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, batches.length));
+  const settled = new Map<number, { value: R }>();
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+
+  const worker = async () => {
+    while (!failed && nextIndex < batches.length) {
+      const index = nextIndex++;
+      const batch = batches[index];
+      if (batch === undefined) break;
+      try {
+        settled.set(index, { value: await run(batch) });
+      } catch (err) {
+        if (!failed) {
+          failed = true;
+          firstError = err;
+        }
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+
+  const results: R[] = [];
+  for (let i = 0; i < batches.length; i++) {
+    const entry = settled.get(i);
+    if (entry) results.push(entry.value);
+  }
+  return failed ? { results, error: firstError } : { results };
+}
+
+type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
+
+/** Captures the triage fields of an issue before a change, for `revertTriage` and `undoPatch`. */
+export function triageSnapshot(
+  issue: Pick<
+    Issue,
+    "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget" | "assigneeId" | "assignee" | "tags"
+  >,
+): Pick<
+  Issue,
+  "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget" | "assigneeId" | "assignee" | "tags"
+> {
+  return {
+    status: issue.status,
+    priority: issue.priority,
+    closeReason: issue.closeReason,
+    duplicateOf: issue.duplicateOf,
+    duplicateTarget: issue.duplicateTarget,
+    assigneeId: issue.assigneeId,
+    assignee: issue.assignee,
+    tags: issue.tags,
+  };
+}
 
 /** Splits `ids` into chunks of at most `size` (defaults to `TRIAGE_BATCH_LIMIT`). */
 export function chunkIds(ids: readonly string[], size = TRIAGE_BATCH_LIMIT): string[][] {
@@ -234,6 +308,9 @@ export function groupUndoPatches(
 /** Concise confirmation copy for a bulk triage toast. */
 export function describeBulkPatch(count: number, patch: IssueTriagePatch): string {
   const target = count === 1 ? "1 report" : `${count} reports`;
+  if (typeof patch.duplicateOf === "string") {
+    return `Merged ${target}`;
+  }
   if (patch.status !== undefined) {
     if (patch.status === "closed" && patch.closeReason) {
       return `Closed ${target} as ${closeReasonLabel(patch.closeReason)}`;
@@ -254,7 +331,7 @@ export function describeBulkPatch(count: number, patch: IssueTriagePatch): strin
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
 export function describeEvent(event: IssueEvent): string {
-  const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
+  const who = event.actor ? (event.actor.name ?? "Someone") : event.ruleName ? `Rule "${event.ruleName}"` : "Tellfix";
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into ${event.targetTitle ?? "another report"}`;

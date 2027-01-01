@@ -1,17 +1,20 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Feature, FeatureDetail, TeamRole } from "@tellfix/shared";
+import type { Feature, FeatureDetail, PublicFeatureComment, TeamRole } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
 import { projectAccess, inHistory } from "../lib/access.ts";
+import { withoutMemberEmails } from "../lib/collaboration.ts";
+import { readCursor, writeCursor } from "../lib/cursor.ts";
 import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
 import { atLeast } from "../lib/teams.ts";
-import { reportLinks, toFeature, toIssues } from "../lib/serialize.ts";
+import { toFeature, toFeatureRequest, toPublicFeatureComment } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { FeatureRecord, FeatureStore, IssueStore, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
+import { loadTeamDisplayNames } from "./shares.ts";
 
 // A project's features: the things its users want built, each collecting the
 // feature-request issues filed through the widget. Mounted under /api, so
@@ -49,6 +52,30 @@ const updateSchema = z
   );
 
 const mergeSchema = z.object({ into: z.string().min(1) });
+
+const featureCommentSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+  parentCommentId: z.string().min(1).nullable().optional(),
+});
+
+const DEFAULT_REQUESTS_LIMIT = 50;
+const MAX_REQUESTS_LIMIT = 100;
+
+const detailQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_REQUESTS_LIMIT).optional(),
+  cursor: z
+    .string()
+    .max(200)
+    .transform((s, ctx) => {
+      const cursor = readCursor(s);
+      if (!cursor || cursor.priorityRank !== undefined) {
+        ctx.addIssue({ code: "custom", message: "not a cursor this API gave" });
+        return z.NEVER;
+      }
+      return cursor;
+    })
+    .optional(),
+});
 
 /** The feature and its project, if the caller is a member of its project's
  *  Team. Otherwise the response to send, as `projectAccess` decides it. */
@@ -137,19 +164,32 @@ export const featuresRoute = new Hono<AppEnv>()
     return c.json(await present(store.issues, features, feature, access.benefits.since), 201);
   })
   .get("/features/:id", async (c) => {
+    const query = detailQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const limit = query.data.limit ?? DEFAULT_REQUESTS_LIMIT;
+    const cursor = query.data.cursor;
     const store = c.get("store");
     const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { feature } = access;
-    const [rows, voteCount] = await Promise.all([
-      store.issues.listForProject(feature.projectId, { featureId: feature.id, since: access.since }),
+    const [read, requestCount, voteCount] = await Promise.all([
+      store.issues.listFeatureRequests(feature.projectId, {
+        featureId: feature.id,
+        since: access.since,
+        limit: limit + 1,
+        ...(cursor && { after: cursor }),
+      }),
+      store.issues.countForProject(feature.projectId, { featureId: feature.id, since: access.since }),
       features.countVotes(feature.id),
     ]);
-    const storage = reportLinks(c.get("deps"), access.since !== undefined);
+    const more = read.length > limit;
+    const rows = more ? read.slice(0, limit) : read;
+    const last = rows.at(-1);
     const detail: FeatureDetail = {
-      ...toFeature(feature, rows.length, voteCount),
-      requests: await toIssues(rows, storage),
+      ...toFeature(feature, Math.max(rows.length, requestCount), voteCount),
+      requests: rows.map(toFeatureRequest),
+      ...(more && last && { nextCursor: writeCursor(last) }),
     };
     return c.json(detail);
   })
@@ -200,4 +240,64 @@ export const featuresRoute = new Hono<AppEnv>()
     const merged = await features.get(into.id);
     if (!merged) return c.json({ error: "Not found" }, 404);
     return c.json(await present(store.issues, features, merged, intoAccess.since));
+  })
+  .get("/features/:id/comments", async (c) => {
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const store = c.get("store");
+    const rows = await requireModule(store, "features").listComments(access.feature.id);
+    const teamNames = await loadTeamDisplayNames(
+      store,
+      access.project.teamId,
+      rows.map((r) => r.authorId),
+    );
+    return c.json<PublicFeatureComment[]>(rows.map((r) => toPublicFeatureComment(r, teamNames)));
+  })
+  .post("/features/:id/comments", async (c) => {
+    const parsed = featureCommentSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const store = c.get("store");
+    const features = requireModule(store, "features");
+
+    const parentCommentId = parsed.data.parentCommentId ?? null;
+    if (parentCommentId !== null) {
+      const parent = await features.getComment(parentCommentId);
+      if (!parent || parent.featureId !== access.feature.id) {
+        return c.json({ error: "Parent comment not found" }, 404);
+      }
+      if (parent.parentCommentId !== null) {
+        return c.json({ error: "Replies cannot be nested more than one level" }, 400);
+      }
+    }
+
+    const members = store.teams ? await store.teams.members(access.project.teamId) : [];
+    const cleanBody = withoutMemberEmails(parsed.data.body, members);
+    const uid = c.get("authUser").token?.sub ?? null;
+    const created = await features.createComment({
+      featureId: access.feature.id,
+      projectId: access.project.id,
+      authorId: uid,
+      guestName: null,
+      guestEmail: null,
+      parentCommentId,
+      body: cleanBody,
+    });
+    const teamNames = await loadTeamDisplayNames(store, access.project.teamId, [created.authorId]);
+    return c.json<PublicFeatureComment>(toPublicFeatureComment(created, teamNames), 201);
+  })
+  .delete("/features/:id/comments/:commentId", async (c) => {
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    if (!atLeast(access.role, "admin")) {
+      return c.json({ error: "Only team admins can delete public comments" }, 403);
+    }
+    const features = requireModule(c.get("store"), "features");
+    const comment = await features.getComment(c.req.param("commentId"));
+    if (!comment || comment.featureId !== access.feature.id) {
+      return c.json({ error: "Not found" }, 404);
+    }
+    await features.deleteComment(comment.id);
+    return c.json({ ok: true });
   });

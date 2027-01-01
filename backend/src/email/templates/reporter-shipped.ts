@@ -4,7 +4,7 @@
 
 import { escapeHtml, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
-export interface ReporterShippedEmailInput {
+interface ReporterShippedEmailInput {
   projectName: string;
   /** The feature's title, once the team has published it on its portal. Leave
    *  it out otherwise: it can come directly from another reporter's text. */

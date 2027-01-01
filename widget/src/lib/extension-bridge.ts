@@ -35,14 +35,16 @@ export interface BridgeReport {
   screenshot?: Blob;
   session?: Blob;
   audio?: Blob;
+  /** Files the reporter attached, with the names they had. */
+  attachments?: File[];
 }
 
 /** What comes back for each request. */
 export interface BridgeResults {
   /** The visible tab as a PNG `data:` URL. */
   capture: { dataUrl: string };
-  /** The new report's id. */
-  report: { id: string };
+  /** The new report's id, and its dashboard URL when returned. */
+  report: { id: string; url?: string };
 }
 
 /** A request, page to extension. */

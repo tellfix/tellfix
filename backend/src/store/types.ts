@@ -1,8 +1,12 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
+  AnalyticsRange,
   ApiTokenKind,
+  AppInfo,
   BillingPeriod,
   CapturedMetadata,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
@@ -11,7 +15,9 @@ import type {
   DestinationConfigs,
   DeviceGrantStatus,
   EmailCaptureMode,
+  FeatureRequestMetadata,
   FeatureStatus,
+  Identity,
   Importance,
   InstallSignalOutcome,
   IntegrationProvider,
@@ -24,11 +30,23 @@ import type {
   IssueTriagePatch,
   IssueKind,
   PlanId,
+  ProjectAnalytics,
   ProjectKey,
   Region,
+  ReportPlatform,
+  SavedViewFilters,
+  SavedViewVisibility,
+  StoredAttachment,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
+  TriageRuleActions,
+  TriageRuleCondition,
+  TriageRuleDelivery,
+  WidgetCopyOverrides,
+  WidgetLauncherStyle,
+  WidgetLocaleSetting,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -101,7 +119,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -132,6 +150,9 @@ export interface ProjectRecord {
   /** Bundle IDs and package names whose reports ingest takes; empty allows
    *  any app. */
   allowedApps: string[];
+  /** Client-side widget visibility rules (URL paths, devices, user segments).
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug, for links to a report's Sentry ids.
    *  Null when unset. */
   sentryOrg: string | null;
@@ -143,8 +164,22 @@ export interface ProjectRecord {
   emailCapture: EmailCaptureMode;
   /** Whether the widget asks unauthenticated visitors for an optional name. */
   nameCapture: boolean;
+  /** Custom form fields shown in the widget bug/feature composers (max 10). */
+  widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** Project default widget language (`"auto"` or a built-in locale). */
+  widgetLocale?: WidgetLocaleSetting;
+  /** Optional plain-text overrides for key widget labels. */
+  widgetCopy?: WidgetCopyOverrides;
+  /** 6-digit #RRGGBB accent color; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape; default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (max 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Storage key for the uploaded chooser logo; null when unset. */
+  widgetLogoKey?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -165,6 +200,10 @@ export interface ProjectRecord {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. */
+  portalAllowComments: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -192,11 +231,19 @@ type NewProject = Omit<
   | "id"
   | "createdAt"
   | "allowedApps"
+  | "widgetTargeting"
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetLocale"
+  | "widgetCopy"
+  | "widgetColor"
+  | "widgetLauncherStyle"
+  | "widgetLauncherLabel"
+  | "widgetLogoKey"
   | "nameCapture"
+  | "widgetFormFields"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
   | "replyToEmail"
@@ -206,14 +253,18 @@ type NewProject = Omit<
   | "portalEnabled"
   | "portalSlug"
   | "portalShowDeclined"
+  | "portalAllowSubmissions"
+  | "portalAllowComments"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
   | "installBlockedAt"
 > & {
   allowedApps?: string[];
+  widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
   sendReceiptEmail?: boolean;
   sendResolutionEmail?: boolean;
   replyToEmail?: string | null;
@@ -223,6 +274,8 @@ type NewProject = Omit<
   portalEnabled?: boolean;
   portalSlug?: string | null;
   portalShowDeclined?: boolean;
+  portalAllowSubmissions?: boolean;
+  portalAllowComments?: boolean;
 };
 
 export interface IssueRecord {
@@ -264,6 +317,8 @@ export interface IssueRecord {
   audioMime: string | null;
   audioTranscript: string | null;
   audioTranscriptStatus: TranscriptStatus | null;
+  /** User-uploaded supporting file attachments; null when none were attached. */
+  attachments: StoredAttachment[] | null;
   region: Region | null;
   metadata: CapturedMetadata;
   /** For an issue imported from another tool: the tool, and the issue's id
@@ -304,6 +359,59 @@ export interface IssueSummaryRecord {
   metadata: IssueSummaryMetadata;
 }
 
+/** Lean metadata projected for CSV export (`IssueStore.listExportRows`, `IssueStore.getExportRowsByIds`).
+ *  Omits heavy diagnostic arrays (`console`, `requests`, `actions`, `slowInteractions`, `sentry`, `consoleErrors`)
+ *  and environment fields not written to CSV. */
+export interface IssueExportMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  app?: AppInfo;
+  userAgent?: string;
+  viewport?: CapturedMetadata["viewport"];
+}
+
+/** Projected row returned by `IssueStore.listExportRows` and `IssueStore.getExportRowsByIds`.
+ *  Contains only the fields read by CSV export and `issueTitle`, omitting embeddings,
+ *  transcripts, region, and full diagnostic metadata blobs. */
+export interface IssueExportRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueExportMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
+ *  the fields rendered in a feature's request list, omitting embeddings,
+ *  region, diagnostic logs, and attachment keys. */
+export interface FeatureRequestRecord {
+  id: string;
+  createdAt: Date;
+  importance: Importance | null;
+  text: string | null;
+  audioTranscript: string | null;
+  videoTranscript: string | null;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRecipients`. Carries only
+ *  the issue id and raw reporter email needed to notify attached reporters
+ *  when a feature ships, omitting heavy columns and diagnostic logs. */
+export interface FeatureRecipientRecord {
+  id: string;
+  email: string;
+}
+
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
  *  Omits heavy log arrays (`console`, `requests`, `slowInteractions`) and environment fields. */
 export type SimilarityMetadata = Pick<CapturedMetadata, "url" | "selector" | "consoleErrors">;
@@ -340,6 +448,7 @@ export type NewIssue = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -351,7 +460,16 @@ export type NewIssue = Omit<
   Partial<
     Pick<
       IssueRecord,
-      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+      | "status"
+      | "priority"
+      | "closeReason"
+      | "assigneeId"
+      | "importSource"
+      | "importId"
+      | "eventsKey"
+      | "crashKey"
+      | "crash"
+      | "attachments"
     >
   > & {
     createdAt?: Date;
@@ -377,8 +495,33 @@ export interface IssueEventRecord {
   kind: IssueEvent["kind"];
   from: string | null;
   to: string | null;
+  ruleName?: string | null;
   createdAt: Date;
 }
+
+/** One ordered per-project triage automation rule. */
+export interface TriageRuleRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  enabled: boolean;
+  position: number;
+  conditions: TriageRuleCondition[];
+  actions: TriageRuleActions;
+  delivery: TriageRuleDelivery;
+  stopOnMatch: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type NewTriageRule = Pick<
+  TriageRuleRecord,
+  "projectId" | "name" | "enabled" | "conditions" | "actions" | "delivery" | "stopOnMatch"
+>;
+
+export type TriageRulePatch = Partial<
+  Pick<TriageRuleRecord, "name" | "enabled" | "conditions" | "actions" | "delivery" | "stopOnMatch">
+>;
 
 export interface FeatureRecord {
   id: string;
@@ -402,6 +545,19 @@ export interface FeatureVoteRecord {
 }
 
 export type FeatureVoteAction = "toggle" | "vote" | "unvote";
+
+export interface FeatureCommentRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
+  parentCommentId: string | null;
+  body: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface ConnectionRecord {
   id: string;
@@ -592,11 +748,20 @@ interface ProjectStore {
       name?: string;
       allowedOrigins?: string[];
       allowedApps?: string[];
+      /** null clears all targeting rules. */
+      widgetTargeting?: WidgetTargeting | null;
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
+      widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
       widgetBrand?: string | null;
+      widgetLocale?: WidgetLocaleSetting;
+      widgetCopy?: WidgetCopyOverrides;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
+      widgetLogoKey?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */
@@ -609,11 +774,16 @@ interface ProjectStore {
       /** null clears it. */
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
    *  reporter emails for this project. */
   isEmailUnsubscribed(projectId: string, email: string): Promise<boolean>;
+  /** Which addresses in `emails` (matched case-insensitively) unsubscribed from
+   *  automated reporter emails for this project, returned trimmed and lowercased. */
+  listUnsubscribedEmails(projectId: string, emails: readonly string[]): Promise<Set<string>>;
   /** Records that `email` unsubscribed from automated reporter emails for this
    *  project. Idempotent. */
   unsubscribeEmail(projectId: string, email: string): Promise<void>;
@@ -685,9 +855,22 @@ export interface IssueCursor {
   priority?: IssuePriority;
 }
 
+/** Where an imported issue came from: the tool, and its id there. */
+export interface ImportedRef {
+  source: string;
+  importId: string;
+}
+
+export interface ImportedMatch extends ImportedRef {
+  id: string;
+}
+
 /** Issues: the core of every store. Triage and features change an issue
  *  through their own modules; without them an issue stays as created. */
 export interface IssueStore {
+  /** The most `create` calls for one project to have in flight, for a store
+   *  where they get in each other's way. Unset: the caller's own limit. */
+  readonly createConcurrency?: number;
   /** Newest first, and of two created at once, the higher id first. With a
    *  filter, only the issues that match it; with a limit (a positive
    *  integer), only the first that many; with `after`, only those listed
@@ -698,6 +881,20 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean fields needed for CSV export. */
+  listExportRows(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueExportRecord[]>;
+  /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
+   *  projecting only the lean columns and JSONB subfields shown on a feature
+   *  detail page. */
+  listFeatureRequests(
+    projectId: string,
+    filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
+  ): Promise<FeatureRequestRecord[]>;
+  /** Newest first (with `id` tie-breaking) attached issues that carry a string
+   *  `metadata.identity.email`, projecting only `id` and the raw `email` for
+   *  feature-shipped notifications. */
+  listFeatureRecipients(projectId: string, featureId: string): Promise<FeatureRecipientRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
@@ -709,6 +906,12 @@ export interface IssueStore {
   /** How many of the project's issues that match the filter are in each
    *  status (every status listed, 0 for none): one read, not one per status. */
   countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
+  /** On-demand feedback analytics rollups for a single project, clamped to
+   *  `query.since` when provided. */
+  getAnalytics(
+    projectId: string,
+    query: { range: AnalyticsRange; kind?: IssueKind; since?: number; now?: Date },
+  ): Promise<ProjectAnalytics>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[], since?: number): Promise<Map<string, number>>;
@@ -716,8 +919,15 @@ export interface IssueStore {
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
+  /** Same lookup semantics as `getMany`, but projects only the lean fields
+   *  needed for CSV export. */
+  getExportRowsByIds(ids: readonly string[]): Promise<IssueExportRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
+  /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
+   *  in no particular order. Missing pairs are omitted and repeated refs come
+   *  back once. */
+  findImportedMany(projectId: string, refs: readonly ImportedRef[]): Promise<ImportedMatch[]>;
   /** Returns the id of the issue the project's report now has. Throws when
    *  there is no such project, when the id is taken, and when the project
    *  already has an issue imported with the same (`importSource`,
@@ -822,6 +1032,29 @@ interface TriageStore {
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */
   listEvents(issueId: string): Promise<IssueEventRecord[]>;
+  /** Appends system or automated triage events for an issue. */
+  recordEvents(
+    issueId: string,
+    events: ReadonlyArray<{
+      kind: IssueEvent["kind"];
+      from: string | null;
+      to: string | null;
+      ruleName?: string | null;
+    }>,
+    actorId: string | null,
+  ): Promise<void>;
+  /** Ordered per-project triage rules (`position ASC, createdAt ASC`). */
+  listRules(projectId: string): Promise<TriageRuleRecord[]>;
+  /** One triage rule belonging to `projectId`, or null when missing. */
+  getRule(projectId: string, ruleId: string): Promise<TriageRuleRecord | null>;
+  /** Appends a new triage rule at the end of the project's rule order. */
+  createRule(input: NewTriageRule): Promise<TriageRuleRecord>;
+  /** Updates fields on a project's triage rule. Null when missing. */
+  updateRule(projectId: string, ruleId: string, patch: TriageRulePatch): Promise<TriageRuleRecord | null>;
+  /** Deletes a project's triage rule. True when a row was deleted. */
+  deleteRule(projectId: string, ruleId: string): Promise<boolean>;
+  /** Reorders a project's triage rules to match `ruleIds` (0..n-1) and returns the ordered list. */
+  reorderRules(projectId: string, ruleIds: readonly string[]): Promise<TriageRuleRecord[]>;
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
@@ -839,13 +1072,13 @@ export interface FeatureStore {
     since?: number,
   ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
   /** Public features for a project, newest first, with requestCount (of the
-   *  requests since `since`, as in `listForProject`), voteCount, and whether
-   *  `voterHash` currently has an active vote. */
+   *  requests since `since`, as in `listForProject`), voteCount, commentCount,
+   *  and whether `voterHash` currently has an active vote. */
   listPublicForProject(
     projectId: string,
     voterHash?: string | null,
     since?: number,
-  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; commentCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
   /** Number of public votes currently recorded for a feature. */
   countVotes(featureId: string): Promise<number>;
@@ -894,6 +1127,20 @@ export interface FeatureStore {
    *  notices when at least one of the requests does, so the caller checks the
    *  requests first, as for `attach`. */
   attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
+  /** Public comments on a feature, oldest first. */
+  listComments(featureId: string): Promise<FeatureCommentRecord[]>;
+  getComment(id: string): Promise<FeatureCommentRecord | null>;
+  createComment(input: {
+    featureId: string;
+    projectId: string;
+    authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
+    parentCommentId: string | null;
+    body: string;
+  }): Promise<FeatureCommentRecord>;
+  /** Deletes a comment and any direct replies. Returns false if not found. */
+  deleteComment(id: string): Promise<boolean>;
 }
 
 interface ConnectionProjectRef {
@@ -962,6 +1209,9 @@ export interface IntegrationStore {
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket lives at one of
+   *  `externalUrls`, in no particular order. */
+  findSentDeliveries(provider: IntegrationProvider, externalUrls: readonly string[]): Promise<DeliveryRecord[]>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
    *  outlives its URL when it is renamed or moves team). `destinationId`
    *  keeps to one destination's, for a tool whose ids are only unique within
@@ -971,6 +1221,13 @@ export interface IntegrationStore {
     externalId: string,
     destinationId?: string,
   ): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket has one of `externalIds`,
+   *  of `destinationId`'s when given, in no particular order. */
+  findSentDeliveriesByExternalIds(
+    provider: IntegrationProvider,
+    externalIds: readonly string[],
+    destinationId?: string,
+  ): Promise<DeliveryRecord[]>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has
@@ -1286,11 +1543,11 @@ export interface ReviewLinkStore {
  *  this store (`lib/rate-limit.ts`). Fixed windows: a key's window opens with
  *  its first hit after the last one ended, and lasts `windowMs`. */
 export interface RateLimitStore {
-  /** Counts one hit on `key` at `now`, in one atomic step, so hits arriving
-   *  together are each counted. Returns the hits in the key's current window,
-   *  this one included, and when that window ends. May delete windows that
-   *  ended before `now`. */
-  hit(key: string, windowMs: number, now: Date): Promise<{ count: number; resetAt: Date }>;
+  /** Counts `amount` hits (default 1) on `key` at `now`, in one atomic step, so
+   *  hits arriving together are each counted. Returns the hits in the key's
+   *  current window, these included, and when that window ends. May delete
+   *  windows that ended before `now`. */
+  hit(key: string, windowMs: number, now: Date, amount?: number): Promise<{ count: number; resetAt: Date }>;
 }
 
 /** Deleting reports past a deployment's retention period (lib/retention.ts).
@@ -1354,7 +1611,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;
@@ -1411,6 +1668,36 @@ export interface IssueCommentRecord {
   mentionedUserIds: string[];
   resolvedAt: Date | null;
   resolvedBy: string | null;
+  externalProvider: IntegrationProvider | null;
+  externalDestinationId: string | null;
+  externalCommentId: string | null;
+  externalAuthorName: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Per-destination outbound sync state for a public comment. */
+export interface CommentSyncRecord {
+  commentId: string;
+  destinationId: string;
+  provider: IntegrationProvider;
+  status: CommentSyncStatus;
+  error: string | null;
+  errorCode: CommentSyncErrorCode | null;
+  attempts: number;
+  updatedAt: Date;
+}
+
+/** A named personal or team saved report filter view. */
+export interface SavedViewRecord {
+  id: string;
+  projectId: string | null;
+  teamId: string | null;
+  createdBy: string;
+  name: string;
+  visibility: SavedViewVisibility;
+  pinned: boolean;
+  filters: SavedViewFilters;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1438,7 +1725,12 @@ interface CollaborationStore {
   /** Batch-fetch tags for a list of issues (no N+1). */
   tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
   /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
-  setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  setIssueTags(
+    issueId: string,
+    tagIds: readonly string[],
+    actorId: string | null,
+    opts?: { ruleName?: string | null },
+  ): Promise<ProjectTagRecord[]>;
   /** Atomically replaces tags across multiple issues and logs `tags` events for each issue that changed. */
   bulkSetIssueTags(issueIds: readonly string[], tagIds: readonly string[], actorId: string | null): Promise<void>;
   /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
@@ -1463,6 +1755,50 @@ interface CollaborationStore {
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;
+  /** Atomically inserts an inbound tracker comment as a root comment and records
+   *  its `(provider, destinationId, externalCommentId)` link. Returns null when
+   *  that external comment ID has already been recorded for this destination
+   *  (replay, outbound echo, or tombstone from a deleted comment). */
+  createSyncedComment(input: {
+    issueId: string;
+    body: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+    externalAuthorName: string;
+  }): Promise<IssueCommentRecord | null>;
+  /** Records an outbound `(provider, destinationId, externalCommentId)` mapping
+   *  for a Tellfix comment so its inbound webhook is recognized as an echo.
+   *  Returns false if already recorded. */
+  recordExternalCommentLink(input: {
+    commentId: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+  }): Promise<boolean>;
+  /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
+  hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
+  /** Atomically takes the right to post a comment to a destination, marking it
+   *  `pending` and counting the attempt. False when it must not be posted:
+   *  already synced, already linked to a comment there (which marks it
+   *  `synced`), or `pending` since `staleBefore` or later, so another push has it. */
+  claimCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    provider: IntegrationProvider;
+    staleBefore: Date;
+  }): Promise<boolean>;
+  /** Records how a claimed sync ended. Does nothing when the comment or the
+   *  destination was deleted meanwhile. */
+  finishCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    status: Exclude<CommentSyncStatus, "pending">;
+    error: string | null;
+    errorCode?: CommentSyncErrorCode | null;
+  }): Promise<void>;
+  /** Batch-fetch outbound sync states for a list of comment IDs (no N+1). */
+  listCommentSyncs(commentIds: readonly string[]): Promise<Map<string, CommentSyncRecord[]>>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */
@@ -1471,6 +1807,36 @@ interface CollaborationStore {
   setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
   /** Batch-fetch count of unresolved root threads for a list of issues. */
   unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+
+  /** Lists saved views visible to `userId` in a project scope or All-projects scope (`projectId: null`). */
+  listSavedViews(scope: {
+    projectId: string | null;
+    userId: string;
+    teamIds?: readonly string[];
+  }): Promise<SavedViewRecord[]>;
+  getSavedView(id: string): Promise<SavedViewRecord | null>;
+  /** Counts saved views in a scope for enforcing the per-scope cap. */
+  countSavedViews(scope: { projectId: string | null; userId: string; teamId: string | null }): Promise<number>;
+  createSavedView(input: {
+    projectId: string | null;
+    teamId: string | null;
+    createdBy: string;
+    name: string;
+    visibility: SavedViewVisibility;
+    pinned: boolean;
+    filters: SavedViewFilters;
+  }): Promise<SavedViewRecord>;
+  updateSavedView(
+    id: string,
+    patch: {
+      name?: string;
+      visibility?: SavedViewVisibility;
+      teamId?: string | null;
+      pinned?: boolean;
+      filters?: SavedViewFilters;
+    },
+  ): Promise<SavedViewRecord | null>;
+  deleteSavedView(id: string): Promise<boolean>;
 }
 
 /** The parts a store may leave out. Each is all or nothing, and the backend

@@ -92,7 +92,25 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   {
     rule: "focus is a focus-ring outline",
     pattern:
-      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/g,
+      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
+  },
+  // the widget's floor too: a disabled control stays readable
+  {
+    rule: "disabled controls dim to 60% at the lowest",
+    pattern: /(?<![\w-])(?:disabled|aria-disabled|data-\[disabled\]):opacity-(?!(?:[6-9]\d|100)(?![\w.%-]))[^\s"'`]*/g,
+  },
+  // muted text alone is a shade off a control that rests muted or default
+  // (nothing in light), so it would look ready to press
+  {
+    rule: "a disabled control with no fill, or that rests muted, dims too",
+    pattern:
+      /^(?!.*disabled\]?:opacity-)(?:.*(?:disabled:bg-transparent|data-\[disabled\]:text-muted)|(?=.*(?<![\w:\]-])text-(?:muted|default)(?![\w-])).*disabled:text-muted).*/g,
+  },
+  // hover-only media queries must also require a fine pointer so touch devices
+  // that claim (hover: hover) do not get sticky hover states or hidden controls
+  {
+    rule: "hover media queries also require (pointer: fine)",
+    pattern: /\[@media\s*\(\s*hover\s*:\s*hover\s*\)\]/g,
   },
 ];
 
@@ -128,6 +146,105 @@ function focusOffences(name: string, text: string): string[] {
     const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
     return [`${name}:${newlines + 1}`];
   });
+}
+
+/** Every `role="switch"` using a 20px (`h-5`) track must expand its vertical
+ *  hit area to at least 24px via `hit-target-y-sm`, `hit-target-y`, or `min-h-6`. */
+function switchTargetOffences(name: string, text: string): string[] {
+  const expanded = /\b(?:hit-target-y-sm|hit-target-y|min-h-6)\b/;
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (text[match.index - 1] === "`" || !/\srole="switch"/.test(tag)) return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bh-5\b/.test(classes) || expanded.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
+/** Every `TabsTrigger` that overrides the default `h-7` with `h-auto` must keep
+ *  a >= 24px vertical pointer target via `min-h-6`+, `before:-inset-y-*`,
+ *  vertical padding (`py-1.5`+ / `pb-2`+), or `border-b-2` + `pb-1.5`. */
+function tabsTriggerTargetOffences(name: string, text: string): string[] {
+  const hasFloor = (classes: string) =>
+    /\bmin-h-(?:6|7|8|9|10|\[(?:2[4-9]|[3-9]\d)px\])\b/.test(classes) ||
+    /\bbefore:-inset-y-/.test(classes) ||
+    /\bpy-(?:1\.5|[2-9])\b/.test(classes) ||
+    /\bpb-(?:2|[3-9])\b/.test(classes) ||
+    (/\bborder-b-2\b/.test(classes) && /\bpb-1\.5\b/.test(classes));
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (!/^<TabsTrigger\b/.test(tag) || text[match.index - 1] === "`") return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bh-auto\b/.test(classes) || hasFloor(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
+/** Every desktop `lg:overflow-y-auto` scroll pane must reserve its scrollbar
+ *  gutter with `lg:scrollbar-gutter-stable` so centered content does not shift
+ *  horizontally when vertical scrollbars toggle. */
+const scrollbarGutterOffences = (name: string, text: string) =>
+  scrollPaneOffences(name, text, /(?<![\w:-])lg:scrollbar-gutter-stable(?![\w-])/);
+
+/** It must also be `relative`: `sr-only` text is absolute, so in a pane that is
+ *  not positioned it escapes to the document and stretches it past the window. */
+const scrollPanePositionOffences = (name: string, text: string) =>
+  scrollPaneOffences(name, text, /(?<![\w:-])relative(?![\w-])/);
+
+/** The desktop scroll panes without the class `required` matches. */
+function scrollPaneOffences(name: string, text: string, required: RegExp): string[] {
+  const scrollPane = /(?<![\w:-])lg:overflow-y-auto(?![\w-])/;
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (text[match.index - 1] === "`") return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!scrollPane.test(classes) || required.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
+/** `index.css` must not set `scrollbar-gutter` on `html`: ProjectLayout locks
+ *  root overflow with `lg:overflow-hidden`, so a root gutter leaves a permanent
+ *  dead strip beside the inner scroll panes. */
+function rootScrollbarGutterOffences(cssText: string): string[] {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...stripped.matchAll(/(?:^|[},;\s])(html\b[^{}]*)\{([^{}]*)\}/g)].flatMap((match) => {
+    const body = match[2] ?? "";
+    return /\bscrollbar-gutter\b/.test(body) ? [`${(match[1] ?? "html").trim()} sets scrollbar-gutter`] : [];
+  });
+}
+
+/** Extract the combined contents of every `@layer base { ... }` block in a CSS file. */
+function baseLayerCss(cssText: string): string {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks: string[] = [];
+  for (const match of stripped.matchAll(/@layer\s+base\s*\{/g)) {
+    let depth = 1;
+    let i = match.index + match[0].length;
+    const start = i;
+    while (i < stripped.length && depth > 0) {
+      if (stripped[i] === "{") depth += 1;
+      else if (stripped[i] === "}") depth -= 1;
+      i += 1;
+    }
+    if (depth === 0) blocks.push(stripped.slice(start, i - 1));
+  }
+  return blocks.join("\n");
+}
+
+function hasBaseLinkFocusRing(cssText: string): boolean {
+  const base = baseLayerCss(cssText);
+  const hasFocusOutline =
+    /a:focus-visible\s*\{[^{}]*outline\s*:[^;]*var\(--ring-focus\)/s.test(base) &&
+    /a:focus-visible\s*\{[^{}]*outline-offset\s*:[^;]*var\(--focus-ring-offset/s.test(base);
+  const hasForcedColors =
+    /@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{[\s\S]*?a:focus-visible\s*\{[^{}]*outline-color\s*:\s*Highlight\b/s.test(
+      base,
+    );
+  return hasFocusOutline && hasForcedColors;
 }
 
 describe("design rules", () => {
@@ -173,16 +290,115 @@ describe("design rules", () => {
     expect(focusOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3", "s.tsx:7"]);
   });
 
+  it("every h-5 switch expands its hit target to at least 24px", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => switchTargetOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds an h-5 switch without hit-target expansion", () => {
+    const sample = `
+      <button type="button" role="switch" className="flex h-5 w-9 items-center">
+      <button type="button" role="switch" className="hit-target-y-sm flex h-5 w-9 items-center">
+      <button type="button" role="switch" className={cn("flex h-5 w-9 min-h-6")}>
+      <button type="button" role="switch" className="flex h-6 w-10 items-center">`;
+    expect(switchTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2"]);
+  });
+
+  it("every h-auto TabsTrigger keeps at least a 24px vertical hit target", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      tabsTriggerTargetOffences(f.name, f.text),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds an h-auto TabsTrigger without a 24px target floor", () => {
+    const sample = `
+      <TabsTrigger value="a" className="h-auto px-0 pb-1 border-b-2 text-xs">
+      <TabsTrigger value="b" className="relative h-auto px-0 pb-1 border-b-2 text-xs before:absolute before:-inset-y-0.5 before:inset-x-0 before:content-['']">
+      <TabsTrigger value="c" className="h-auto px-2.5 py-1.5 border-b-2 text-sm">
+      <TabsTrigger value="d" className="h-auto px-0 pb-1.5 border-b-2 text-xs">
+      <TabsTrigger value="e" className="h-auto min-h-6 text-xs">
+      <TabsTrigger value="f" className="h-auto px-0 text-xs">
+      <TabsTrigger value="g">`;
+    expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
+  });
+
+  it("every desktop lg:overflow-y-auto pane declares lg:scrollbar-gutter-stable", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => scrollbarGutterOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds a desktop lg:overflow-y-auto pane without lg:scrollbar-gutter-stable", () => {
+    const sample = `
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className={cn("min-h-0 flex-1", "lg:overflow-y-auto")}>
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
+      <div className={cn("min-h-0 flex-1 lg:overflow-y-auto", "lg:scrollbar-gutter-stable")}>
+      <div className="max-h-60 overflow-y-auto">`;
+    expect(scrollbarGutterOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3"]);
+  });
+
+  it("every desktop lg:overflow-y-auto pane is relative", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      scrollPanePositionOffences(f.name, f.text),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds a desktop lg:overflow-y-auto pane that is not relative", () => {
+    const sample = `
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+      <div className={cn("min-h-0 flex-1", "lg:overflow-y-auto")}>
+      <div className="relative min-h-0 flex-1 lg:overflow-y-auto">
+      <div className="max-h-60 overflow-y-auto">`;
+    expect(scrollPanePositionOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3"]);
+  });
+
+  it("index.css does not set scrollbar-gutter on html", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")?.text ?? "";
+    expect(indexCss).not.toBe("");
+    expect(rootScrollbarGutterOffences(indexCss)).toEqual([]);
+  });
+
+  it("finds scrollbar-gutter on html in CSS", () => {
+    const sample = `
+      @layer base {
+        html {
+          overflow-x: hidden;
+          scrollbar-gutter: stable;
+        }
+        body {
+          overflow-x: hidden;
+        }
+      }
+      html, body { scrollbar-gutter: stable both-edges; }`;
+    expect(rootScrollbarGutterOffences(sample)).toEqual([
+      "html sets scrollbar-gutter",
+      "html, body sets scrollbar-gutter",
+    ]);
+  });
+
+  it("links inherit the focus ring from @layer base in index.css", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(hasBaseLinkFocusRing(indexCss)).toBe(true);
+    // Placing the rule outside @layer base would outrank @layer utilities.
+    expect(
+      hasBaseLinkFocusRing(
+        "a:focus-visible { outline: 3px solid var(--ring-focus); outline-offset: var(--focus-ring-offset, 0px); } @media (forced-colors: active) { a:focus-visible { outline-color: Highlight; } }",
+      ),
+    ).toBe(false);
+  });
+
+  it("gates hover: utilities to fine pointers", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(indexCss).toMatch(
+      /@custom-variant hover\s*\{\s*@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*&:hover\s*\{\s*@slot;\s*\}\s*\}\s*\}/,
+    );
+  });
+
   it("finds the source it checks", () => {
     expect(FILES.some((f) => f.name === "index.css")).toBe(true);
     expect(FILES.some((f) => f.name.startsWith("pages/"))).toBe(true);
-  });
-
-  it("maps interactive and error borders to Radix step 9 while keeping default hairline", () => {
-    const tokens = FILES.find((f) => f.name === "styles/tokens.css")?.text ?? "";
-    expect(tokens).toMatch(/--border-default:\s*var\(--gray-3\);/);
-    expect(tokens).toMatch(/--border-interactive:\s*var\(--gray-a9\);/);
-    expect(tokens).toMatch(/--border-error:\s*var\(--red-a9\);/);
   });
 });
 
@@ -341,5 +557,26 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const resolvedBg = rawBg.a < 1 ? composite(rawBg, colorOf(base ?? "--bg-background")) : rawBg;
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // A control's own shape needs 3:1 (SC 1.4.11): the off switch's track on what
+  // it sits on, its thumb on the track, and the border of a control or a field
+  // in error. --border-default is the hairline of panels, which carries nothing.
+  it.each(
+    (["light", "dark"] as const).flatMap((theme) =>
+      [
+        ["--bg-control-off", "--bg-background"],
+        ["--bg-control-off", "--bg-elevated"],
+        ["--bg-background", "--bg-control-off"],
+        ["--border-interactive", "--bg-background"],
+        ["--border-interactive", "--bg-elevated"],
+        ["--border-error", "--bg-background"],
+        ["--border-error", "--bg-elevated"],
+      ].map(([fg, bg]) => [theme, fg!, bg!] as const),
+    ),
+  )("%s: %s on %s >= 3:1", (theme, fg, bg) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const colorOf = (name: string) => parseColor(resolveVar(name, tokens, RADIX_PRIMITIVES[theme]));
+    expect(contrastRatio(colorOf(fg), colorOf(bg))).toBeGreaterThanOrEqual(3);
   });
 });

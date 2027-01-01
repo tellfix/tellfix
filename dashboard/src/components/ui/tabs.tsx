@@ -40,9 +40,9 @@ function TabsTrigger({
       data-slot="tabs-trigger"
       data-label={typeof children === "string" ? children : undefined}
       className={cn(
-        "bold-width h-7 rounded-md px-2.5 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-default",
-        "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis",
-        "disabled:pointer-events-none disabled:opacity-50",
+        "bold-width h-7 rounded-md px-2.5 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-default active:bg-interactive-hover",
+        "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis data-[state=active]:active:opacity-80",
+        "disabled:pointer-events-none disabled:bg-transparent disabled:text-muted disabled:opacity-60",
         className,
       )}
       onMouseDown={(e) => {

@@ -2,13 +2,8 @@ import type { eventWithTime } from "rrweb";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { runInBackground } from "./recorder-turn.ts";
-import {
-  FULL_SNAPSHOT_EVENT,
-  META_EVENT,
-  privacyRecordOptions,
-  scrubEvent,
-  type RrwebRecordOptions,
-} from "./session.ts";
+import { eventScrubber, FULL_SNAPSHOT_EVENT, META_EVENT } from "./scrub.ts";
+import { privacyRecordOptions, type RrwebRecordOptions } from "./session.ts";
 
 /** Default replay window (60 seconds). */
 export const DEFAULT_REPLAY_WINDOW_MS = 60_000;
@@ -75,12 +70,21 @@ interface Generation {
   snapshotChars: number;
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 /** Roughly how long `value` is as JSON, without building it. */
-function roughChars(value: unknown): number {
+export function roughChars(value: unknown): number {
   if (typeof value === "string") return value.length + 3;
   if (typeof value !== "object" || value === null) return 6;
   let chars = 2;
-  for (const key of Object.keys(value)) chars += key.length + 4 + roughChars((value as Record<string, unknown>)[key]);
+  if (Array.isArray(value)) {
+    for (let i = 0, len = value.length; i < len; i++) chars += 1 + roughChars(value[i]);
+    return chars;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (hasOwn.call(record, key)) chars += key.length + 4 + roughChars(record[key]);
+  }
   return chars;
 }
 
@@ -145,8 +149,9 @@ export function startReplayBuffer({
     };
     takeSnapshot = checkout;
 
+    const scrub = eventScrubber(privacy, (id) => record.mirror?.getNode(id) ?? null);
     const emit = (event: eventWithTime) => {
-      scrubEvent(event);
+      scrub(event);
       const type = event.type as number;
       if (type === META_EVENT) {
         meta = event;
@@ -187,8 +192,7 @@ export function startReplayBuffer({
             recordCanvas: false,
             collectFonts: false,
             ...rrweb,
-            // The buffer reads its own events, and is nothing without the page.
-            packFn: undefined,
+            // The buffer is nothing without the page.
             recordDOM: true,
             checkoutEveryNms: checkoutMs,
             emit,

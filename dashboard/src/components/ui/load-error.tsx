@@ -5,7 +5,7 @@ import { CircleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 
-export interface LoadErrorProps {
+interface LoadErrorProps {
   message: string;
   onRetry?: () => void;
   retryLabel?: string;

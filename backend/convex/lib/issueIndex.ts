@@ -53,7 +53,7 @@ export async function indexIssue(db: DatabaseWriter, index: IssueIndex, issue: I
 
 export async function deleteSearchEntry(db: DatabaseWriter, issue: Id<"issues">) {
   const entry = await searchEntry(db, issue);
-  if (entry) await db.delete(entry._id);
+  if (entry) await db.delete("issueSearch", entry._id);
   return !!entry;
 }
 

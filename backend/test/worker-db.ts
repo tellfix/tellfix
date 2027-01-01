@@ -5,7 +5,7 @@ import { TEST_STORE, testEnv, workerDatabaseUrl } from "./env.ts";
 // Runs first in every test file (setupFiles), before anything imports
 // src/env.ts: points this worker at its own database, a copy of the migrated
 // template global-setup.ts made. Workers run files side by side, so each needs
-// a database no other worker truncates under it.
+// a database no other worker empties under it.
 
 /** Copies the template into `url`'s database, unless an earlier file did. */
 async function ensureWorkerDatabase(url: string): Promise<void> {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Webhook } from "lucide-react";
 import type { IntegrationConnection, ProjectDestination, WebhookEndpoint, WebhookEventType } from "@tellfix/shared";
 
@@ -12,11 +12,13 @@ import {
 } from "../lib/integrations";
 import { useDestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { CopyButton } from "./CopyButton";
 import {
   Checkbox,
   DestinationStatusBadge,
   DisconnectButton,
+  InertDimmedSection,
   InlineConfirm,
   SendTest,
   SendToggle,
@@ -25,6 +27,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type WebhookDestinationRecord = Extract<ProjectDestination, { provider: "webhook" }>;
 
@@ -42,6 +45,7 @@ export function WebhookDestination({
   projectName: string;
   teamId: string;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   // The endpoint just added, so its secret shows without another click.
   const [added, setAdded] = useState<{ connectionId: string; endpoint: WebhookEndpoint } | null>(null);
@@ -63,7 +67,14 @@ export function WebhookDestination({
       ) : !data ? (
         <Loading />
       ) : !available ? (
-        <p className="text-sm text-muted">Webhooks aren't set up on this deployment.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">Webhooks aren't set up on this deployment.</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="space-y-6">
           {endpoints.map(({ destination, connection }) => (
@@ -87,6 +98,7 @@ export function WebhookDestination({
                 projectId={projectId}
                 teamId={teamId}
                 another={endpoints.length > 0}
+                onDismiss={endpoints.length === 0 ? onDismiss : undefined}
                 onAdded={(connectionId, endpoint) => {
                   setAdded({ connectionId, endpoint });
                   reload();
@@ -108,12 +120,14 @@ function AddWebhook({
   projectId,
   teamId,
   another,
+  onDismiss,
   onAdded,
 }: {
   projectId: string;
   teamId: string;
   /** The project already sends to one. */
   another: boolean;
+  onDismiss?: () => void;
   onAdded: (connectionId: string, endpoint: WebhookEndpoint) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -149,14 +163,21 @@ function AddWebhook({
         <Webhook className="size-4" aria-hidden /> Add another webhook
       </Button>
     ) : (
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 items-center gap-2 text-sm text-default">
           <Webhook className="size-4 shrink-0" aria-hidden /> Webhook: send every report to Zapier, n8n, Make or your
           own server.
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-          <Webhook className="size-4" aria-hidden /> Add webhook
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+            <Webhook className="size-4" aria-hidden /> Add webhook
+          </Button>
+        </div>
       </div>
     );
   }
@@ -189,14 +210,26 @@ function AddWebhook({
         />
       </label>
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (!another && onDismiss) {
+              onDismiss();
+            } else {
+              setOpen(false);
+            }
+          }}
+        >
           Cancel
         </Button>
         <Button type="submit" variant="outline" size="sm" disabled={busy || !url.trim()}>
           {busy ? "Adding…" : "Send reports here"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -231,6 +264,7 @@ function EndpointSettings({
   const [events, setEvents] = useState<WebhookEventType[]>(savedEvents);
   const { busy, pending, error, run } = useDestinationAction();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const [endpoint, setEndpoint] = useState<WebhookEndpoint | null>(added);
   const [sent, setSent] = useState<string | null>(null);
   const gone = connection.status === "needs_reauth";
@@ -256,6 +290,7 @@ function EndpointSettings({
         />
         <span className="flex-1" />
         <DisconnectButton
+          ref={removeRef}
           disabled={busy}
           label="Remove"
           armed={confirmingRemove}
@@ -277,13 +312,11 @@ function EndpointSettings({
             })
           }
           onCancel={() => setConfirmingRemove(false)}
+          returnFocusRef={removeRef}
         />
       )}
 
-      <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmingRemove || undefined}
-      >
+      <InertDimmedSection inactive={confirmingRemove} className="space-y-3">
         {gone && (
           <p className="text-sm text-error">
             The webhook answered that its URL is gone (HTTP 410), as Make does for a webhook that isn't connected to any
@@ -379,7 +412,7 @@ function EndpointSettings({
         ) : (
           <button
             type="button"
-            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
+            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
             disabled={busy}
             onClick={() => void run("reveal", async () => setEndpoint(await api.getWebhook(connection.id)))}
           >
@@ -433,13 +466,13 @@ function EndpointSettings({
           </div>
         </form>
         {events.length === 0 && <p className="text-xs text-error">Pick at least one event.</p>}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      </InertDimmedSection>
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
-        <p className="text-xs text-default">
+        <StatusBanner variant="status" className="text-xs">
           Test report sent as <span className="text-emphasis">{sent}</span>. Your automation can use it as sample data;
           it has <span className="text-emphasis">"test": true</span>.
-        </p>
+        </StatusBanner>
       )}
     </div>
   );

@@ -20,7 +20,7 @@ type Step =
   | { name: "commenting" }
   | { name: "requesting" }
   | { name: "submitting" }
-  | { name: "done"; issueId: string }
+  | { name: "done"; issueId: string; url?: string }
   /** `retry`: the form can be brought back as it was (a failed send). A
    *  recording that failed has nothing to go back to. */
   | { name: "error"; message: string; retry: boolean };
@@ -38,6 +38,8 @@ export interface Flow {
   /** Comments sent since comment mode began. Each one is its own report,
    *  and the user stays in comment mode to pick the next thing. */
   commentsSent?: number;
+  /** How the attached session was captured: live recording or rolling replay buffer. */
+  sessionSource?: "recording" | "replay";
   /** Bumped by every reset. An async result carries the run it began in,
    *  and one from a run the user has since closed is dropped. */
   run: number;
@@ -66,7 +68,7 @@ export type FlowAction =
   | { type: "attachReplay" }
   | { type: "attached"; run: number }
   | { type: "submit" }
-  | { type: "sent"; run: number; issueId: string }
+  | { type: "sent"; run: number; issueId: string; url?: string }
   | { type: "failed"; run: number; message: string; retry: boolean }
   /** Back from an error to the form, with what was in it. */
   | { type: "retry" }
@@ -121,7 +123,9 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
 
   switch (action.type) {
     case "open":
-      return step.name === "idle" ? to({ name: "choosing" }) : flow;
+      if (step.name === "idle") return to({ name: "choosing" });
+      if (step.name === "error" && step.retry) return to(form(flow));
+      return flow;
     case "mark":
       if (step.name === "composing") return to({ name: "marking", fromComposing: true });
       if (step.name === "requesting" && action.reEdit) return to({ name: "marking", reEdit: true });
@@ -141,13 +145,15 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
         ? to({ name: "requesting" })
         : flow;
     case "record":
-      return canStart(flow) ? to({ name: "recording", recording: action.recording }, "bug") : flow;
+      return canStart(flow)
+        ? { ...to({ name: "recording", recording: action.recording }, "bug"), sessionSource: "recording" }
+        : flow;
     case "stop":
       return step.name === "recording" && step.recording === action.recording ? to({ name: "stopping" }) : flow;
     case "stopped":
       return step.name === "stopping" ? to({ name: "composing" }) : flow;
     case "attachReplay":
-      return canStart(flow) ? to({ name: "attaching" }, "bug") : flow;
+      return canStart(flow) ? { ...to({ name: "attaching" }, "bug"), sessionSource: "replay" } : flow;
     case "attached":
       return step.name === "attaching" ? to({ name: "composing" }) : flow;
     case "submit":
@@ -158,7 +164,7 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
       // one go; its pin is what says it was sent.
       return flow.comment
         ? { ...to({ name: "commenting" }), commentsSent: (flow.commentsSent ?? 0) + 1 }
-        : to({ name: "done", issueId: action.issueId });
+        : to({ name: "done", issueId: action.issueId, ...(action.url ? { url: action.url } : {}) });
     case "failed":
       return step.name === "submitting" ||
         step.name === "recording" ||

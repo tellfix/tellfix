@@ -1,7 +1,8 @@
 // A stand-in for Linear, for running the Linear destination end to end without
 // a real workspace or OAuth app: the consent screen, the token endpoint, the
 // GraphQL the integration calls, a page listing the issues it filed with a way
-// to move each (which sends the signed webhook Linear would), and "Revoke".
+// to move each and to comment on each (which send the signed webhooks Linear
+// would), and "Revoke".
 //
 //   pnpm -F @tellfix/backend fake:linear     # http://localhost:8792
 //
@@ -65,6 +66,17 @@ const tokens = new Set<string>();
 const refreshTokens = new Set<string>();
 const issues: Issue[] = [];
 
+interface Comment {
+  id: string;
+  issueId: string;
+  body: string;
+  /** The app (through the API, with actor=app) or a person on this page. */
+  author: string;
+}
+const comments: Comment[] = [];
+/** Answers a comment as Linear does a connection without `comments:create`. */
+let refuseComments = false;
+
 function grant() {
   const access = `lin_oauth_${randomBytes(12).toString("hex")}`;
   const refresh = `lin_refresh_${randomBytes(12).toString("hex")}`;
@@ -74,7 +86,7 @@ function grant() {
     access_token: access,
     token_type: "Bearer",
     expires_in: 86399,
-    scope: "read issues:create",
+    scope: "read issues:create comments:create",
     refresh_token: refresh,
   };
 }
@@ -151,6 +163,30 @@ function graphql(query: string, vars: Record<string, unknown>): unknown {
       issue.stateId = String(vars.stateId);
       return { data: { issueUpdate: { success: true } } };
     }
+    case "CommentCreate": {
+      if (refuseComments) {
+        return {
+          data: null,
+          errors: [{ message: "Missing comments:create scope", extensions: { code: "FORBIDDEN" } }],
+        };
+      }
+      const input = vars.input as Record<string, string>;
+      const issue = issues.find((i) => i.id === input.issueId);
+      if (!issue) return { data: null, errors: [{ message: "Entity not found: Issue" }] };
+      const comment = { id: randomUUID(), issueId: issue.id, body: input.body ?? "", author: "Tellfix" };
+      comments.push(comment);
+      // Like Linear, the app's own comment comes back as a webhook too, marked
+      // with its bot actor. After the answer, as Linear sends it.
+      setTimeout(() => {
+        void webhook({
+          type: "Comment",
+          action: "create",
+          actor: { type: "application", name: "Tellfix" },
+          data: { id: comment.id, issueId: issue.id, body: comment.body, botActor: { name: "Tellfix" } },
+        });
+      }, 0);
+      return { data: { commentCreate: { success: true, comment: { id: comment.id } } } };
+    }
     default:
       return { data: null, errors: [{ message: `The fake doesn't answer ${op || "that query"}` }] };
   }
@@ -174,15 +210,23 @@ function issuesPage(res: ServerResponse, said = "") {
       const options = STATES.map(
         (s) => `<option value="${s.id}"${s.id === i.stateId ? " selected" : ""}>${esc(s.name)}</option>`,
       ).join("");
+      const thread = comments
+        .filter((c) => c.issueId === i.id)
+        .map((c) => `<li>${esc(c.author)}: <pre>${esc(c.body)}</pre></li>`)
+        .join("");
       return `<tr id="${esc(i.identifier)}"><td>${esc(i.identifier)}</td><td>${esc(i.title)}</td><td>
         <form method="post" action="/issues/move"><input type="hidden" name="id" value="${i.id}">
-        <select name="stateId">${options}</select> <button>Move</button></form></td></tr>`;
+        <select name="stateId">${options}</select> <button>Move</button></form></td><td>
+        <ul aria-label="Comments on ${esc(i.identifier)}">${thread}</ul>
+        <form method="post" action="/issues/comment"><input type="hidden" name="id" value="${i.id}">
+        <input name="body" aria-label="Comment on ${esc(i.identifier)}"> <button>Comment</button></form></td></tr>`;
     })
     .join("");
   page(
     res,
     `<!doctype html><title>Fake Linear</title><h1>Fake Linear: ${esc(ORG.name)}</h1>
     <p>${esc(said)}</p><table>${rows || "<tr><td>No issues yet.</td></tr>"}</table>
+    <form method="post" action="/comments/refuse"><button>${refuseComments ? "Allow" : "Refuse"} comments</button></form>
     <form method="post" action="/revoke"><button>Revoke Tellfix's access</button></form>`,
   );
 }
@@ -241,6 +285,24 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       updatedFrom: { stateId: from },
     });
     return issuesPage(res, `${issue.identifier} moved. ${said}`);
+  }
+  if (req.method === "POST" && url.pathname === "/issues/comment") {
+    const form = new URLSearchParams((await body(req)).toString());
+    const issue = issues.find((i) => i.id === form.get("id"));
+    if (!issue) return redirect(res, "/issues");
+    const comment = { id: randomUUID(), issueId: issue.id, body: form.get("body") ?? "", author: "Ada" };
+    comments.push(comment);
+    const said = await webhook({
+      type: "Comment",
+      action: "create",
+      actor: { type: "user", name: comment.author },
+      data: { id: comment.id, issueId: issue.id, body: comment.body, user: { name: comment.author } },
+    });
+    return issuesPage(res, `Commented on ${issue.identifier}. ${said}`);
+  }
+  if (req.method === "POST" && url.pathname === "/comments/refuse") {
+    refuseComments = !refuseComments;
+    return issuesPage(res, `Comments from Tellfix are ${refuseComments ? "refused" : "allowed"}.`);
   }
   if (req.method === "POST" && url.pathname === "/revoke") {
     tokens.clear();

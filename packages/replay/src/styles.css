@@ -13,7 +13,7 @@
   --bb-replay-accent: #fff;
   --bb-replay-accent-hover: #d4d4d4;
   --bb-replay-accent-fg: #000;
-  --bb-replay-error-bg: rgba(239, 68, 68, 0.1);
+  --bb-replay-error-bg: #211010;
   --bb-replay-error-fg: #f87171;
   --bb-replay-radius: 12px;
 }
@@ -32,6 +32,25 @@
   outline-offset: -2px;
 }
 
+.bb-replay::backdrop {
+  background: var(--bb-replay-frame-bg);
+}
+
+.bb-replay:fullscreen,
+.bb-replay--expanded {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.bb-replay--expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+}
+
 /* Kept mounted under an error, so the next recording has a frame to load into. */
 .bb-replay[hidden] {
   display: none;
@@ -46,6 +65,13 @@
   max-height: 560px;
   overflow: hidden;
   background: var(--bb-replay-frame-bg);
+}
+
+.bb-replay:fullscreen .bb-replay__frame,
+.bb-replay--expanded .bb-replay__frame {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
 }
 
 .bb-replay__stage {
@@ -87,6 +113,7 @@
 .bb-replay__bar {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 12px;
   padding: 8px 12px;
 }
@@ -113,6 +140,15 @@
   }
 }
 
+.bb-replay__btn[aria-pressed="true"] {
+  color: var(--bb-replay-fg);
+}
+
+.bb-replay__btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bb-replay-fg) 16%, transparent);
+  color: var(--bb-replay-fg);
+}
+
 /* Still loading: nothing to play or seek yet. */
 .bb-replay__btn:disabled,
 .bb-replay__text-btn:disabled,
@@ -132,6 +168,12 @@
     background: var(--bb-replay-accent-hover);
     color: var(--bb-replay-accent-fg);
   }
+}
+
+.bb-replay__btn--primary:active:not(:disabled) {
+  background: var(--bb-replay-accent-hover);
+  color: var(--bb-replay-accent-fg);
+  opacity: 0.8;
 }
 
 .bb-replay__text-btn {
@@ -171,6 +213,11 @@
   .bb-replay__text-btn:hover {
     color: var(--bb-replay-fg);
   }
+}
+
+.bb-replay__text-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bb-replay-fg) 16%, transparent);
+  color: var(--bb-replay-fg);
 }
 
 .bb-replay__scrubber {
@@ -228,6 +275,10 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+
+.bb-replay__marker:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bb-replay-fg) 18%, transparent);
 }
 
 /* Too narrow for the timeline beside every control (a phone): the timeline
@@ -301,6 +352,12 @@
   }
 }
 
+.bb-replay__retry:active:not(:disabled) {
+  background: var(--bb-replay-frame-bg);
+  color: var(--bb-replay-fg);
+  opacity: 0.8;
+}
+
 .bb-replay__text-btn:focus-visible,
 .bb-replay__marker:focus-visible {
   outline: 2px solid var(--bb-replay-accent);
@@ -318,6 +375,48 @@
 .bb-replay__range:focus-visible {
   outline: 2px solid var(--bb-replay-accent);
   outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .bb-replay__bar {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .bb-replay__bar--markers {
+    padding-top: 8px;
+  }
+
+  .bb-replay__btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .bb-replay__text-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px;
+  }
+
+  .bb-replay__range {
+    min-height: 44px;
+  }
+
+  .bb-replay__markers {
+    position: relative;
+    inset: auto;
+    height: 44px;
+  }
+
+  .bb-replay__marker {
+    height: 44px;
+  }
+
+  .bb-replay__retry {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px 16px;
+  }
 }
 
 @media (forced-colors: active) {

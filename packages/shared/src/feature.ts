@@ -1,4 +1,5 @@
-import type { Issue } from "./issue.ts";
+import type { Importance } from "./feedback.ts";
+import type { Identity, ReportField } from "./metadata.ts";
 
 /**
  * Where a feature stands, as the customer tells their users. A public board
@@ -35,9 +36,31 @@ export interface Feature {
   updatedAt: string; // ISO 8601
 }
 
+/** Minimal reporter metadata projected for feature request rows. */
+export interface FeatureRequestMetadata {
+  identity?: Identity;
+  fields?: ReportField[];
+}
+
+/** Lean projection of a feature-request issue attached to a Feature,
+ *  returned by `GET /api/features/:id`. Omits embeddings, region,
+ *  diagnostic logs, and media attachment URLs. */
+export interface FeatureRequest {
+  id: string;
+  createdAt: string; // ISO 8601
+  importance?: Importance;
+  text?: string;
+  audioTranscript?: string;
+  videoTranscript?: string;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
+}
+
 /** A feature with its requests, newest first. */
 export interface FeatureDetail extends Feature {
-  requests: Issue[];
+  requests: FeatureRequest[];
+  /** Opaque cursor for the next page of older requests, present when more follow. */
+  nextCursor?: string;
 }
 
 /**
@@ -58,6 +81,8 @@ export interface PublicFeature {
   demandCount: number;
   /** Whether the requesting visitor currently has an active vote on this item. */
   voted: boolean;
+  /** Number of public comments on this feature. */
+  commentCount: number;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
@@ -67,6 +92,10 @@ export interface PublicPortal {
   projectName: string;
   slug: string;
   showDeclined: boolean;
+  /** Whether visitors may submit new ideas into the private triage queue. */
+  allowSubmissions: boolean;
+  /** Whether visitors may read and post public comments on portal features. */
+  allowComments: boolean;
   /** Whether a voter who leaves an email will get one when the feature ships. */
   notifies: boolean;
   /** The Team's plan has white-label branding: the page names the project, not Tellfix. */
@@ -81,4 +110,22 @@ export interface PublicVoteResult {
   voteCount: number;
   requestCount: number;
   demandCount: number;
+}
+
+/** A public comment on a roadmap feature. Never exposes guest emails, team
+ *  emails, user ids, or internal issue ids. */
+export interface PublicFeatureComment {
+  id: string;
+  parentCommentId?: string;
+  body: string;
+  authorName: string;
+  authorKind: "team" | "guest";
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Response returned by `POST /api/portal/:slug/submissions`. Never leaks
+ *  internal issue ids. */
+export interface PublicSubmissionResult {
+  submitted: true;
 }

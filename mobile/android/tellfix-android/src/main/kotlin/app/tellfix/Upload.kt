@@ -51,6 +51,8 @@ internal class Busy(val status: Int) : IOException("HTTP $status")
 
 /** [limit] ends a stalled upload, which the read timeout does not cover. */
 internal fun send(endpoint: String, file: File, limit: Long = 300000): String {
+    // A malformed URI throws IllegalArgumentException, which the outbox does not catch.
+    @Suppress("DEPRECATION")
     val connection = URL(endpoint).openConnection() as HttpURLConnection
     val id = file.nameWithoutExtension
     val deadline = Timer(true)

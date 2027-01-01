@@ -22,6 +22,7 @@ const baseStatus: Status = {
   ],
   projectsLoaded: true,
   projectsError: null,
+  commandError: null,
   projectId: "p1",
   page: { ok: true, origin: "https://acme.test" },
   hasPageWidget: true,
@@ -549,6 +550,85 @@ describe("popup controller", () => {
     controller.dispose();
   });
 
+  it("updates only the clicked capture button label and footer status while open is pending, and restores on failure", async () => {
+    const root = document.body.appendChild(document.createElement("main"));
+    let openDeferred = deferred<{ opened: "extension" }>();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false };
+      if (message.type === "open") return openDeferred.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 4,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      closeDelayMs: 0,
+    });
+
+    try {
+      await controller.refresh();
+      const screenshotBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Screenshot")!;
+      const recordBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Record")!;
+      const reportBtn = [...root.querySelectorAll("button")].find(
+        (b) => b.textContent === "Report a bug on this page",
+      )!;
+
+      // Screenshot pending
+      screenshotBtn.focus();
+      screenshotBtn.click();
+      recordBtn.click(); // ignored while busy
+      expect(send.mock.calls.filter(([m]) => m.type === "open")).toHaveLength(1);
+      expect(screenshotBtn.textContent).toBe("Starting...");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Starting screenshot...");
+
+      // Error restores default labels and re-enables controls
+      openDeferred.reject(new Error("Could not inject widget"));
+      await vi.waitFor(() => {
+        expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not inject widget");
+        expect(screenshotBtn.disabled).toBe(false);
+      });
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+
+      // Record pending
+      openDeferred = deferred<{ opened: "extension" }>();
+      recordBtn.click();
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Starting...");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Starting recording...");
+      openDeferred.resolve({ opened: "extension" });
+      await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Recording started"));
+
+      // Report pending
+      openDeferred = deferred<{ opened: "extension" }>();
+      reportBtn.click();
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Opening...");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Opening...");
+      openDeferred.resolve({ opened: "extension" });
+      await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Widget opened"));
+    } finally {
+      controller.dispose();
+      root.remove();
+    }
+  });
+
   it("requests origin permission before enabling auto-capture and handles denial", async () => {
     const root = document.createElement("main");
     let autoCapture = false;
@@ -682,6 +762,87 @@ describe("popup controller", () => {
       expect(openTab).toHaveBeenCalledWith("https://app.tellfix.test/cli?code=BCDF-GHJK");
       expect(root.querySelector(".status-note")?.textContent).toBe("Approval tab opened");
     });
+    controller.dispose();
+  });
+
+  it("latches commandError across pending-login polls until dismissed", async () => {
+    const root = document.createElement("main");
+    const waiting: Status = {
+      ...baseStatus,
+      account: null,
+      projects: [],
+      projectsLoaded: false,
+      hasPageWidget: false,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
+    };
+    let statusCalls = 0;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") {
+        statusCalls += 1;
+        // Background consumes commandError on the first read and returns null on polls.
+        return { ...waiting, commandError: statusCalls === 1 ? "You're signed out of Tellfix." : null };
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      pollIntervalMs: 25,
+    });
+
+    await controller.refresh();
+    expect(root.querySelector(".command-error-message")?.textContent).toBe("You're signed out of Tellfix.");
+
+    await vi.waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(3));
+    expect(root.querySelector(".command-error-message")?.textContent).toBe("You're signed out of Tellfix.");
+
+    const dismissBtn = root.querySelector<HTMLButtonElement>(".command-error-dismiss")!;
+    dismissBtn.click();
+    expect(root.querySelector(".command-error")).toBeNull();
+    controller.dispose();
+  });
+
+  it("clears latched commandError when starting a new action or changing destination", async () => {
+    const root = document.createElement("main");
+    let first = true;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") {
+        const commandError = first ? "A report is already in progress on this page." : null;
+        first = false;
+        return { ...baseStatus, commandError };
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    expect(root.querySelector(".command-error-message")?.textContent).toBe(
+      "A report is already in progress on this page.",
+    );
+
+    // Changing destination clears the banner immediately.
+    const mine = root.querySelector<HTMLInputElement>('input[value="extension"]')!;
+    mine.checked = true;
+    mine.dispatchEvent(new Event("change"));
+    expect(root.querySelector(".command-error")).toBeNull();
+
+    // Starting a new run() action also clears a latched commandError.
+    first = true;
+    await controller.refresh();
+    expect(root.querySelector(".command-error")).not.toBeNull();
+    const refreshBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Refresh projects")!;
+    refreshBtn.click();
+    expect(root.querySelector(".command-error")).toBeNull();
+    await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Projects updated"));
     controller.dispose();
   });
 });

@@ -117,8 +117,8 @@ A Team installs your GitHub App (Settings → Destinations → Connect GitHub),
 and each project then opens an issue for every new report in the repository
 it picks. The app needs the **Issues (Read & write)** repository permission,
 and its webhook (`<publicUrl>/webhooks/github`, signed with
-`GITHUB_WEBHOOK_SECRET`) needs the **Issues** event as well as the
-installation events.
+`GITHUB_WEBHOOK_SECRET`) needs the **Issues** and **Issue comment** events as
+well as the installation events.
 
 Status syncs both ways while a project's GitHub destination has "Close and
 reopen issues on both sides" on (the default). Resolving or closing a report
@@ -128,6 +128,13 @@ won't fix or duplicate when GitHub was told not planned or duplicate; reopening
 it reopens the report. Changes within one side, such as resolved to closed,
 stay where they are. An app without the Issues event still files issues; only
 GitHub's side of the sync is missing.
+
+Comment sync is opt-in per destination ("Sync comments both ways", off by
+default). When enabled, new comments from GitHub appear on the linked report
+(requires the **Issue comment** webhook event; without it, inbound comment sync
+does nothing) and public comments posted in Tellfix sync to the linked GitHub
+issue (internal comments stay in Tellfix). Edits and deletions do not sync
+between Tellfix and GitHub.
 
 ## Azure DevOps
 
@@ -836,10 +843,12 @@ The app is one you create, once:
 
 1. At <https://api.slack.com/apps> choose **Create New App → From a
    manifest**, pick any workspace of yours to own it, and paste
-   [`slack-app-manifest.yaml`](slack-app-manifest.yaml) with both URLs changed
-   to your `PUBLIC_API_URL`: the redirect URL is
-   `<PUBLIC_API_URL>/api/integrations/slack/callback` and the events URL is
-   `<PUBLIC_API_URL>/webhooks/slack`. Slack only redirects to HTTPS.
+   [`slack-app-manifest.yaml`](slack-app-manifest.yaml) with all three URLs
+   changed to your `PUBLIC_API_URL`: the redirect URL is
+   `<PUBLIC_API_URL>/api/integrations/slack/callback`, the events URL is
+   `<PUBLIC_API_URL>/webhooks/slack` and the interactivity URL is
+   `<PUBLIC_API_URL>/webhooks/slack/interactions`. Slack only redirects to
+   HTTPS.
 2. From **Basic Information → App Credentials**, set `SLACK_CLIENT_ID`,
    `SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET` on the backend, and deploy
    or restart it.
@@ -861,6 +870,21 @@ public channel without being invited to it), and `channels:read` and
 `groups:read` (list channels to pick from). It can't read messages. A private
 channel shows up in the picker once the app is invited to it
 (`/invite @Tellfix`).
+
+A project can add **triage controls** to its Slack messages (off until you tick
+them): menus that set a report's status and priority from Slack. They need
+**Interactivity & Shortcuts** on in the Slack app, with
+`<PUBLIC_API_URL>/webhooks/slack/interactions` as its Request URL. An app made
+from an older manifest has it off, and Slack shows an error on the menus until
+it is turned on; no one has to connect Slack again. Anyone in the channel who
+belongs to the connected workspace can use them, with or without a Tellfix
+account. People from another workspace, in a channel shared through Slack
+Connect or across an Enterprise Grid, can't.
+
+A triage change in Tellfix or from those menus updates the message in Slack
+and, with **thread updates** on (the default), is noted in its thread. Public
+replies to the reporter are posted there too; internal comments stay in
+Tellfix. A change that comes from a tracker's sync doesn't update the message.
 
 When someone removes the app from their workspace, Slack tells
 `/webhooks/slack` and the connection and its destinations are removed.
@@ -1274,6 +1298,36 @@ Afterward, status and kind counts use the project counters. Search checks
 indexed candidates against the full text. Short or common search terms and
 other filters can still require multiple reads across the project. Each page
 runs in its own transaction, so ongoing edits can be visible between pages.
+
+**Ticket usage on existing Convex projects.** Billing usage is now summed from
+a daily count per project. New projects keep those counts from creation.
+Upgrade the API and Convex functions together, because the usage query's
+result changed. Usage stays exact for existing projects, but is counted from
+their reports, a bounded page at a time, until you run this from `backend/`
+for each one:
+
+```sh
+npx convex run --prod migrations:usageBuckets '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call counts up to 64 reports
+and saves its progress. It is safe to interrupt, to run again, and to keep
+accepting and deleting reports meanwhile.
+
+**Feature vote counts on existing Convex deployments.** Each feature now
+stores its number of votes. Features from before the upgrade keep working:
+their votes are counted on every read until someone next votes on them. To
+store the count for all of them at once, run this from `backend/` after
+`npx convex deploy`:
+
+```sh
+npx convex run --prod migrations:featureVoteCounts '{"secret":"<TELLFIX_SERVER_SECRET>"}'
+```
+
+If the result says `done: false`, run it again with the `cursor` it returned
+added to the arguments, until it says `done: true`. If a call reads too much
+data (features with many thousands of votes), add a smaller `batchSize`, such
+as `1`. It is safe to interrupt and to run again.
 
 Run it locally first: `func start` in `backend/` after a build, with the same
 settings in a git-ignored `backend/local.settings.json`, against a local Convex

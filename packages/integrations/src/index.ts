@@ -6,6 +6,7 @@ export {
   type TokenSource,
 } from "./destination.ts";
 export {
+  escapeSlack,
   renderTicket,
   renderTicketAdaptiveCard,
   renderTicketAdf,
@@ -20,6 +21,12 @@ export {
   kindLabel,
   importanceLabel,
   renderTicketHtml,
+  SLACK_ACTION_OPEN_DASHBOARD,
+  SLACK_ACTION_SET_PRIORITY,
+  SLACK_ACTION_SET_STATUS,
+  slackPriorityLabel,
+  slackStatusLabel,
+  slackStatusPatch,
   teamsMessage,
   type AdaptiveCard,
   type AdfDoc,
@@ -31,8 +38,12 @@ export {
   type RenderedHtmlTicket,
   type RenderedSlackTicket,
   type RenderedTicket,
+  type SlackActionElement,
   type SlackBlock,
   type SlackMrkdwn,
+  type SlackPlainText,
+  type SlackRenderOptions,
+  type SlackSelectOption,
   type Ticket,
   type TicketFile,
   type TicketFiles,
@@ -45,6 +56,7 @@ export {
 } from "./ticket.ts";
 
 export {
+  createGithubIssueComment,
   getGithubIssueState,
   githubIssues,
   parseGithubIssueUrl,
@@ -101,7 +113,16 @@ export {
   type EntraTokens,
 } from "./azure-devops/entra.ts";
 
-export { slackMessages, type SlackMessagesOptions } from "./slack/messages.ts";
+export {
+  parseSlackExternalId,
+  postSlackThreadReply,
+  slackMessages,
+  updateSlackMessage,
+  type SlackMessagesOptions,
+  type SlackMessageUpdateOptions,
+  type SlackThreadReplyOptions,
+  type SlackWriteResult,
+} from "./slack/messages.ts";
 export {
   slackApp,
   SLACK_BOT_SCOPES,
@@ -114,6 +135,7 @@ export { verifySlackSignature } from "./slack/webhook.ts";
 export { SlackApiError } from "./slack/client.ts";
 
 export {
+  createLinearIssueComment,
   firstStateOf,
   getLinearIssue,
   linearIssues,
@@ -177,6 +199,8 @@ export {
 export { GitlabApiError, GITLAB_URL } from "./gitlab/client.ts";
 
 export {
+  createJiraIssueComment,
+  extractJiraCommentText,
   jiraIssues,
   getJiraIssueState,
   transitionJiraIssue,

@@ -1,29 +1,61 @@
-import { useCallback, useRef, useState } from "react";
-import { ExternalLink, RotateCw } from "lucide-react";
-import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useInRouterContext } from "react-router";
+import { CircleAlert, ExternalLink, MessageSquare, RotateCw } from "lucide-react";
+import type { Delivery, IntegrationProvider, IssueComment, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentDestinations } from "../lib/integrations";
+import {
+  deliveryLabel,
+  isDeliveryInFlight,
+  PROVIDER_NAME,
+  syncsComments,
+  unsentDestinations,
+} from "../lib/integrations";
 import { useLoaded } from "../lib/use-loaded";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 
 const TONE = { ok: "text-default", error: "text-error", muted: "text-muted" } as const;
 const EMPTY_DESTINATIONS: ProjectDestination[] = [];
+const EMPTY_COMMENTS: readonly IssueComment[] = [];
+
+function SettingsLink({ to, className, children }: { to: string; className: string; children: React.ReactNode }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  );
+}
 
 export function IssueDeliveries({
   issueId,
   projectId,
   deliveries,
+  comments = EMPTY_COMMENTS,
+  refreshKey = 0,
   onChange,
+  onDestinationsChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
+  comments?: readonly IssueComment[];
+  refreshKey?: number;
   onChange: (next: Delivery[]) => void;
+  onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
+  const { announce } = useLiveAnnouncer();
   const loadDestinations = useCallback(() => api.listDestinations(projectId), [projectId]);
   const {
     data: loadedDestinations,
@@ -31,6 +63,12 @@ export function IssueDeliveries({
     error: loadError,
     reload: reloadDestinations,
   } = useLoaded(loadDestinations);
+  const initialRefresh = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === initialRefresh.current) return;
+    initialRefresh.current = refreshKey;
+    reloadDestinations();
+  }, [refreshKey, reloadDestinations]);
   const destinations = loadedDestinations ?? EMPTY_DESTINATIONS;
   const rowRef = useRef<HTMLDivElement>(null);
   // Said only once Retry is pressed: most projects send nowhere, and a line
@@ -49,6 +87,9 @@ export function IssueDeliveries({
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    onDestinationsChange?.(loadedDestinations ?? EMPTY_DESTINATIONS);
+  }, [loadedDestinations, onDestinationsChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);
@@ -56,7 +97,21 @@ export function IssueDeliveries({
     setError(null);
     setNotice(null);
     try {
-      onChange(await api.sendIssue(issueId, provider, destinationId));
+      const next = await api.sendIssue(issueId, provider, destinationId);
+      onChange(next);
+      const target = provider ? PROVIDER_NAME[provider] : null;
+      const delivered = destinationId
+        ? next.find((d) => d.destinationId === destinationId)
+        : provider
+          ? next.find((d) => d.provider === provider)
+          : undefined;
+      if (delivered?.status === "failed") {
+        announce(target ? `Delivery to ${target} failed` : "Delivery failed", "polite");
+      } else if (delivered?.status === "pending") {
+        announce(target ? `Sending to ${target}` : "Delivery started", "polite");
+      } else {
+        announce(target ? `Sent to ${target}` : "Delivery sent", "polite");
+      }
     } catch (e) {
       if (isAuthRedirect(e)) return;
       if (isDeliveryInFlight(e)) {
@@ -83,6 +138,14 @@ export function IssueDeliveries({
     <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs focus-ring">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
+        const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
+        const commentSyncEnabled =
+          d.status === "sent" && dest !== undefined && "syncComments" in dest.config && syncsComments(dest.config);
+        const commentSyncNeedsReauth = commentSyncEnabled && dest.connectionStatus === "needs_reauth";
+        const commentSyncFailed =
+          commentSyncEnabled &&
+          comments.some((c) => c.outboundSyncs?.some((s) => s.destinationId === dest.id && s.status === "failed"));
+        const commentsSynced = commentSyncEnabled && !commentSyncNeedsReauth && !commentSyncFailed;
         return (
           <span key={d.id} className={`flex min-w-0 items-center gap-1.5 ${TONE[label.tone]}`}>
             <ProviderMark provider={d.provider} className="size-3.5 shrink-0" />
@@ -98,6 +161,38 @@ export function IssueDeliveries({
             ) : (
               <span className="truncate" title={label.text}>
                 {label.text}
+              </span>
+            )}
+            {commentSyncNeedsReauth && (
+              <span
+                className="inline-flex items-center gap-1 text-error"
+                title={`${PROVIDER_NAME[d.provider]} needs reconnection to sync comments`}
+              >
+                <CircleAlert className="size-3 shrink-0" aria-hidden />
+                <SettingsLink
+                  to={`/projects/${projectId}/settings?tab=destinations`}
+                  className="underline underline-offset-4 focus-ring"
+                >
+                  Reconnect {PROVIDER_NAME[d.provider]} for comment sync
+                </SettingsLink>
+              </span>
+            )}
+            {!commentSyncNeedsReauth && commentSyncFailed && (
+              <span
+                className="inline-flex items-center gap-1 text-error"
+                title={`One or more public replies failed to sync to ${PROVIDER_NAME[d.provider]}`}
+              >
+                <CircleAlert className="size-3 shrink-0" aria-hidden />
+                <span>Comment sync failed</span>
+              </span>
+            )}
+            {commentsSynced && (
+              <span
+                className="inline-flex items-center gap-1 text-muted"
+                title={`Comments synced with ${PROVIDER_NAME[d.provider]}`}
+              >
+                <MessageSquare className="size-3 shrink-0" aria-hidden />
+                <span>Comments synced</span>
               </span>
             )}
             {/* One whose destination was removed has nowhere to go again. */}
@@ -133,9 +228,17 @@ export function IssueDeliveries({
           </Button>
         );
       })}
-      {retrying && <span className="text-muted">Loading destinations...</span>}
+      {retrying && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          Loading destinations...
+        </StatusBanner>
+      )}
       {error && <StatusBanner as="span">{error}</StatusBanner>}
-      {notice && <span className="text-muted">{notice}</span>}
+      {notice && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          {notice}
+        </StatusBanner>
+      )}
       {loadError && (
         <InlineRetryError
           message={`Could not load destinations: ${loadError}`}

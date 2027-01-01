@@ -14,15 +14,20 @@ import {
   searchTermsForIssue,
 } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { adjustUsageBucket, isCountedByUsageIndex } from "./lib/usageBuckets.ts";
 import {
   type IssueDoc,
   issueCloseReason,
   issueContentFilter,
+  issueEventKind,
   issueFields,
   issueKind,
   issuePriority,
   issueStatus,
   nullable,
+  triageRuleActions,
+  triageRuleCondition,
+  triageRuleDelivery,
 } from "./validators.ts";
 
 // Store.issues. See src/store/types.ts for the contract.
@@ -82,7 +87,7 @@ async function* indexed(ctx: QueryCtx, candidates: Doc<"issueSearch">[], after?:
   for (const hit of candidates) {
     if (after && (hit.createdAt > after.createdAt || (hit.createdAt === after.createdAt && hit.id >= after.id)))
       continue;
-    const row = await ctx.db.get(hit.issue);
+    const row = await ctx.db.get("issues", hit.issue);
     if (row && row.projectId === hit.projectId) yield row;
   }
 }
@@ -277,6 +282,30 @@ export const relatedCounts = serverQuery({
   },
 });
 
+export const featureRecipientPage = serverQuery({
+  args: {
+    projectId: v.string(),
+    featureId: v.string(),
+    after: nullable(position),
+  },
+  handler: async (ctx, { projectId, featureId, after }) => {
+    const rows: { id: string; email: string }[] = [];
+    let bytes = 0;
+    let read = 0;
+    for await (const row of ordered(ctx, { projectId, featureId }, after ?? undefined)) {
+      const email = row.metadata.identity?.email;
+      if (typeof email === "string") {
+        rows.push({ id: row.id, email });
+      }
+      bytes += getDocumentSize(row);
+      if (++read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return { rows, after: { createdAt: row.createdAt, id: row.id } };
+      }
+    }
+    return { rows, after: null };
+  },
+});
+
 export const get = serverQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
@@ -313,6 +342,35 @@ export const findImported = serverQuery({
       )
       .first();
     return row && strip(row);
+  },
+});
+
+export const findImportedMany = serverQuery({
+  args: {
+    projectId: v.string(),
+    refs: v.array(v.object({ source: v.string(), importId: v.string() })),
+  },
+  handler: async (ctx, { projectId, refs }) => {
+    const seen = new Set<string>();
+    const unique: Array<{ source: string; importId: string }> = [];
+    for (const ref of refs) {
+      const key = JSON.stringify([ref.source, ref.importId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(ref);
+    }
+    const matches = await Promise.all(
+      unique.map(async ({ source, importId }) => {
+        const row = await ctx.db
+          .query("issues")
+          .withIndex("by_project_import", (q) =>
+            q.eq("projectId", projectId).eq("importSource", source).eq("importId", importId),
+          )
+          .first();
+        return row ? { id: row.id, source, importId } : null;
+      }),
+    );
+    return matches.filter((match) => match !== null);
   },
 });
 
@@ -362,11 +420,15 @@ export const create = serverMutation({
     status: v.optional(issueStatus),
     priority: v.optional(issuePriority),
     closeReason: v.optional(nullable(issueCloseReason)),
+    assigneeId: v.optional(nullable(v.string())),
     importSource: v.optional(nullable(v.string())),
     importId: v.optional(nullable(v.string())),
     once: v.optional(idempotencyKey),
   },
-  handler: async (ctx, { createdAt, status, priority, closeReason, importSource, importId, once, ...input }) => {
+  handler: async (
+    ctx,
+    { createdAt, status, priority, closeReason, assigneeId, importSource, importId, once, ...input },
+  ) => {
     const project = await ctx.db
       .query("projects")
       .withIndex("with_id", (q) => q.eq("id", input.projectId))
@@ -388,7 +450,7 @@ export const create = serverMutation({
       const used = await keyUse(ctx, input.projectId, once);
       if (used.issueId) return used.issueId;
       const now = Date.now();
-      if (used.row) await ctx.db.patch(used.row._id, { issueId: input.id, createdAt: now });
+      if (used.row) await ctx.db.patch("ingestKeys", used.row._id, { issueId: input.id, createdAt: now });
       else
         await ctx.db.insert("ingestKeys", {
           projectId: input.projectId,
@@ -410,13 +472,16 @@ export const create = serverMutation({
       videoTranscript: null,
       featureId: null,
       duplicateOf: null,
-      assigneeId: null,
+      assigneeId: assigneeId ?? null,
       embedding: null,
     };
     const issue = await ctx.db.insert("issues", row);
     const { issueIndex } = project;
     if (issueIndex) await indexIssue(ctx.db, issueIndex, issue, row);
-    await ctx.db.patch(project._id, {
+    if (row.importSource == null && isCountedByUsageIndex(project.usageIndex, row.createdAt, row.id)) {
+      await adjustUsageBucket(ctx.db, row.projectId, row.createdAt, 1);
+    }
+    await ctx.db.patch("projects", project._id, {
       issueIndex,
       issueCount: project.issueCount + 1,
       ...(input.kind === "feature" && { featureRequestCount: (project.featureRequestCount ?? 0) + 1 }),
@@ -442,10 +507,11 @@ export const setTranscript = serverMutation({
       const entry = await searchEntry(ctx.db, row._id);
       if (entry) {
         const updated = kind === "audio" ? { ...row, audioTranscript: text } : { ...row, videoTranscript: text };
-        await ctx.db.patch(entry._id, { terms: searchTermsForIssue(updated) });
+        await ctx.db.patch("issueSearch", entry._id, { terms: searchTermsForIssue(updated) });
       }
     }
     await ctx.db.patch(
+      "issues",
       row._id,
       kind === "audio"
         ? { audioTranscriptStatus: status, ...(text !== undefined && { audioTranscript: text }) }
@@ -465,7 +531,7 @@ export const setCropKey = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return false;
-    await ctx.db.patch(row._id, { cropKey });
+    await ctx.db.patch("issues", row._id, { cropKey });
     return true;
   },
 });
@@ -485,7 +551,7 @@ export const resolutionEmailClaim = serverMutation({
     if (!release && rows.some((row) => !row || row.resolutionEmailSentAt != null)) return false;
     for (const row of rows) {
       if (row && (!release || row.resolutionEmailSentAt === at)) {
-        await ctx.db.patch(row._id, { resolutionEmailSentAt: release ? null : at });
+        await ctx.db.patch("issues", row._id, { resolutionEmailSentAt: release ? null : at });
       }
     }
     return true;
@@ -504,7 +570,11 @@ export const markEmailSent = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return;
-    await ctx.db.patch(row._id, kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at });
+    await ctx.db.patch(
+      "issues",
+      row._id,
+      kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at },
+    );
   },
 });
 
@@ -598,8 +668,10 @@ export const triage = serverMutation({
       projects.set(row.projectId, project);
     }
     await Promise.all([
-      ...Array.from(projects.values(), (project) => ctx.db.patch(project._id, { issueIndex: project.issueIndex })),
-      ...planned.map(({ row, patchValues }) => ctx.db.patch(row._id, patchValues)),
+      ...Array.from(projects.values(), (project) =>
+        ctx.db.patch("projects", project._id, { issueIndex: project.issueIndex }),
+      ),
+      ...planned.map(({ row, patchValues }) => ctx.db.patch("issues", row._id, patchValues)),
       ...planned.flatMap(({ row, events }) =>
         events.map((event) =>
           ctx.db.insert("issueEvents", {
@@ -624,7 +696,7 @@ export const setEmbedding = serverMutation({
       .query("issues")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (row) await ctx.db.patch(row._id, { embedding });
+    if (row) await ctx.db.patch("issues", row._id, { embedding });
   },
 });
 
@@ -637,6 +709,163 @@ export const listEvents = serverQuery({
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
     return rows.map(strip);
+  },
+});
+
+export const recordEvents = serverMutation({
+  args: {
+    issueId: v.string(),
+    actorId: nullable(v.string()),
+    events: v.array(
+      v.object({
+        kind: issueEventKind,
+        from: nullable(v.string()),
+        to: nullable(v.string()),
+        ruleName: v.optional(nullable(v.string())),
+      }),
+    ),
+  },
+  handler: async (ctx, { issueId, actorId, events }) => {
+    const now = Date.now();
+    for (const event of events) {
+      await ctx.db.insert("issueEvents", {
+        id: crypto.randomUUID(),
+        issueId,
+        actorId,
+        kind: event.kind,
+        from: event.from,
+        to: event.to,
+        ...(event.ruleName != null && { ruleName: event.ruleName }),
+        createdAt: now,
+      });
+    }
+  },
+});
+
+export const listTriageRules = serverQuery({
+  args: { projectId: v.string() },
+  handler: async (ctx, { projectId }) => {
+    const rows = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    rows.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return rows.map(strip);
+  },
+});
+
+export const getTriageRule = serverQuery({
+  args: { projectId: v.string(), ruleId: v.string() },
+  handler: async (ctx, { projectId, ruleId }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return null;
+    return strip(row);
+  },
+});
+
+export const createTriageRule = serverMutation({
+  args: {
+    projectId: v.string(),
+    name: v.string(),
+    enabled: v.boolean(),
+    conditions: v.array(triageRuleCondition),
+    actions: triageRuleActions,
+    delivery: triageRuleDelivery,
+    stopOnMatch: v.boolean(),
+  },
+  handler: async (ctx, input) => {
+    const existing = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", input.projectId))
+      .collect();
+    const maxPosition = existing.reduce((max, r) => Math.max(max, r.position), -1);
+    const now = Date.now();
+    const doc = {
+      id: crypto.randomUUID(),
+      projectId: input.projectId,
+      name: input.name,
+      enabled: input.enabled,
+      position: maxPosition + 1,
+      conditions: input.conditions,
+      actions: input.actions,
+      delivery: input.delivery,
+      stopOnMatch: input.stopOnMatch,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await ctx.db.insert("triageRules", doc);
+    return doc;
+  },
+});
+
+export const updateTriageRule = serverMutation({
+  args: {
+    projectId: v.string(),
+    ruleId: v.string(),
+    name: v.optional(v.string()),
+    enabled: v.optional(v.boolean()),
+    conditions: v.optional(v.array(triageRuleCondition)),
+    actions: v.optional(triageRuleActions),
+    delivery: v.optional(triageRuleDelivery),
+    stopOnMatch: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { projectId, ruleId, ...patch }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return null;
+    await ctx.db.patch("triageRules", row._id, {
+      ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+      ...(patch.conditions !== undefined && { conditions: patch.conditions }),
+      ...(patch.actions !== undefined && { actions: patch.actions }),
+      ...(patch.delivery !== undefined && { delivery: patch.delivery }),
+      ...(patch.stopOnMatch !== undefined && { stopOnMatch: patch.stopOnMatch }),
+      updatedAt: Date.now(),
+    });
+    const updated = await ctx.db.get("triageRules", row._id);
+    return updated && strip(updated);
+  },
+});
+
+export const deleteTriageRule = serverMutation({
+  args: { projectId: v.string(), ruleId: v.string() },
+  handler: async (ctx, { projectId, ruleId }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return false;
+    await ctx.db.delete("triageRules", row._id);
+    return true;
+  },
+});
+
+export const reorderTriageRules = serverMutation({
+  args: { projectId: v.string(), ruleIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, ruleIds }) => {
+    const existing = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    const byId = new Map(existing.map((r) => [r.id, r]));
+    const now = Date.now();
+    for (const [i, id] of ruleIds.entries()) {
+      const row = byId.get(id);
+      if (row) {
+        await ctx.db.patch("triageRules", row._id, { position: i, updatedAt: now });
+      }
+    }
+    const updated = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    updated.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return updated.map(strip);
   },
 });
 
@@ -657,7 +886,7 @@ export const setFeature = serverMutation({
       .query("issues")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (row) await ctx.db.patch(row._id, { featureId });
+    if (row) await ctx.db.patch("issues", row._id, { featureId });
   },
 });
 
@@ -684,7 +913,7 @@ export const setFeatureMany = serverMutation({
           .unique(),
       ),
     );
-    await Promise.all(rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })));
+    await Promise.all(rows.filter((row) => row !== null).map((row) => ctx.db.patch("issues", row._id, { featureId })));
   },
 });
 
@@ -745,22 +974,22 @@ export const removeMany = serverMutation({
         .query("deliveries")
         .withIndex("by_issue_destination", (q) => q.eq("issueId", id))
         .collect();
-      for (const delivery of deliveries) await ctx.db.delete(delivery._id);
+      for (const delivery of deliveries) await ctx.db.delete("deliveries", delivery._id);
       const events = await ctx.db
         .query("issueEvents")
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
-      for (const event of events) await ctx.db.delete(event._id);
+      for (const event of events) await ctx.db.delete("issueEvents", event._id);
       const shares = await ctx.db
         .query("issueShares")
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
-      for (const share of shares) await ctx.db.delete(share._id);
+      for (const share of shares) await ctx.db.delete("issueShares", share._id);
       const tags = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
-      for (const tag of tags) await ctx.db.delete(tag._id);
+      for (const tag of tags) await ctx.db.delete("issueTags", tag._id);
       const comments = await ctx.db
         .query("issueComments")
         .withIndex("by_issue", (q) => q.eq("issueId", id))
@@ -770,17 +999,27 @@ export const removeMany = serverMutation({
           .query("commentMentions")
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
-        for (const m of mentions) await ctx.db.delete(m._id);
-        await ctx.db.delete(comment._id);
+        for (const m of mentions) await ctx.db.delete("commentMentions", m._id);
+        const links = await ctx.db
+          .query("issueCommentLinks")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const l of links) await ctx.db.delete("issueCommentLinks", l._id);
+        const syncs = await ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const s of syncs) await ctx.db.delete("issueCommentSyncs", s._id);
+        await ctx.db.delete("issueComments", comment._id);
       }
       const ingestKeyRows = await ctx.db
         .query("ingestKeys")
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
-      for (const keyRow of ingestKeyRows) await ctx.db.delete(keyRow._id);
+      for (const keyRow of ingestKeyRows) await ctx.db.delete("ingestKeys", keyRow._id);
       await clearDuplicatesOf(ctx.db, id);
       const indexed = await deleteSearchEntry(ctx.db, issue._id);
-      await ctx.db.delete(issue._id);
+      await ctx.db.delete("issues", issue._id);
       removed++;
 
       const project = await ctx.db
@@ -790,7 +1029,10 @@ export const removeMany = serverMutation({
       if (project) {
         const { issueIndex } = project;
         if (indexed && issueIndex) changeCount(issueIndex, issue, -1);
-        await ctx.db.patch(project._id, {
+        if (issue.importSource == null && isCountedByUsageIndex(project.usageIndex, issue.createdAt, issue.id)) {
+          await adjustUsageBucket(ctx.db, issue.projectId, issue.createdAt, -1);
+        }
+        await ctx.db.patch("projects", project._id, {
           issueIndex,
           issueCount: Math.max(0, project.issueCount - 1),
           ...(issue.kind === "feature" && {
@@ -800,5 +1042,86 @@ export const removeMany = serverMutation({
       }
     }
     return removed;
+  },
+});
+
+/** Bounded page of lean analytics rows for a project's `[minCreatedAt, maxCreatedAt]`
+ *  window, scanned via `by_project_created` so large projects stay within Convex
+ *  document and byte limits. */
+export const analyticsPage = serverQuery({
+  args: {
+    projectId: v.string(),
+    minCreatedAt: v.number(),
+    maxCreatedAt: v.number(),
+    kind: v.optional(issueKind),
+    after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
+    includeTags: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { projectId, minCreatedAt, maxCreatedAt, kind, after, includeTags }) => {
+    const projectTags = includeTags
+      ? (
+          await ctx.db
+            .query("projectTags")
+            .withIndex("by_project", (q) => q.eq("projectId", projectId))
+            .collect()
+        ).map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+      : [];
+
+    const rows: Array<{
+      id: string;
+      createdAt: number;
+      status: "new" | "open" | "in_progress" | "resolved" | "closed";
+      priority: "urgent" | "high" | "medium" | "low" | "none";
+      kind: "bug" | "feature";
+      statusChangedAt: number | null;
+      assigneeId: string | null;
+      url: string;
+      platform: string | null;
+      source: string | null;
+      tagIds: string[];
+    }> = [];
+
+    let read = 0;
+    let bytes = 0;
+    // No id sorts at or after "\uffff", so the first page starts at the newest
+    // report made by `maxCreatedAt`.
+    for await (const row of ordered(
+      ctx,
+      { projectId, since: minCreatedAt },
+      after ?? { createdAt: maxCreatedAt, id: "\uffff" },
+    )) {
+      read++;
+      bytes += getDocumentSize(row);
+      const rowKind = row.kind ?? "bug";
+      if (kind === undefined || rowKind === kind) {
+        const tagLinks = await ctx.db
+          .query("issueTags")
+          .withIndex("by_issue", (q) => q.eq("issueId", row.id))
+          .collect();
+        for (const link of tagLinks) bytes += getDocumentSize(link);
+        rows.push({
+          id: row.id,
+          createdAt: row.createdAt,
+          status: row.status ?? "open",
+          priority: row.priority ?? "none",
+          kind: rowKind,
+          statusChangedAt: row.statusChangedAt ?? null,
+          assigneeId: row.assigneeId ?? null,
+          url: row.metadata.url,
+          platform: row.metadata.platform ?? null,
+          source: row.metadata.source ?? null,
+          tagIds: tagLinks.map((l) => l.tagId),
+        });
+      }
+      if (read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return {
+          rows,
+          projectTags,
+          next: { createdAt: row.createdAt, id: row.id },
+        };
+      }
+    }
+
+    return { rows, projectTags, next: null };
   },
 });

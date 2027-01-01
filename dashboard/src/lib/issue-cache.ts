@@ -1,7 +1,7 @@
 import type { Issue } from "@tellfix/shared";
 
 import { api } from "./api";
-import { forgetBootIssue } from "./boot-cache";
+import { forgetBootIssue, forgetIssueLists } from "./boot-cache";
 
 /**
  * Reports fetched ahead of time: the ones either side of the report on
@@ -53,4 +53,12 @@ export function cachedIssue(id: string, now = Date.now()): Issue | undefined {
 export function forgetIssue(id: string): void {
   entries.delete(id);
   forgetBootIssue(id);
+}
+
+/** Drops what is cached of two reports a merge (or its undo) changed, and of
+ *  the lists they are on, so the next screen to show them reads them again. */
+export function forgetMerge(id: string, targetId: string): void {
+  forgetIssue(id);
+  forgetIssue(targetId);
+  forgetIssueLists();
 }

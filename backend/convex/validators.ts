@@ -7,6 +7,31 @@ import { v, type Infer, type Validator } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+export const widgetTargetingDevice = v.union(v.literal("desktop"), v.literal("tablet"), v.literal("mobile"));
+
+export const widgetTargetingSegmentOperator = v.union(
+  v.literal("equals"),
+  v.literal("not_equals"),
+  v.literal("contains"),
+);
+
+export const widgetTargeting = v.object({
+  includePaths: v.optional(v.array(v.string())),
+  excludePaths: v.optional(v.array(v.string())),
+  devices: v.optional(v.array(widgetTargetingDevice)),
+  segments: v.optional(
+    v.array(
+      v.object({
+        field: v.string(),
+        operator: widgetTargetingSegmentOperator,
+        value: v.string(),
+      }),
+    ),
+  ),
+});
+
+export const widgetLauncherStyle = v.union(v.literal("circle"), v.literal("pill"), v.literal("tab"));
+
 export const componentInfo = v.object({
   stack: v.array(v.string()),
   source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),
@@ -139,12 +164,71 @@ export const issueStatus = v.union(
   v.literal("closed"),
 );
 export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
+
+export const widgetFormField = v.object({
+  id: v.string(),
+  label: v.string(),
+  type: v.union(v.literal("select"), v.literal("text"), v.literal("textarea"), v.literal("checkbox")),
+  placeholder: v.optional(v.string()),
+  options: v.optional(v.array(v.string())),
+  required: v.boolean(),
+  appliesTo: v.union(v.literal("bug"), v.literal("feature"), v.literal("both")),
+});
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),
   v.literal("medium"),
   v.literal("high"),
   v.literal("urgent"),
+);
+export const triageRulePriority = v.union(
+  v.literal("low"),
+  v.literal("medium"),
+  v.literal("high"),
+  v.literal("urgent"),
+);
+export const reportPlatform = v.union(v.literal("web"), v.literal("ios"), v.literal("android"));
+export const triageRuleCondition = v.union(
+  v.object({
+    field: v.literal("kind"),
+    operator: v.union(v.literal("is"), v.literal("is_not")),
+    value: v.union(v.literal("bug"), v.literal("feature")),
+  }),
+  v.object({
+    field: v.literal("url"),
+    operator: v.union(v.literal("contains"), v.literal("starts_with"), v.literal("equals")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("platform"),
+    operator: v.union(v.literal("is"), v.literal("is_not")),
+    value: reportPlatform,
+  }),
+  v.object({
+    field: v.literal("custom_field"),
+    label: v.string(),
+    operator: v.union(v.literal("equals"), v.literal("contains")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("reporter_email"),
+    operator: v.union(v.literal("domain_is"), v.literal("contains")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("console_errors"),
+    operator: v.union(v.literal("present"), v.literal("absent")),
+  }),
+);
+export const triageRuleActions = v.object({
+  assigneeId: v.optional(nullable(v.string())),
+  priority: v.optional(nullable(triageRulePriority)),
+  tagIds: v.optional(v.array(v.string())),
+});
+export const triageRuleDelivery = v.union(
+  v.object({ mode: v.literal("default") }),
+  v.object({ mode: v.literal("suppress") }),
+  v.object({ mode: v.literal("only"), destinationIds: v.array(v.string()) }),
 );
 export const issueCloseReason = v.union(
   v.literal("wont_fix"),
@@ -192,9 +276,9 @@ export const provider = v.union(
   v.literal("clickup"),
   v.literal("trello"),
   v.literal("asana"),
+  v.literal("notion"),
   v.literal("zendesk"),
   v.literal("intercom"),
-  v.literal("notion"),
   v.literal("monday"),
   v.literal("basecamp"),
   v.literal("wrike"),
@@ -210,6 +294,7 @@ export const githubConfig = v.object({
   labels: v.array(v.string()),
   featureLabels: v.optional(v.array(v.string())),
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 const named = v.object({ id: v.string(), name: v.string() });
 const azureDevopsStateCategory = v.union(
@@ -275,8 +360,14 @@ export const jiraConfig = v.object({
   bug: jiraIssue,
   feature: jiraIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
-export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
+export const slackConfig = v.object({
+  channel: named,
+  featureChannel: v.optional(named),
+  interactiveActions: v.optional(v.boolean()),
+  threadUpdates: v.optional(v.boolean()),
+});
 const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
 export const linearConfig = v.object({
   team: v.object({ id: v.string(), name: v.string(), key: v.string() }),
@@ -284,6 +375,7 @@ export const linearConfig = v.object({
   bug: linearIssue,
   feature: linearIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 export const gitlabConfig = v.object({
   project: v.object({ id: v.number(), pathWithNamespace: v.string() }),
@@ -459,6 +551,14 @@ export const crashSummary = v.object({
   stackLines: v.number(),
 });
 
+export const storedAttachment = v.object({
+  id: v.string(),
+  key: v.string(),
+  filename: v.string(),
+  mime: v.string(),
+  sizeBytes: v.number(),
+});
+
 export const issueFields = {
   id: v.string(),
   projectId: v.string(),
@@ -498,6 +598,8 @@ export const issueFields = {
   audioMime: nullable(v.string()),
   audioTranscript: nullable(v.string()),
   audioTranscriptStatus: nullable(transcriptStatus),
+  // Optional: issues stored before file attachments lack this field.
+  attachments: v.optional(nullable(v.array(storedAttachment))),
   region: nullable(region),
   metadata: capturedMetadata,
   // An imported issue's tool and its id there. Optional: issues stored
@@ -515,6 +617,13 @@ export const featureFields = {
   description: nullable(v.string()),
   status: featureStatus,
   isPublic: v.optional(v.boolean()),
+  // Kept up to date by features.toggleVote and features.merge so listing and
+  // counting votes never scans featureVotes. Absent on features from before
+  // migrations:featureVoteCounts.
+  voteCount: v.optional(v.number()),
+  // Kept up to date by features.createComment, deleteComment and merge, so the
+  // public portal never reads every comment to count them. Absent means none.
+  commentCount: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
@@ -524,3 +633,5 @@ export type IssueDoc = Infer<typeof issueDoc>;
 
 export const teamRole = v.union(v.literal("owner"), v.literal("admin"), v.literal("member"));
 export const inviteRole = v.union(v.literal("admin"), v.literal("member"));
+export const commentSyncStatus = v.union(v.literal("pending"), v.literal("synced"), v.literal("failed"));
+export const commentSyncErrorCode = v.literal("needs_reauth");

@@ -1,7 +1,8 @@
 import { useId, useState, type Ref } from "react";
 import { isValidEmail, MAX_NAME_LENGTH } from "../lib/email.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 
-export interface EmailFieldProps {
+interface EmailFieldProps {
   mode: "optional" | "required";
   value: string;
   onChange: (value: string) => void;
@@ -16,6 +17,7 @@ export interface EmailFieldProps {
 /** Compact email input shown inside widget composers when the project
  *  collects reporter email addresses from unauthenticated visitors. */
 export function EmailField({ mode, value, onChange, showError = false, errorId, ref }: EmailFieldProps) {
+  const m = useWidgetMessages();
   const id = useId();
   const generatedErrorId = useId();
   const resolvedErrorId = errorId ?? generatedErrorId;
@@ -25,13 +27,12 @@ export function EmailField({ mode, value, onChange, showError = false, errorId, 
   const invalid =
     (touched || showError) &&
     (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
-  const errorMessage =
-    mode === "required" && trimmed.length === 0 ? "Email is required" : "Enter a valid email address";
+  const errorMessage = mode === "required" && trimmed.length === 0 ? m.emailRequiredError : m.emailInvalidError;
 
   return (
     <div className="mt-3">
       <label htmlFor={id} className="mb-1 block text-xs text-muted">
-        {mode === "required" ? "Your email (required)" : "Your email (optional)"}
+        {mode === "required" ? m.emailRequiredLabel : m.emailOptionalLabel}
       </label>
       <input
         ref={ref}
@@ -46,8 +47,8 @@ export function EmailField({ mode, value, onChange, showError = false, errorId, 
         aria-describedby={invalid ? resolvedErrorId : undefined}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
-        placeholder="you@company.com"
-        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted ${
+        placeholder={m.emailPlaceholder}
+        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] focus-ring placeholder:text-muted ${
           invalid ? "border-error" : "border-interactive"
         }`}
       />
@@ -60,7 +61,7 @@ export function EmailField({ mode, value, onChange, showError = false, errorId, 
   );
 }
 
-export interface NameFieldProps {
+interface NameFieldProps {
   value: string;
   onChange: (value: string) => void;
 }
@@ -68,11 +69,12 @@ export interface NameFieldProps {
 /** Compact optional name input shown inside widget composers when the project
  *  collects guest names from unauthenticated visitors. */
 export function NameField({ value, onChange }: NameFieldProps) {
+  const m = useWidgetMessages();
   const id = useId();
   return (
     <div className="mt-3">
       <label htmlFor={id} className="mb-1 block text-xs text-muted">
-        Your name (optional)
+        {m.nameOptionalLabel}
       </label>
       <input
         id={id}
@@ -81,8 +83,8 @@ export function NameField({ value, onChange }: NameFieldProps) {
         value={value}
         maxLength={MAX_NAME_LENGTH}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Jane Doe"
-        className="w-full rounded-xl border border-interactive bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted"
+        placeholder={m.namePlaceholder}
+        className="w-full rounded-xl border border-interactive bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] focus-ring placeholder:text-muted"
       />
     </div>
   );

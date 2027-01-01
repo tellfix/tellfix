@@ -5,6 +5,7 @@ import type {
   DeviceGrant,
   DuplicateTarget,
   Feature,
+  FeatureRequest,
   IntegrationConnection,
   Issue,
   IssueEvent,
@@ -14,6 +15,7 @@ import type {
   ProjectDestination,
   ProjectTeam,
   PublicFeature,
+  PublicFeatureComment,
   ReviewLink,
   SharedIssue,
   Team,
@@ -21,6 +23,7 @@ import type {
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  TriageRule,
 } from "@tellfix/shared";
 
 import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
@@ -33,11 +36,13 @@ import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
   ConnectionRecord as ConnectionRow,
+  FeatureCommentRecord as FeatureCommentRow,
   DeliveryRecord as DeliveryRow,
   DestinationRecord as DestinationRow,
   DeviceGrantRecord as DeviceGrantRow,
   IssueEventRecord as IssueEventRow,
   FeatureRecord as FeatureRow,
+  FeatureRequestRecord as FeatureRequestRow,
   IssueRecord as IssueRow,
   IssueShareRecord as IssueShareRow,
   IssueSummaryRecord as IssueSummaryRow,
@@ -47,6 +52,7 @@ import type {
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
+  TriageRuleRecord as TriageRuleRow,
 } from "../store/types.ts";
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
@@ -57,7 +63,7 @@ export function reportLinks(deps: Deps, limited: boolean): FileLinks {
   return limited ? { presignGet: async (key) => `${deps.options.publicUrl}/api/files/${key}` } : deps.storage;
 }
 
-export interface ToIssuesOptions {
+interface ToIssuesOptions {
   /** The project's Sentry organization (or a per-row lookup for cross-project
    *  batches), for links to each report's Sentry ids. */
   sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
@@ -68,7 +74,7 @@ export interface ToIssuesOptions {
 }
 
 /** One-line label for a report, as the dashboard titles it. */
-export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+export function issueTitle(row: Parameters<typeof sharedIssueTitle>[0]): string {
   return sharedIssueTitle(row);
 }
 
@@ -88,6 +94,9 @@ function issueAttachmentKeys(row: IssueRow): string[] {
   if (row.eventsKey) keys.push(row.eventsKey);
   if (row.crash && row.crashKey) keys.push(row.crashKey);
   if (row.audioKey) keys.push(row.audioKey);
+  if (row.attachments) {
+    for (const att of row.attachments) keys.push(att.key);
+  }
   return keys;
 }
 
@@ -129,6 +138,13 @@ function buildIssue(
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
       }
     : undefined;
+  const attachments =
+    row.attachments && row.attachments.length > 0
+      ? row.attachments.flatMap((att) => {
+          const url = urls.get(att.key);
+          return url !== undefined ? [{ ...att, url }] : [];
+        })
+      : undefined;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -151,6 +167,7 @@ function buildIssue(
     events,
     crash,
     audio,
+    ...(attachments && attachments.length > 0 && { attachments }),
     region: row.region ?? undefined,
     metadata: row.metadata,
     ...(sentry && { sentry }),
@@ -300,8 +317,25 @@ export function toIssueEvent(
     from: row.from,
     to: row.to,
     ...(targetTitle && { targetTitle }),
+    ...(row.ruleName && { ruleName: row.ruleName }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toTriageRule(row: TriageRuleRow): TriageRule {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    enabled: row.enabled,
+    position: row.position,
+    conditions: row.conditions,
+    actions: row.actions,
+    delivery: row.delivery,
+    stopOnMatch: row.stopOnMatch,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -320,11 +354,26 @@ export function toFeature(row: FeatureRow, requestCount: number, voteCount = 0):
   };
 }
 
+/** Map a projected feature-request row → lean `FeatureRequest` without
+ *  presigning any storage URLs. */
+export function toFeatureRequest(row: FeatureRequestRow): FeatureRequest {
+  return {
+    id: row.id,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.importance !== null && { importance: row.importance }),
+    ...(row.text !== null && { text: row.text }),
+    ...(row.audioTranscript !== null && { audioTranscript: row.audioTranscript }),
+    ...(row.videoTranscript !== null && { videoTranscript: row.videoTranscript }),
+    hasAudio: row.hasAudio,
+    metadata: row.metadata,
+  };
+}
+
 /** Public portal projection: only customer-authored fields and aggregate counts,
  *  never `projectId`, attached requests, or reporter metadata. */
 export function toPublicFeature(
   row: FeatureRow,
-  counts: { requestCount: number; voteCount: number; voted: boolean },
+  counts: { requestCount: number; voteCount: number; commentCount: number; voted: boolean },
 ): PublicFeature {
   return {
     id: row.id,
@@ -335,6 +384,7 @@ export function toPublicFeature(
     voteCount: counts.voteCount,
     demandCount: counts.requestCount + counts.voteCount,
     voted: counts.voted,
+    commentCount: counts.commentCount,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -342,16 +392,24 @@ export function toPublicFeature(
 
 /** `team` is the project's Team as the caller sees it. Whether it has an AI
  *  key, never the key. */
-export function toProject(row: ProjectRow, team: ProjectTeam): Project {
+export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string | null): Project {
   return {
     id: row.id,
     name: row.name,
     key: row.key,
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps,
+    ...(row.widgetTargeting && { widgetTargeting: row.widgetTargeting }),
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
+    ...(row.widgetFormFields !== undefined && { widgetFormFields: row.widgetFormFields }),
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
+    widgetColor: row.widgetColor ?? null,
+    widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
+    widgetLauncherLabel: row.widgetLauncherLabel ?? null,
+    widgetLogoUrl: logoUrl ?? null,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
     replyToEmail: row.replyToEmail,
@@ -361,6 +419,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     portalEnabled: row.portalEnabled,
     portalSlug: row.portalSlug,
     portalShowDeclined: row.portalShowDeclined,
+    portalAllowSubmissions: row.portalAllowSubmissions,
+    portalAllowComments: row.portalAllowComments,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),
@@ -492,6 +552,8 @@ interface TicketLinkOptions {
   loadFile?: (key: string) => Promise<Uint8Array>;
   /** The steps the user took, read from the app's `events.json`. */
   steps?: TicketStep[];
+  /** Display name of the current assignee (never an email). */
+  assigneeName?: string;
 }
 
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
@@ -507,6 +569,10 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
     createdAt: row.createdAt.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
+    status: row.status,
+    closeReason: row.closeReason,
+    priority: row.priority,
+    ...(links.assigneeName && { assigneeName: links.assigneeName }),
     text: row.text ?? undefined,
     transcript: row.audioTranscript ?? row.videoTranscript ?? undefined,
     metadata: row.metadata,
@@ -595,6 +661,8 @@ export function toSharedIssue(
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
   allowGuestComments = false,
+  whiteLabel = false,
+  attachmentUrl?: (attachmentId: string) => string,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -617,6 +685,7 @@ export function toSharedIssue(
     id: row.id,
     projectName: project.name,
     allowGuestComments,
+    whiteLabel,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,
@@ -646,10 +715,37 @@ export function toSharedIssue(
           transcriptStatus: row.audioTranscriptStatus ?? undefined,
         }
       : undefined,
+    ...(row.attachments &&
+      row.attachments.length > 0 &&
+      attachmentUrl && {
+        attachments: row.attachments.map((att) => ({
+          ...att,
+          key: att.id,
+          url: attachmentUrl(att.id),
+        })),
+      }),
     region: row.region ?? undefined,
     metadata,
     ...(sentry && { sentry }),
     ...(row.importSource !== null &&
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
+  };
+}
+
+/** Public portal comment projection — never exposes guest emails or internal author IDs. */
+export function toPublicFeatureComment(
+  row: FeatureCommentRow,
+  teamNames: ReadonlyMap<string, string>,
+): PublicFeatureComment {
+  const isTeam = row.guestName === null;
+  const authorName = row.guestName ?? ((row.authorId !== null && teamNames.get(row.authorId)) || "Team");
+  return {
+    id: row.id,
+    ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    body: row.body,
+    authorName,
+    authorKind: isTeam ? "team" : "guest",
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

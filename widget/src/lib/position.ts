@@ -19,9 +19,19 @@ export function posClass(p: Position): string {
   return `${EDGE[v]} ${EDGE[h]}`;
 }
 
+const TAB_EDGE = {
+  left: "left-[env(safe-area-inset-left,0px)]",
+  right: "right-[env(safe-area-inset-right,0px)]",
+} as const;
+
+/** Tailwind anchor classes for a side-tab launcher flush with the left or right edge. */
+export function tabPosClass(p: Position): string {
+  const [v, h] = edges(p);
+  return `${EDGE[v]} ${TAB_EDGE[h]}`;
+}
+
 /** At most the viewport height less both 1.25rem margins and both safe areas. */
-export const PANEL_MAX_HEIGHT =
-  "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]";
+const PANEL_MAX_HEIGHT = "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]";
 
 /** At most the viewport less both 1.25rem margins and both safe areas. Width
  *  is a percentage of the fixed containing block, which unlike `100vw` leaves
@@ -61,14 +71,7 @@ export function popoverFitClass(): string {
 
 export const POSITIONS: readonly Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
-export const POSITION_LABELS: Readonly<Record<Position, string>> = {
-  "top-left": "Top left",
-  "top-right": "Top right",
-  "bottom-left": "Bottom left",
-  "bottom-right": "Bottom right",
-};
-
-export type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
 export const isArrowDirection = (key: string): key is ArrowDirection =>
   key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";

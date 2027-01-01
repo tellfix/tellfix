@@ -46,6 +46,28 @@ function badTokens(pattern: RegExp, allowed: (token: string) => boolean): string
 const FOCUS_HIDDEN =
   /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/;
 
+/** A braced JSX attribute: braces nest up to five deep. */
+const BRACED = Array.from({ length: 4 }).reduce<string>(
+  (inner) => String.raw`\{(?:[^{}]|${inner})*\}`,
+  String.raw`\{[^{}]*\}`,
+);
+/** A JSX opening tag. Looked ahead for, so one inside another's attribute is found too. */
+const OPENING_TAG = new RegExp(String.raw`(?=(<[A-Za-z][\w.]*(?=[\s>])(?:[^<>{}"]|"[^"]*"|${BRACED})*>))`, "g");
+const CLASS_NAME = new RegExp(String.raw`\sclassName=("[^"]*"|${BRACED})`);
+
+/** Every `<button>` that defines a `hover:` state must also define an `active:`
+ *  pressed state, because `.bb-root` suppresses `-webkit-tap-highlight-color`. */
+function pressedStateOffences(name: string, text: string): string[] {
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (!/^<button\b/.test(tag) || text[match.index - 1] === "`" || /\sdisabled(?=[\s>])/.test(tag)) return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bhover:/.test(classes) || /\bactive:/.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
 describe("the widget's design rules", () => {
   it("finds the source it checks", () => {
     expect(FILES.map((f) => f.name)).toContain("components/Composer.tsx");
@@ -113,6 +135,23 @@ describe("the widget's design rules", () => {
     expect(offenders(FOCUS_HIDDEN)).toEqual([]);
   });
 
+  it("does not wash out disabled controls with low-opacity modifiers below 60%", () => {
+    const allowedOpacity = (token: string): boolean => {
+      const value = token.slice("disabled:opacity-".length);
+      if (/^\d+$/.test(value)) return Number(value) >= 60;
+      const pct = /^\[(\d+(?:\.\d+)?)%\]$/.exec(value);
+      if (pct) return Number(pct[1]) >= 60;
+      const dec = /^\[(\d*\.?\d+)\]$/.exec(value);
+      if (dec) return Number(dec[1]) >= 0.6;
+      return false;
+    };
+    expect(badTokens(/\bdisabled:opacity-(?:\d+|\[[^\]]+\])/g, allowedOpacity)).toEqual([]);
+  });
+
+  it("dims a disabled button that has no fill, since muted text alone looks enabled", () => {
+    expect(offenders(/^(?!.*\bdisabled:opacity-).*\bdisabled:bg-transparent\b/)).toEqual([]);
+  });
+
   it("keeps every focus outline in forced-colors mode, in the Highlight colour", () => {
     const text = (name: string) => FILES.find((f) => f.name === name)!.lines.join("\n");
     const forced = /@media \(forced-colors: ?active\) ?\{[^@]*outline(?:-color)?: ?[^;]*Highlight/;
@@ -124,13 +163,78 @@ describe("the widget's design rules", () => {
     expect(text("lib/launcher-css.ts")).toMatch(forced);
   });
 
-  it("maps interactive and error borders to Radix step 9 while keeping default hairline", () => {
-    const tokens = FILES.find((f) => f.name === "styles/tokens.css")?.lines.join("\n") ?? "";
-    expect(tokens).toMatch(/--border-default:\s*var\(--gray-3\);/);
-    expect(tokens).toMatch(/--border-interactive:\s*var\(--gray-a9\);/);
-    expect(tokens).toMatch(/--border-error:\s*var\(--red-a9\);/);
+  it("gives every hoverable button a semantic active: pressed state", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      pressedStateOffences(f.name, f.lines.join("\n")),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds a hoverable button missing an active: pressed state", () => {
+    const sample = `
+      <button type="button" className="hover:bg-interactive-hover">
+      <button type="button" className="hover:bg-interactive-hover active:bg-interactive-hover">
+      <button type="button" className={\`\${on ? "bg-brand" : "hover:text-emphasis"}\`}>
+      <button type="button" className={\`\${on ? "bg-brand active:bg-brand-hover" : "hover:text-emphasis active:text-emphasis"}\`}>
+      <button type="button" disabled className="hover:bg-interactive-hover">
+      <button type="button" className="bg-transparent">`;
+    expect(pressedStateOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:4"]);
+  });
+
+  it("gates hover: utilities to fine pointers and bans bare [@media(hover:hover)]", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.lines.join("\n");
+    expect(indexCss).toMatch(
+      /@custom-variant hover\s*\{\s*@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*&:hover\s*\{\s*@slot;\s*\}\s*\}\s*\}/,
+    );
+    expect(offenders(/\[@media\s*\(\s*hover\s*:\s*hover\s*\)\]/)).toEqual([]);
+  });
+
+  it("wraps every :hover rule in launcher-css.ts with @media (hover: hover) and (pointer: fine)", () => {
+    const launcher = FILES.find((f) => f.name === "lib/launcher-css.ts")!.lines.join("\n");
+    const cssText = /export const launcherCss = `([\s\S]*?)`;/.exec(launcher)?.[1] ?? "";
+    expect(cssText).toContain(":hover");
+    expect(unguardedHoverRules(cssText)).toEqual([]);
+  });
+
+  it("rejects unguarded :hover rules in launcher CSS", () => {
+    const sample = `
+      [data-tellfix-launcher]:hover{background-color:var(--bg-brand-hover)}
+      @media (hover: hover) and (pointer: fine){[data-tellfix-status] button:hover{color:var(--text-default)}}
+      @media (hover:hover) and (pointer:fine){[data-tellfix-status] span:hover{color:var(--text-default)}}
+      @media (hover: hover){[data-tellfix-status] a:hover{color:var(--text-emphasis)}}
+    `;
+    expect(unguardedHoverRules(sample)).toEqual(["[data-tellfix-launcher]:hover", "[data-tellfix-status] a:hover"]);
   });
 });
+
+/** Every CSS rule selector containing `:hover` that is not inside `@media (hover: hover) and (pointer: fine)`. */
+function unguardedHoverRules(cssText: string): string[] {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const fineHoverMedia = /^@media\s*\(\s*hover\s*:\s*hover\s*\)\s*and\s*\(\s*pointer\s*:\s*fine\s*\)$/;
+  const stack: boolean[] = [];
+  const found: string[] = [];
+  let header = "";
+
+  for (const ch of stripped) {
+    if (ch === "{") {
+      const trimmed = header.trim();
+      const inFineHover = stack.some(Boolean);
+      if (!trimmed.startsWith("@") && trimmed.includes(":hover") && !inFineHover) {
+        found.push(trimmed);
+      }
+      stack.push(fineHoverMedia.test(trimmed));
+      header = "";
+    } else if (ch === "}") {
+      stack.pop();
+      header = "";
+    } else if (ch === ";") {
+      header = "";
+    } else {
+      header += ch;
+    }
+  }
+  return found;
+}
 
 type Theme = "light" | "dark";
 type Rgba = { r: number; g: number; b: number; a: number };
@@ -291,6 +395,27 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const resolvedBg = rawBg.a < 1 ? composite(rawBg, colorOf(base ?? "--bg-background")) : rawBg;
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // The border of a control, or of a field in error, needs 3:1 (SC 1.4.11).
+  // --border-default is the hairline of panels, which carries nothing.
+  it.each(
+    (["light", "dark"] as const).flatMap((theme) =>
+      [
+        ["--border-interactive", "--bg-background"],
+        ["--border-interactive", "--bg-canvas"],
+        ["--border-interactive", "--bg-subtle"],
+        ["--border-interactive", "--bg-elevated"],
+        ["--border-error", "--bg-background"],
+        ["--border-error", "--bg-canvas"],
+        ["--border-error", "--bg-subtle"],
+        ["--border-error", "--bg-elevated"],
+      ].map(([fg, bg]) => [theme, fg!, bg!] as const),
+    ),
+  )("%s: %s on %s >= 3:1", (theme, fg, bg) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const colorOf = (name: string) => parseColor(resolveVar(name, tokens, RADIX_PRIMITIVES[theme]));
+    expect(contrastRatio(colorOf(fg), colorOf(bg))).toBeGreaterThanOrEqual(3);
   });
 });
 

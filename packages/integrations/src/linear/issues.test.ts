@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeFetch } from "../test/fake-fetch.ts";
 import { renderTicket, type Ticket } from "../ticket.ts";
 import { LinearApiError } from "./client.ts";
-import { firstStateOf, getLinearIssue, linearIssues, setLinearIssueState } from "./issues.ts";
+import { createLinearIssueComment, firstStateOf, getLinearIssue, linearIssues, setLinearIssueState } from "./issues.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -218,5 +218,27 @@ describe("firstStateOf", () => {
     expect(firstStateOf(list, ["canceled"])?.id).toBe("b");
     expect(firstStateOf(list, ["backlog", "unstarted"])?.id).toBe("a");
     expect(firstStateOf(list, ["completed"])).toBeUndefined();
+  });
+});
+
+describe("createLinearIssueComment", () => {
+  it("posts a comment and returns its id", async () => {
+    const fetch = fakeFetch({
+      status: 200,
+      body: { data: { commentCreate: { success: true, comment: { id: "cmt-1" } } } },
+    });
+    expect(await createLinearIssueComment({ issueId: ISSUE_ID, body: "Shipped", token: "t", fetch })).toEqual({
+      id: "cmt-1",
+    });
+    expect((fetch.calls[0]!.body as { variables: unknown }).variables).toEqual({
+      input: { issueId: ISSUE_ID, body: "Shipped" },
+    });
+  });
+
+  it("throws when Linear refuses", async () => {
+    const fetch = fakeFetch({ status: 200, body: { data: { commentCreate: { success: false, comment: null } } } });
+    await expect(
+      createLinearIssueComment({ issueId: ISSUE_ID, body: "Shipped", token: "t", fetch }),
+    ).rejects.toBeInstanceOf(LinearApiError);
   });
 });

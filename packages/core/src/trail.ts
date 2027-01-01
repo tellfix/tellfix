@@ -2,7 +2,7 @@ import type { ActionEntry, ConsoleEntry, ConsoleLevel, RequestEntry } from "@tel
 import { elementWords } from "./comment.ts";
 import { earlyErrors } from "./early.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import { BODY_SCAN_MAX, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+import { BODY_SCAN_MAX, redactBody, redactHeaders, redactSecrets, redactUrl } from "./redact.ts";
 import { closestAcross, cssPath, ownUi, shadowHost } from "./selector.ts";
 import { stringify } from "./stringify.ts";
 
@@ -112,7 +112,9 @@ interface RequestPayloadConfig {
   redactHeaders?: readonly (string | RegExp)[];
 }
 
-type RequestListener = (entry: RequestEntry) => void;
+/** `address` is the request's own, before its secrets are taken out: only to
+ *  match a host's `ignore` rules, never kept. */
+type RequestListener = (entry: RequestEntry, address: string) => void;
 
 interface RequestSubscription {
   listen: RequestListener;
@@ -158,7 +160,7 @@ function startRequest(method: string, rawUrl: string): ActiveRequest | null {
   let anyPayloads = false;
   for (const sub of requestSubs) {
     const entry: RequestEntry = { ...base };
-    sub.listen(entry);
+    sub.listen(entry, absolute.href);
     items.push({ entry, payload: sub.payload });
     if (sub.payload.capturePayloads !== false) anyPayloads = true;
   }
@@ -179,6 +181,12 @@ export function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   const code = text.charCodeAt(max - 1);
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
+
+/** A console line as a report keeps it: without its secrets, then cut. It is
+ *  read a little past the cut, so a token there isn't kept in half. */
+export function logText(raw: string): string {
+  return cut(redactSecrets(cut(raw, TEXT_MAX * 2)), TEXT_MAX);
 }
 
 function end(entry: RequestEntry, outcome: RequestOutcome): void {
@@ -793,7 +801,7 @@ export function captureTrail({
   if (levels) {
     const heard: readonly ConsoleLevel[] = levels === "all" ? LEVELS : ["error", "warn"];
     const keep = (level: ConsoleLevel, raw: string, now: number) => {
-      const text = cut(raw, TEXT_MAX);
+      const text = logText(raw);
       const last = messages.at(-1);
       // The same line again within a second (a retry loop, a render loop):
       // one entry that counts, not fifty copies. Later than that it is news
@@ -827,8 +835,8 @@ export function captureTrail({
       redactHeaders: extraRedactHeaders,
     };
     stops.push(
-      onRequest((entry) => {
-        if (ignore.some((rule) => ignores(rule, entry.url))) return;
+      onRequest((entry, address) => {
+        if (ignore.some((rule) => ignores(rule, address) || ignores(rule, entry.url))) return;
         requests.push(entry);
         if (requests.length <= TRAIL_MAX) return;
         // Full: let go of the oldest request that went fine, since a failure

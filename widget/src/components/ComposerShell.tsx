@@ -1,14 +1,22 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { EmailCaptureMode } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportField, WidgetFormField } from "@tellfix/shared";
+import { CustomFormFields } from "./CustomFormFields.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
 import { Send } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
+import {
+  findFirstInvalidFormField,
+  focusInvalidFormField,
+  toReportFormFields,
+  type FormFieldValues,
+} from "../lib/form-fields.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
-import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
+import { getSubmitBlocker } from "../lib/submit-validation.ts";
 import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
 import type { SubmitBlock } from "../lib/use-submit-block.ts";
 
@@ -16,12 +24,16 @@ import type { SubmitBlock } from "../lib/use-submit-block.ts";
 export interface ComposerBaseProps {
   /** The screenshot could not be taken. The report still goes out with words. */
   captureFailed?: boolean;
+  /** Retry capturing the screenshot when `captureFailed` is true. */
+  onRetryCapture?: () => void;
   /** The viewport corner it sits in. */
   position: Position;
   /** Throw the draft away and close. */
   onCancel: () => void;
   /** Return to the markup overlay to adjust screenshot annotations. */
   onEditMarkup?: () => void;
+  /** Project-configured custom form fields. */
+  formFields?: WidgetFormField[];
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -52,7 +64,7 @@ export interface ComposerBaseProps {
   onConfirmDiscard?: () => void;
 }
 
-export interface ComposerShellProps {
+interface ComposerShellProps {
   title: string;
   submitLabel: string;
   position: Position;
@@ -61,14 +73,20 @@ export interface ComposerShellProps {
   defaultEmail?: string;
   showName?: boolean;
   defaultName?: string;
+  formFields?: WidgetFormField[];
+  formValues?: FormFieldValues;
+  onFormFieldChange?: (id: string, value: string | boolean) => void;
   draft: ComposerDraftState;
   canSend: boolean;
   /** Shared with the composer, which says under its text box what is missing. */
   block: SubmitBlock;
   onContentBlocked?: () => void;
-  onSubmit: (email: string | undefined, name: string | undefined) => void;
+  onSubmit: (email: string | undefined, name: string | undefined, formFields?: ReportField[]) => void;
   children: ReactNode;
 }
+
+const EMPTY_FORM_FIELDS: WidgetFormField[] = [];
+const EMPTY_FORM_VALUES: FormFieldValues = {};
 
 export function ComposerShell({
   title,
@@ -79,6 +97,9 @@ export function ComposerShell({
   defaultEmail = "",
   showName = false,
   defaultName = "",
+  formFields = EMPTY_FORM_FIELDS,
+  formValues = EMPTY_FORM_VALUES,
+  onFormFieldChange,
   draft,
   canSend,
   block,
@@ -86,9 +107,16 @@ export function ComposerShell({
   onSubmit,
   children,
 }: ComposerShellProps) {
+  const m = useWidgetMessages();
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const [formSubmitAttempted, setFormSubmitAttempted] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const formControlRefs = useRef(new Map<string, HTMLElement>());
+  const registerFormControl = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) formControlRefs.current.set(id, el);
+    else formControlRefs.current.delete(id);
+  }, []);
   const emailErrorId = useId();
 
   const emailAlertActive = emailMode !== "off" && emailSubmitAttempted && !isEmailReady(emailMode, email);
@@ -116,13 +144,26 @@ export function ComposerShell({
       focusInvalidEmail(emailInputRef.current);
       return;
     }
+    const invalidFieldId = findFirstInvalidFormField(formFields, formValues);
+    if (invalidFieldId) {
+      flushSync(() => {
+        if (draft.showConfirm) draft.keepEditing();
+        block.set(null);
+        setEmailSubmitAttempted(false);
+        setFormSubmitAttempted(true);
+      });
+      focusInvalidFormField(formControlRefs.current.get(invalidFieldId) ?? null);
+      return;
+    }
     block.set(null);
     setEmailSubmitAttempted(false);
+    setFormSubmitAttempted(false);
     if (draft.showConfirm) draft.keepEditing();
     draft.dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
     const trimmedName = showName ? name.trim() || undefined : undefined;
-    onSubmit(trimmedEmail, trimmedName);
+    const reportFormFields = toReportFormFields(formFields, formValues);
+    onSubmit(trimmedEmail, trimmedName, reportFormFields.length > 0 ? reportFormFields : undefined);
   };
 
   return (
@@ -144,7 +185,7 @@ export function ComposerShell({
         </p>
       )}
       {draft.showConfirm && (
-        <DiscardStrip message="Discard this draft?" onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
+        <DiscardStrip message={m.discardDraft} onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
       )}
 
       {children}
@@ -160,21 +201,32 @@ export function ComposerShell({
         />
       )}
       {showName && <NameField value={name} onChange={setName} />}
+      {onFormFieldChange && (
+        <CustomFormFields
+          fields={formFields}
+          values={formValues}
+          onChange={onFormFieldChange}
+          showErrors={formSubmitAttempted}
+          registerControl={registerFormControl}
+        />
+      )}
 
       {block.on === "voice" && (
         <p id={block.id} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
-          {VOICE_BUSY_ERROR}
+          {m.voiceBusyError}
         </p>
       )}
 
       <button
         type="button"
         onMouseDown={(e) => {
-          if (!isEmailReady(emailMode, email)) e.preventDefault();
+          if (!isEmailReady(emailMode, email) || findFirstInvalidFormField(formFields, formValues)) {
+            e.preventDefault();
+          }
         }}
         onClick={submit}
         aria-describedby={submitDescribedBy}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
       >
         <Send className="h-4 w-4" /> {submitLabel}
       </button>

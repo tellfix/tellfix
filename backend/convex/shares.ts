@@ -33,7 +33,7 @@ export const create = serverMutation({
       .collect();
     for (const row of existing) {
       if (row.revokedAt === null) {
-        await ctx.db.patch(row._id, { revokedAt: now });
+        await ctx.db.patch("issueShares", row._id, { revokedAt: now });
       }
     }
     const record = {
@@ -157,7 +157,7 @@ export const updateForIssue = serverMutation({
     if (allowGuestComments !== undefined) patch.allowGuestComments = allowGuestComments;
     if (hasExpiresAt) patch.expiresAt = expiresAt;
     if (Object.keys(patch).length > 0) {
-      await ctx.db.patch(row._id, patch);
+      await ctx.db.patch("issueShares", row._id, patch);
     }
     return { ...strip(row), ...patch };
   },
@@ -168,7 +168,7 @@ export const revokeForIssue = serverMutation({
   handler: async (ctx, { issueId, at }) => {
     const row = await activeForIssue(ctx.db, issueId);
     if (!row) return null;
-    await ctx.db.patch(row._id, { revokedAt: at });
+    await ctx.db.patch("issueShares", row._id, { revokedAt: at });
     return { ...strip(row), revokedAt: at };
   },
 });

@@ -29,6 +29,7 @@ For a page with no build step. Paste before `</body>`:
 | `data-position` | `bottom-right`, `bottom-left`, `top-right`, `top-left` | `bottom-right` |
 | `data-draggable` | `off` keeps our button where `data-position` puts it. On, the visitor can move it to another corner, and that corner is remembered on your site | on |
 | `data-theme` | `dark`, `light`, or `system` to follow the visitor's OS | `dark` |
+| `data-locale` | The widget's language: `en`, `es`, `fr`, `de`, `pt`, `ja`, `nl`, `it`, or `auto` to follow the page's `<html lang>`, then the visitor's browser. Wins over the project's setting in the dashboard | the project's setting |
 | `data-feature-requests` | `off` hides "Suggest a feature" in the chooser | on |
 | `data-comments-for-agent` | `off` leaves comments unmarked for coding agents | on |
 | `data-network` | Set to `off` to exclude the page's requests from bug reports | on |
@@ -230,6 +231,19 @@ with `data-feature-requests="off"`, or `featureRequests={false}` on
 `start("feature")`. Hiding the chooser option leaves the other two working,
 for an app that wants feature requests only from its own button.
 
+## Form fields
+
+A project can add up to 10 fields of its own to the bug and feature forms
+(Settings, "Widget form fields"): a dropdown, short or long text, or a checkbox,
+each optional or required. The widget reads them from the server, so the page
+needs no change. Answers arrive with the report's other fields, after the ones
+from `setFields()`; one whose label the page already uses is sent as
+"Label (form)".
+
+"Required" holds back Send in those two forms only. Comments, the browser
+extension, the mobile SDKs and a report sent before the widget has heard from
+the server don't ask, so treat an answer as something that can be missing.
+
 ## Comments on the live page
 
 "Comment" in the chooser (or `data-tellfix="comment"`, `start("comment")`)
@@ -266,7 +280,7 @@ import { TellfixWidget, useTellfixWidget } from "@tellfix/widget";
 
 <TellfixProvider transport={transport} identity={user}>
   <App />
-  <TellfixWidget />                         {/* trigger="floating" | "manual", position, theme, featureRequests, draggable, commentsForAgent */}
+  <TellfixWidget />                         {/* trigger="floating" | "manual", position, theme, locale, featureRequests, draggable, commentsForAgent */}
 </TellfixProvider>
 
 function ReportProblemButton() {
@@ -364,8 +378,8 @@ instance, so it works outside our flow.
 | `Chooser` | screenshot, record, or suggest a feature | `onScreenshot`, `onRecord`, `onFeature?`, `onMove?`, `onCancel` |
 | `MarkupOverlay` | drawing on the frozen page | `onDone(marks)`, `onCancel` |
 | `RecordOverlay` | the bar while a session records | `onStop` |
-| `Composer` | a bug report's words and voice | `onSubmit(text, audio)`, `onCancel` |
-| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
+| `Composer` | a bug report's words and voice | `onSubmit(text, audio, email?, name?, attachments?, formFields?)`, `onCancel` |
+| `FeatureComposer` | the feature-request form | `onSubmit(text, audio, importance, email?, name?, attachments?, formFields?)`, `onScreenshot`, `onRemoveScreenshot`, `onCancel` |
 | `Result` | sending, sent or failed | `onClose` |
 
 Their props are exported as `LauncherProps`, `ChooserProps` and so on, with
@@ -405,6 +419,13 @@ gets the props of the built-in screen of the same name. Call its callbacks
 to move the flow on: `onSubmit` sends the report and shows `Result`,
 `onCancel` throws it away. The script tag takes no components, since it
 brings its own React.
+
+`Composer` and `FeatureComposer` also get the project's [form fields](#form-fields)
+that you may want to show, as `formFields`. Pass the answers on as the last
+argument of `onSubmit`, a list of `{ label, value }`: it is
+`onSubmit(text, audio, email, name, attachments, formFields)` for a bug report and
+`onSubmit(text, audio, importance, email, name, attachments, formFields)` for a
+feature. Pass `undefined` for `attachments` when there are none.
 
 Your component renders inside the widget's shadow root, so two things
 follow. Your page's stylesheets don't reach it: bring its CSS along (a

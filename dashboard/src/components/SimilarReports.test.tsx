@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, Issue, Project, SimilarIssue } from "@tellfix/shared";
@@ -58,6 +58,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "t1", name: "Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -110,6 +112,9 @@ async function flush() {
     await Promise.resolve();
   });
 }
+
+const button = (host: HTMLElement, label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === label);
 
 describe("SimilarReports", () => {
   it("supports Merge here with Undo toast, inline Unmerge in Merged here, and refreshes activity", async () => {
@@ -184,8 +189,6 @@ describe("SimilarReports", () => {
     });
     return host;
   }
-  const button = (host: HTMLElement, label: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.textContent === label);
 
   it("undoes Merge here back to the look-alike's own state and drops cached lists", async () => {
     const parent = makeIssue({ id: "parent" });
@@ -534,5 +537,272 @@ describe("IssueDetailPane duplicate grouping", () => {
     const header = host.querySelector("header");
     expect(header?.textContent).toContain("Merged into");
     expect(header?.textContent).toContain("Checkout form freezes on invalid coupon");
+  });
+
+  it("renders a Merge into another report button in the right rail when similar and merged lists are empty", async () => {
+    const current = makeIssue({ id: "iss-zero", text: "Checkout button freezes after coupon apply" });
+    const olderTarget = makeIssue({
+      id: "iss-old",
+      text: "Coupon code input locks checkout form on Safari",
+      status: "open",
+      mergedCount: 3,
+    });
+    const saved: Issue = {
+      ...current,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: olderTarget.id,
+      duplicateTarget: {
+        id: olderTarget.id,
+        title: "Coupon code input locks checkout form on Safari",
+        status: olderTarget.status,
+      },
+    };
+
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [current, olderTarget], next: null, total: 2 });
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue(saved);
+
+    const host = await mountPane(current, { similar: [], merged: [] });
+    const aside = host.querySelector("aside");
+    const mergeBtn = [...(aside?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent === "Merge into another report",
+    );
+    expect(mergeBtn).toBeDefined();
+
+    await act(async () => {
+      mergeBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const targetRow = [...(dialog?.querySelectorAll<HTMLButtonElement>("ul button") ?? [])].find((b) =>
+      b.textContent?.includes("Coupon code input locks checkout form on Safari"),
+    );
+    expect(targetRow).toBeDefined();
+
+    act(() => targetRow?.click());
+    const confirmBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Merge report");
+    await act(async () => {
+      confirmBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(triageSpy).toHaveBeenCalledWith("iss-zero", { duplicateOf: "iss-old" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    const header = host.querySelector("header");
+    expect(header?.textContent).toContain("Merged into");
+    expect(header?.textContent).toContain("Coupon code input locks checkout form on Safari");
+  });
+
+  it("opens MergeReportDialog from StatusMenu Close as Duplicate and supports Close without linking", async () => {
+    const current = makeIssue({ id: "iss-status", text: "Checkout submit hangs" });
+    const closedUnlinked: Issue = {
+      ...current,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: undefined,
+    };
+
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [current], next: null, total: 1 });
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue(closedUnlinked);
+
+    const host = await mountPane(current, { similar: [], merged: [] });
+    const statusTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Open"));
+    expect(statusTrigger).toBeDefined();
+
+    act(() => {
+      statusTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      [...document.querySelectorAll('[role^="menuitem"]')]
+        .find((item) => item.textContent?.includes("Duplicate"))
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      // the dialog opens once the menu has closed, a timer later
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+
+    // Selecting Duplicate opened the modal instead of closing immediately
+    expect(triageSpy).not.toHaveBeenCalled();
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+
+    const closeWithoutLinkingBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent === "Close without linking",
+    );
+    expect(closeWithoutLinkingBtn).toBeDefined();
+    await act(async () => {
+      closeWithoutLinkingBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(triageSpy).toHaveBeenCalledWith("iss-status", { status: "closed", closeReason: "duplicate" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector("header")?.querySelector('[aria-label="Merged report"]')).toBeNull();
+  });
+
+  describe("merging a report opened from a list", () => {
+    const current = makeIssue({ id: "iss-cur", text: "Checkout button disabled after promo error", status: "new" });
+    const next = makeIssue({ id: "iss-next", text: "Chart labels overlap", status: "new" });
+    const target = makeIssue({ id: "iss-target", text: "Checkout form freezes on invalid coupon" });
+    const saved: Issue = { ...current, status: "closed", closeReason: "duplicate", duplicateOf: target.id };
+
+    function Pane() {
+      const { projectId = "", issueId = "" } = useParams();
+      return <IssueDetailPane key={issueId} issueId={issueId} projectId={projectId} />;
+    }
+    function Where() {
+      return <output>{useLocation().pathname}</output>;
+    }
+
+    /** Opens `current` from an Inbox holding `items`. */
+    async function openFromInbox(items: Issue[]) {
+      vi.spyOn(api, "getIssue").mockImplementation((id) => Promise.resolve(id === next.id ? next : current));
+      vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+      vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: target, score: 0.9, reasons: ["same_page"] }]);
+      vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+      vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+      vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+      vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+      vi.spyOn(api, "listMembers").mockResolvedValue([]);
+      const queue = {
+        items: items.map(({ id, projectId }) => ({ id, projectId })),
+        back: "/projects/p1",
+        tab: "inbox",
+      };
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <ModulesContext value={DEFAULT_MODULES}>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[{ pathname: "/projects/p1/issues/iss-cur", state: { queue } }]}>
+                <Where />
+                <Routes>
+                  <Route path="/projects/:projectId" element={<Outlet context={OUTLET} />}>
+                    <Route index element={<p>The list</p>} />
+                    <Route path="issues/:issueId" element={<Pane />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ModulesContext>,
+        );
+      });
+      await flush();
+      await act(async () => {
+        button(host, "Merge into it")?.click();
+        await Promise.resolve();
+      });
+      await flush();
+      return { host, at: () => host.querySelector("output")?.textContent };
+    }
+
+    it("moves on to the next report, and Undo puts the merge back and returns to it", async () => {
+      const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValueOnce(saved).mockResolvedValueOnce(current);
+      const { at } = await openFromInbox([current, next]);
+      expect(triageSpy).toHaveBeenCalledWith("iss-cur", { duplicateOf: "iss-target" });
+      expect(at()).toBe("/projects/p1/issues/iss-next");
+      expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe("Merged into report");
+
+      vi.mocked(forgetIssueLists).mockClear();
+      await pressUndo();
+      expect(triageSpy).toHaveBeenLastCalledWith("iss-cur", {
+        status: "new",
+        closeReason: undefined,
+        duplicateOf: null,
+      });
+      expect(at()).toBe("/projects/p1/issues/iss-cur");
+      // the report merged into changed too, and so did the lists both are on
+      expect(forgetIssueLists).toHaveBeenCalled();
+    });
+
+    it("offers a way back when the merge is refused after moving on", async () => {
+      vi.spyOn(api, "triageIssue").mockRejectedValue(new Error("Network down"));
+      const { at } = await openFromInbox([current, next]);
+      expect(at()).toBe("/projects/p1/issues/iss-next");
+      const [title, options] = vi.mocked(toast.error).mock.calls.at(-1) ?? [];
+      expect(title).toBe("Couldn't merge report");
+      expect(options?.description).toBe("Checkout form freezes on invalid coupon. Network down");
+      expect(options?.action).toMatchObject({ label: "Open" });
+    });
+
+    it("goes back to the list once the last report's merge has landed", async () => {
+      vi.spyOn(api, "triageIssue").mockResolvedValue(saved);
+      const { at } = await openFromInbox([current]);
+      expect(at()).toBe("/projects/p1");
+    });
+
+    it("stays on the last report, unmerged, when its merge is refused", async () => {
+      let refuse: (e: Error) => void = () => {};
+      vi.spyOn(api, "triageIssue").mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+      const { host, at } = await openFromInbox([current]);
+      const banner = () => host.querySelector('[aria-label="Merged report"]');
+      // while it saves, the banner already names the report it went into
+      expect(banner()?.textContent).toContain("Checkout form freezes on invalid coupon");
+
+      await act(async () => {
+        refuse(new Error("Network down"));
+        await Promise.resolve();
+      });
+      await flush();
+      expect(at()).toBe("/projects/p1/issues/iss-cur");
+      expect(banner()).toBeNull();
+      expect(host.querySelector("header")?.textContent).toContain("Network down");
+    });
+  });
+
+  it("renders similar reports and Merged here labels as h2 headings even when similar is empty", async () => {
+    const parent = makeIssue({ id: "parent", text: "Checkout button stays disabled" });
+    const lookalike = makeIssue({ id: "sim-1", text: "Coupon apply button stops responding", status: "new" });
+    const child = makeIssue({
+      id: "child-1",
+      text: "Submit does nothing on checkout",
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "parent",
+    });
+
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: lookalike, score: 0.78, reasons: ["same_page"] }]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SimilarReports issue={parent} canMerge busy={false} onMergeInto={vi.fn()} onActivityChange={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual([
+      "1 similar report",
+      "Merged here · 1",
+    ]);
+
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SimilarReports
+            issue={makeIssue({ id: "parent-2", text: "Another issue" })}
+            canMerge
+            busy={false}
+            onMergeInto={vi.fn()}
+            onActivityChange={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual(["Merged here · 1"]);
   });
 });

@@ -5,7 +5,7 @@ import type { IssueKind } from "@tellfix/shared";
 
 import { escapeHtml, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
-export interface ReporterResolvedEmailInput {
+interface ReporterResolvedEmailInput {
   projectName: string;
   issueId: string;
   kind: IssueKind;

@@ -1,34 +1,37 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { useInstallCard, type InstallProvider } from "../lib/use-install-card";
-import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./DestinationControls";
+import {
+  DestinationStatusBadge,
+  InertDimmedSection,
+  InlineConfirm,
+  OAuthConnectionHeader,
+} from "./DestinationControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
 
-export interface OAuthNotice {
+interface OAuthNotice {
   text: string;
   error: boolean;
 }
 
-export interface OAuthEmptyRenderProps {
+interface OAuthEmptyRenderProps {
   connecting: boolean;
   onConnect: () => void;
-}
-
-export interface OAuthReauthRenderProps {
-  connection: IntegrationConnection;
-  busy: boolean;
-  connecting: boolean;
-  onConnect: () => void;
+  onDismiss?: () => void;
 }
 
 export interface OAuthSettingsRenderProps<P extends InstallProvider> {
+  projectId: string;
+  projectName: string;
+  teamName: string;
   state: IntegrationsState;
   connectionId: string;
   destination: Extract<ProjectDestination, { provider: P }> | null;
@@ -57,9 +60,24 @@ type OAuthEmptyProps =
       connectLabel: string;
     };
 
-export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
+type OAuthReauthProps<P extends InstallProvider> =
+  | {
+      reauthMessage: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
+      reauthLabel: string;
+      reauthIcon?: ReactNode;
+      onReconnect?: (connection: IntegrationConnection) => void;
+    }
+  | {
+      reauthMessage?: undefined;
+      reauthLabel?: undefined;
+      reauthIcon?: undefined;
+      onReconnect?: undefined;
+    };
+
+type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   provider: P;
   projectId: string;
+  projectName: string;
   teamId: string;
   teamName: string;
   result: (search: URLSearchParams) => N | null;
@@ -73,14 +91,15 @@ export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   addLabel: string;
   showAdd?: boolean;
   showStatusBadge?: boolean;
-  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
-} & OAuthEmptyProps;
+} & OAuthEmptyProps &
+  OAuthReauthProps<P>;
 
 /** Shared outer card and connection shell for OAuth-backed destination cards. */
 export function OAuthDestinationCard<P extends InstallProvider, N>({
   provider,
   projectId,
+  projectName,
   teamId,
   teamName,
   result,
@@ -99,9 +118,13 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   addLabel,
   showAdd = true,
   showStatusBadge = false,
-  renderReauth,
+  reauthMessage,
+  reauthLabel,
+  reauthIcon,
+  onReconnect,
   renderSettings,
 }: OAuthDestinationCardProps<P, N>) {
+  const onDismiss = useDestinationDismiss();
   const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider,
     projectId,
@@ -124,24 +147,47 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
       ) : !loaded ? (
         <Loading />
       ) : !isAvailable(loaded.state) ? (
-        <p className="text-sm text-muted">{unavailableText}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">{unavailableText}</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : loaded.connections.length === 0 ? (
         renderEmpty ? (
-          renderEmpty({ connecting, onConnect: connect })
+          renderEmpty({ connecting, onConnect: connect, onDismiss })
         ) : (
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="flex items-center gap-2 text-sm text-default">
               {emptyIcon} {emptyText}
             </p>
-            <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-              {buttonIcon} {connecting ? "Connecting…" : connectLabel}
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              {onDismiss && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-dismiss-card
+                  disabled={connecting}
+                  onClick={onDismiss}
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
+                {buttonIcon} {connecting ? "Connecting…" : connectLabel}
+              </Button>
+            </div>
           </div>
         )
       ) : (
         <OAuthConnectionShell
           key={loadedDestination?.id ?? "new"}
           provider={provider}
+          projectId={projectId}
+          projectName={projectName}
           teamName={teamName}
           state={loaded.state}
           connections={loaded.connections}
@@ -155,7 +201,10 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
           addLabel={addLabel}
           showAdd={showAdd}
           showStatusBadge={showStatusBadge}
-          renderReauth={renderReauth}
+          reauthMessage={reauthMessage}
+          reauthLabel={reauthLabel}
+          reauthIcon={reauthIcon ?? buttonIcon}
+          onReconnect={onReconnect}
           renderSettings={renderSettings}
         />
       )}
@@ -166,6 +215,8 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
 
 function OAuthConnectionShell<P extends InstallProvider>({
   provider,
+  projectId,
+  projectName,
   teamName,
   state,
   connections,
@@ -179,10 +230,15 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel,
   showAdd,
   showStatusBadge,
-  renderReauth,
+  reauthMessage,
+  reauthLabel,
+  reauthIcon,
+  onReconnect,
   renderSettings,
 }: {
   provider: P;
+  projectId: string;
+  projectName: string;
   teamName: string;
   state: IntegrationsState;
   connections: IntegrationConnection[];
@@ -196,7 +252,10 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel: string;
   showAdd: boolean;
   showStatusBadge: boolean;
-  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
+  reauthMessage?: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
+  reauthLabel?: string;
+  reauthIcon?: ReactNode;
+  onReconnect?: (connection: IntegrationConnection) => void;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
 }) {
   const destinationRecord: ProjectDestination | null = destination;
@@ -208,8 +267,9 @@ function OAuthConnectionShell<P extends InstallProvider>({
   // not run at once.
   const { busy, pending, setPending, error, run } = useDestinationAction();
   const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
 
-  const rejected = Boolean(renderReauth && connection?.status === "needs_reauth");
+  const rejected = Boolean(reauthMessage && connection?.status === "needs_reauth");
   const saved = destinationRecord?.connectionId === connectionId ? destination : null;
   const savedRecord: ProjectDestination | null = saved;
 
@@ -249,6 +309,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
         onConnect={onConnect}
         onDisconnect={() => setConfirmAction("disconnect")}
         disconnectArmed={confirmAction === "disconnect"}
+        disconnectRef={disconnectRef}
       />
 
       {confirmAction === "disconnect" && connection && (
@@ -264,16 +325,35 @@ function OAuthConnectionShell<P extends InstallProvider>({
           busy={pending === "disconnect"}
           onConfirm={() => void runAndRefresh("disconnect", () => api.deleteConnection(connectionId))}
           onCancel={() => setConfirmAction(null)}
+          returnFocusRef={disconnectRef}
         />
       )}
 
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected && connection && renderReauth
-          ? renderReauth({ connection, busy, connecting, onConnect })
-          : renderSettings({
+      <InertDimmedSection inactive={confirmAction === "disconnect"}>
+        {rejected && connection && reauthMessage ? (
+          <div className="space-y-3">
+            <p className="text-sm text-error">{reauthMessage(connection.label, saved)}</p>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || connecting}
+                onClick={() => {
+                  onReconnect?.(connection);
+                  onConnect();
+                }}
+              >
+                {reauthIcon} {connecting ? "Connecting…" : reauthLabel}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Fragment key={connectionId}>
+            {renderSettings({
+              projectId,
+              projectName,
+              teamName,
               state,
               connectionId,
               destination: saved,
@@ -285,7 +365,9 @@ function OAuthConnectionShell<P extends InstallProvider>({
               onChanged,
               runAndRefresh,
             })}
-      </div>
+          </Fragment>
+        )}
+      </InertDimmedSection>
       {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );

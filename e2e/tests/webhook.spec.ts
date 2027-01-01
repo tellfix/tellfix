@@ -153,7 +153,7 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await ada.say("resolves the report; the agent's webhook hears it, Zapier's doesn't");
     await page.getByRole("button", { name: "New", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Resolved" }).click();
+    await page.getByRole("menuitemradio", { name: "Resolved" }).click();
     await expect.poll(() => received.length, { timeout: 15_000 }).toBe(3);
     const hook = received[2]!;
     expect(hook.body).toMatchObject({

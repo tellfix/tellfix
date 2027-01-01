@@ -39,6 +39,16 @@ describe("elementName", () => {
   });
 });
 
+it("takes secrets out of a name and a quote", () => {
+  document.body.innerHTML = `<button>${["sk", "live", "51MadeUpKeyForThisTest"].join("_")}</button><p>Open https://app.test/invite/X7K2P9 now</p>`;
+  const [button, p] = [document.querySelector("button"), document.querySelector("p")];
+  if (!button || !p) throw new Error("fixture");
+  expect(elementName(button)).toBe('button "redacted"');
+  const range = document.createRange();
+  range.selectNodeContents(p);
+  expect(pointAt(range)?.comment.quote).toBe("Open https://app.test/invite/redacted now");
+});
+
 describe("textHidden", () => {
   it("hides everything when the host's selector does not parse", () => {
     document.body.innerHTML = `<p>hi</p>`;

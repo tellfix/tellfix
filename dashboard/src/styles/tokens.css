@@ -21,6 +21,7 @@
   --bg-background: #fdfdfd;
   --bg-elevated: var(--gray-2);
   --bg-interactive-hover: var(--gray-a3);
+  --bg-control-off: var(--gray-10);
 
   /* text */
   --text-emphasis: var(--gray-12);
@@ -66,6 +67,9 @@
 @utility bg-interactive-hover {
   background-color: var(--bg-interactive-hover);
 }
+@utility bg-control-off {
+  background-color: var(--bg-control-off);
+}
 
 /* ---- text ---- */
 @utility text-emphasis {
@@ -106,6 +110,17 @@
   }
   @media (forced-colors: active) {
     &:focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}
+@utility open-ring {
+  &[data-state="open"] {
+    outline: var(--focus-ring-width, 3px) solid var(--ring-focus);
+    outline-offset: var(--focus-ring-offset, 0px);
+  }
+  @media (forced-colors: active) {
+    &[data-state="open"] {
       outline-color: Highlight;
     }
   }
@@ -154,6 +169,29 @@
     overflow: hidden;
     visibility: hidden;
     font-weight: 700;
+  }
+}
+
+/* ---- hit targets ----
+   Expand pointer hit areas vertically to meet WCAG 2.2 SC 2.5.8 (24px min)
+   without changing visual layout. Do not pair with bold-width (which also
+   uses &::after). */
+@utility hit-target-y {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: -4px;
+    inset-inline: 0;
+  }
+}
+@utility hit-target-y-sm {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: -2px;
+    inset-inline: 0;
   }
 }
 

@@ -37,13 +37,18 @@ interface StoreInspector {
   waitlistSignups(): Promise<WaitlistSignupRecord[]>;
 }
 
+/** Deletes every row of every table in one statement, so foreign keys are
+ *  checked once all are empty and the order doesn't matter. Truncating them
+ *  takes far longer: it makes new files for each table and index, even an
+ *  empty one, and most tests fill only a few. */
+let emptyEveryTable: Promise<string> | undefined;
+
 const postgres: StoreInspector = {
   async reset() {
-    await getDb().execute(
-      sql.raw(
-        `truncate table shopify_shops, rate_limits, api_tokens, device_grants, review_links, team_invite_links, team_invites, team_members, teams, sign_in_attempts, waitlist_signups, webhook_events, trials, subscriptions, deliveries, project_destinations, integration_connections, issue_events, issues, features, projects, accounts, sessions, "verificationTokens", users restart identity cascade`,
-      ),
-    );
+    emptyEveryTable ??= getDb()
+      .execute<{ name: string }>(sql`select quote_ident(tablename) as name from pg_tables where schemaname = 'public'`)
+      .then((rows) => `with ${rows.map(({ name }, i) => `t${i} as (delete from ${name})`).join(", ")} select 1`);
+    await getDb().execute(sql.raw(await emptyEveryTable));
   },
   connections: () => getDb().select().from(integrationConnections),
   destinations: async () => (await getDb().select().from(projectDestinations)).map(fromPostgres.destination),

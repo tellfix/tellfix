@@ -1,5 +1,6 @@
 import type { PageComment, Region } from "@tellfix/shared";
 import { BLOCK_CLASS, EDITABLE, MASK_CLASS, type PrivacyOptions } from "./privacy.ts";
+import { redactSecrets } from "./redact.ts";
 import { closestAcross, cssPath } from "./selector.ts";
 
 /** What a comment on the live page is about: an element the user clicked, or
@@ -62,14 +63,15 @@ function shownText(el: Element, privacy: PrivacyOptions, max: number): string {
 }
 
 /** What an element says, at least `max` characters of it when it has that
- *  many: its label, or else its text. Empty when that is hidden. */
+ *  many: its label, or else its text, without the secrets a recording hides
+ *  too. Empty when that is hidden. */
 export function elementWords(el: Element, privacy: PrivacyOptions, max: number): string {
   if (textHidden(el, privacy)) return "";
-  return (
+  return redactSecrets(
     squash(el.getAttribute("aria-label") ?? "") ||
-    squash(el.getAttribute("alt") ?? "") ||
-    squash(el.getAttribute("title") ?? "") ||
-    shownText(el, privacy, max)
+      squash(el.getAttribute("alt") ?? "") ||
+      squash(el.getAttribute("title") ?? "") ||
+      shownText(el, privacy, max),
   );
 }
 
@@ -111,7 +113,7 @@ export function pointAt(target: CommentTarget, privacy: PrivacyOptions = {}): Po
     element = common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement;
     if (!element) return null;
     const said = squash(target.toString());
-    if (said && !rangeHidden(target, element, privacy)) quote = clip(said, QUOTE_MAX);
+    if (said && !rangeHidden(target, element, privacy)) quote = clip(redactSecrets(said), QUOTE_MAX);
   } else {
     element = target;
   }

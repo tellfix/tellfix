@@ -33,6 +33,16 @@ describe("toWire", () => {
     const wire = await toWire({ text: "hi", metadata, screenshot: new Blob(["png"], { type: "image/png" }) });
     expect(wire).toEqual({ text: "hi", metadata, screenshot: `data:image/png;base64,${btoa("png")}` });
   });
+
+  it("carries attached files with their names", async () => {
+    const attachments = [new File(["{}"], "trace.har", { type: "application/json" }), new File(["boom"], "app.log")];
+    const wire = await toWire({ text: "hi", metadata, attachments });
+    expect(wire.attachments).toEqual([
+      { name: "trace.har", data: `data:application/json;base64,${btoa("{}")}` },
+      { name: "app.log", data: `data:application/octet-stream;base64,${btoa("boom")}` },
+    ]);
+    expect(await toWire({ text: "hi", metadata, attachments: [] })).toEqual({ text: "hi", metadata });
+  });
 });
 
 describe("listen", () => {

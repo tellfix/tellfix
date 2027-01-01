@@ -13,13 +13,29 @@ export interface StoredFile {
   url?: string;
 }
 
+/** Metadata for a user-uploaded supporting file stored on an issue. */
+export interface StoredAttachment {
+  id: string;
+  key: string;
+  filename: string;
+  mime: string;
+  sizeBytes: number;
+}
+
+/** A user-uploaded file attachment returned on an `Issue` or `SharedIssue`,
+ *  with its optional short-lived signed download URL. */
+export interface IssueAttachment extends StoredAttachment {
+  url?: string;
+}
+
 /** Lifecycle of the voice-note transcription. Absent when transcription is
  *  disabled or the issue has no audio. */
 export type TranscriptStatus = "pending" | "done" | "failed";
 
 /** Where an issue is in triage. Every report arrives as `new`; `closed` means
  *  it won't be acted on, with a `closeReason` saying why. */
-export type IssueStatus = "new" | "open" | "in_progress" | "resolved" | "closed";
+export const ISSUE_STATUSES = ["new", "open", "in_progress", "resolved", "closed"] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
 /** GET /api/projects/:id/issues/counts: how many of a project's reports match
  *  the list's filters, in each status and in all. */
@@ -29,9 +45,11 @@ export interface IssueCounts {
 }
 
 /** Linear's and GitHub Projects' scale, so it maps across without translation. */
-export type IssuePriority = "none" | "low" | "medium" | "high" | "urgent";
+export const ISSUE_PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 
-export type IssueCloseReason = "wont_fix" | "duplicate" | "not_reproducible" | "spam";
+export const ISSUE_CLOSE_REASONS = ["wont_fix", "duplicate", "not_reproducible", "spam"] as const;
+export type IssueCloseReason = (typeof ISSUE_CLOSE_REASONS)[number];
 
 /** The triage fields a Customer can change, all optional. A `closeReason`
  *  only goes with `status: "closed"`; leaving `closed` clears it. */
@@ -98,6 +116,8 @@ export interface IssueEvent {
   to: string | null;
   /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
   targetTitle?: string;
+  /** Name of the triage rule that triggered this automated change, when applicable. */
+  ruleName?: string;
   actor?: { id: string; name?: string };
   createdAt: string;
 }
@@ -176,6 +196,8 @@ export interface Issue {
     transcript?: string;
     transcriptStatus?: TranscriptStatus;
   };
+  /** Supporting files uploaded with the report (optional, up to 5 files). */
+  attachments?: IssueAttachment[];
   /** The highlighted area - only for screenshot submissions. */
   region?: Region;
   metadata: CapturedMetadata;

@@ -9,7 +9,7 @@ import type { IssueShareRecord } from "../store/types.ts";
 // Stores keep only the SHA-256 hash.
 
 /** Every guest share token starts with this, so a leaked one is recognisable. */
-export const SHARE_TOKEN_PREFIX = "tfs_";
+const SHARE_TOKEN_PREFIX = "tfs_";
 
 /** A new guest share token: the prefix and 256 random bits. */
 export function newShareToken(): string {
@@ -27,7 +27,7 @@ export function shareUrl(dashboardOrigin: string, token: string): string {
 }
 
 /** The files a guest may load from a shared report, one URL each. */
-export const SHARED_FILE_KINDS = ["screenshot", "crop", "video", "audio", "session", "events", "crash"] as const;
+const SHARED_FILE_KINDS = ["screenshot", "crop", "video", "audio", "session", "events", "crash"] as const;
 export type SharedFileKind = (typeof SHARED_FILE_KINDS)[number];
 
 export function isSharedFileKind(value: string): value is SharedFileKind {
@@ -39,6 +39,10 @@ export function isSharedFileKind(value: string): value is SharedFileKind {
  *  which work for as long as the report is in the plan's history). */
 export function sharedFileUrl(publicUrl: string, token: string, kind: SharedFileKind): string {
   return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/${kind}`;
+}
+
+export function sharedAttachmentUrl(publicUrl: string, token: string, attachmentId: string): string {
+  return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/attachments/${encodeURIComponent(attachmentId)}`;
 }
 
 /** Whether a guest request asked for the plain-text Markdown representation
@@ -169,6 +173,7 @@ export function formatSharedIssueMarkdown(issue: SharedIssue): string {
     ["Session replay", issue.session?.url],
     ["App events", issue.events?.url],
     ["Crash report", issue.crash?.url],
+    ...(issue.attachments?.map((att): [string, string | undefined] => [att.filename, att.url]) ?? []),
   ];
   const presentAttachments = attachments.filter((pair): pair is [string, string] => Boolean(pair[1]));
   if (presentAttachments.length > 0) {

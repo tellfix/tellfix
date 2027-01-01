@@ -132,7 +132,7 @@ export async function openForSetter<T>(
 }
 
 /** Which HTTP statuses a sync `read()` treats as permanent (retrying won't help). */
-export type PermanentReadStatus = "404" | "403-404" | "4xx";
+type PermanentReadStatus = "404" | "403-404" | "4xx";
 
 function isPermanentReadStatus(status: number | undefined, mode: PermanentReadStatus): boolean {
   if (status === undefined) return false;
@@ -167,6 +167,106 @@ export async function handleReadFailure(
     return null;
   }
   throw opts.toError();
+}
+
+/** A failed tracker API response returned by a sync client. */
+export type SyncFailure = { ok: false; status?: number; error: string };
+
+/** Result of a tracker write call, checked for 401 connection rejection. */
+export type SyncWriteResult = { ok: true } | SyncFailure;
+
+/** Marks the connection rejected on 401 and normalizes `{ ok, error }`. */
+export type CheckWriteResult = (result: SyncWriteResult) => Promise<SetResult>;
+
+export interface CreateStatusSyncOptions<TContext, TFetch extends { ok: true } | SyncFailure> {
+  provider: StatusSyncProvider;
+  open: (deps: Deps, target: SyncTarget, item: SentItem) => Promise<TContext | null>;
+  /** Wrap `open` with `openForSetter` in `setter()` to catch transient token-fetch errors. */
+  wrapSetterOpen?: boolean;
+  /** Extract refreshed credentials from the opened context for 401 rejection tracking. */
+  credentialsOf?: (ctx: TContext) => SealedCredentials | null | undefined;
+  /** Fetch the remote item's current state. */
+  fetch: (ctx: TContext) => Promise<TFetch>;
+  /** Maps a successful `fetch` result to a `TrackerSide` (or `null` to leave it alone) for `read()`. */
+  toSide: (ctx: TContext, item: Extract<TFetch, { ok: true }>) => TrackerSide | null | Promise<TrackerSide | null>;
+  /**
+   * Moves the remote item to match `done` in `setter()`.
+   * Invoked only after `fetch` succeeds; 401 on `fetch` is already handled.
+   */
+  write: (args: {
+    deps: Deps;
+    target: SyncTarget;
+    ctx: TContext;
+    item: Extract<TFetch, { ok: true }>;
+    done: boolean;
+    check: CheckWriteResult;
+  }) => Promise<SetResult>;
+  /**
+   * When provided, catches errors thrown inside `write` (e.g. throwing intermediate lookups),
+   * marks the connection rejected when this predicate returns `true`, and returns `{ ok: false, error }`.
+   */
+  isRejectedError?: (err: unknown) => boolean;
+  /** How `read()` classifies and converts failed `fetch` responses via `handleReadFailure`. */
+  readFailure: {
+    permanent: PermanentReadStatus;
+    onPermanent?: (ctx: TContext, failure: SyncFailure) => void;
+    toError: (ctx: TContext, failure: SyncFailure) => Error;
+  };
+}
+
+/**
+ * Builds a `StatusSync` for a tracker whose client returns `{ ok, status, error }`
+ * responses and marks connections `needs_reauth` on 401.
+ */
+export function createStatusSync<TContext, TFetch extends { ok: true } | SyncFailure>(
+  opts: CreateStatusSyncOptions<TContext, TFetch>,
+): StatusSync {
+  return {
+    provider: opts.provider,
+    available: (deps) => deps.integrations.configured(opts.provider),
+    async setter(deps, target, item) {
+      const ctx = opts.wrapSetterOpen
+        ? await openForSetter(opts.provider, item, () => opts.open(deps, target, item))
+        : await opts.open(deps, target, item);
+      if (!ctx) return null;
+      const credentials = opts.credentialsOf?.(ctx);
+      const reject = () => markConnectionRejected(deps.store.integrations, target.connection, credentials);
+      const check: CheckWriteResult = async (result) => {
+        if (!result.ok) {
+          if (result.status === 401) await reject();
+          return { ok: false, error: result.error };
+        }
+        return { ok: true };
+      };
+      return async (status: IssueStatus) => {
+        const now = await opts.fetch(ctx);
+        if (!now.ok) {
+          if (now.status === 401) await reject();
+          return { ok: false, error: now.error };
+        }
+        const done = isDone(status);
+        try {
+          return await opts.write({ deps, target, ctx, item: now as Extract<TFetch, { ok: true }>, done, check });
+        } catch (err) {
+          if (!opts.isRejectedError) throw err;
+          if (opts.isRejectedError(err)) await reject();
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      };
+    },
+    async read(deps, target, item) {
+      const ctx = await opts.open(deps, target, item);
+      if (!ctx) return null;
+      const now = await opts.fetch(ctx);
+      if (now.ok) return opts.toSide(ctx, now as Extract<TFetch, { ok: true }>);
+      return handleReadFailure(deps, target.connection, now, {
+        credentials: opts.credentialsOf?.(ctx),
+        permanent: opts.readFailure.permanent,
+        ...(opts.readFailure.onPermanent && { onPermanent: () => opts.readFailure.onPermanent?.(ctx, now) }),
+        toError: () => opts.readFailure.toError(ctx, now),
+      });
+    },
+  };
 }
 
 /** The destination a delivery went through, while it is the tool's and still syncs. */
@@ -237,7 +337,11 @@ export async function pushDeliveryStatus(
 export async function pullStatus(
   deps: Deps,
   sync: StatusSync,
-  event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
+  event: (
+    | { externalId: string; destinationId?: string }
+    | { externalUrls: readonly string[] }
+    | { delivery: DeliveryRecord }
+  ) & {
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
     /** A scheduled check must not undo a newer report change or a sync opt-out. */
     recheck?: { done: boolean; updatedAt: number };
@@ -246,7 +350,9 @@ export async function pullStatus(
   const { store } = deps;
   if (!store.integrations || !store.triage) return null;
   let delivery: DeliveryRecord | null = null;
-  if ("externalId" in event) {
+  if ("delivery" in event) {
+    delivery = event.delivery;
+  } else if ("externalId" in event) {
     delivery = await store.integrations.findSentDeliveryByExternalId(
       sync.provider,
       event.externalId,
@@ -267,6 +373,8 @@ export async function pullStatus(
     if (isDone(issue.status) === recheck.done) return null;
     if (issue.statusChangedAt && issue.statusChangedAt.getTime() >= recheck.updatedAt) return null;
   }
+  // Read for every item, even in a batch: an earlier one may have refreshed
+  // the connection's tokens or had it marked, or someone turned the sync off.
   const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncing(sync.provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;

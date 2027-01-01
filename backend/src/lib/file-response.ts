@@ -1,4 +1,4 @@
-import { mimeForKey } from "../storage/mime.ts";
+import { contentDispositionForKey, mimeForKey } from "../storage/mime.ts";
 import {
   type ByteRange,
   RangeNotSatisfiableError,
@@ -7,7 +7,7 @@ import {
   type StorageStream,
 } from "../storage/types.ts";
 
-export type ParsedRange = { kind: "none" } | { kind: "range"; range: ByteRange } | { kind: "invalid" };
+type ParsedRange = { kind: "none" } | { kind: "range"; range: ByteRange } | { kind: "invalid" };
 
 /**
  * Parses a single-range HTTP `Range` header (`bytes=start-end`, `bytes=start-`,
@@ -60,7 +60,7 @@ export function parseRangeHeader(header: string | null | undefined): ParsedRange
   return { kind: "range", range: { start, end } };
 }
 
-export interface FileResponseOptions {
+interface FileResponseOptions {
   rangeHeader?: string | null;
   headers?: Record<string, string>;
 }
@@ -102,11 +102,13 @@ export async function fileResponse(
     return notFoundResponse();
   }
 
+  const disposition = contentDispositionForKey(key);
   const baseHeaders: Record<string, string> = {
     "Content-Type": mimeForKey(key),
     "Accept-Ranges": "bytes",
     // Stored bytes are user uploads: never let a browser sniff them into HTML.
     "X-Content-Type-Options": "nosniff",
+    ...(disposition && { "Content-Disposition": disposition }),
     ...options.headers,
   };
 
@@ -201,8 +203,14 @@ export async function protectedFile(
       headers: { "Content-Type": "application/json", ...extraHeaders },
     });
   }
-  const headers = new Headers({ ...extraHeaders, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
-  headers.set("Content-Type", mimeForKey(key));
+  const disposition = contentDispositionForKey(key);
+  const headers = new Headers({
+    ...extraHeaders,
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+    ...(disposition && { "Content-Disposition": disposition }),
+  });
+  if (!headers.has("Content-Type")) headers.set("Content-Type", mimeForKey(key));
   for (const name of ["content-length", "content-range"]) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);

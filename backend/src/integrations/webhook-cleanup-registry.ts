@@ -12,7 +12,7 @@ import * as zendesk from "./zendesk.ts";
 
 export type WebhookCleanupDeps = Pick<Deps, "store" | "integrations" | "options">;
 
-export interface WebhookCleanupEntry {
+interface WebhookCleanupEntry {
   readonly provider: IntegrationProvider;
   readonly prepareProjectRemover: (
     deps: WebhookCleanupDeps,

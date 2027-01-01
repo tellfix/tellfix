@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageOff } from "./icons.tsx";
 import {
   boundsOf,
@@ -22,7 +22,9 @@ import { lockScroll } from "../lib/scroll-lock.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
-import { describeMark } from "../lib/mark-label.ts";
+import { useLatestMessages, useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
+import { anchorStatus, canvasLabel, describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
@@ -41,9 +43,19 @@ const KEY_TO_TOOL: Record<string, Tool> = {
 };
 
 const MIN_CROP_SIZE = 6;
-/** Room left under a full page, so its end scrolls clear of the toolbar. */
+/** How far a press on a crop corner may wander and still be a click: a hand is
+ *  never quite still, and a pixel of it must not resize the crop. */
+const CROP_CLICK_SLOP = 3;
+/** The least room left under a full page, so its end scrolls clear of the
+ *  toolbar. A bar that wraps onto more rows is measured, and given more. */
 const TOOLBAR_CLEARANCE = 112;
 type CropCorner = "nw" | "ne" | "sw" | "se";
+type CropInteractionMode = "create" | "resize";
+
+interface CropAnchorState {
+  point: Point;
+  mode: CropInteractionMode;
+}
 
 interface MarkupSnapshot {
   marks: Mark[];
@@ -68,33 +80,6 @@ function oppositeCorner(box: Box, corner: CropCorner): Point {
     case "se":
       return { x: box.x, y: box.y };
   }
-}
-
-function canvasAriaLabel(tool: Tool): string {
-  switch (tool) {
-    case "box":
-      return "Markup canvas, Box tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
-    case "arrow":
-      return "Markup canvas, Arrow tool. Use arrow keys to move reticle, Enter or Space to place endpoints, Escape to cancel.";
-    case "text":
-      return "Markup canvas, Text tool. Use arrow keys to move reticle, Enter or Space to place text note.";
-    case "blur":
-      return "Markup canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
-    case "crop":
-      return "Markup canvas, Crop tool. Drag or use arrow keys with Enter or Space to set crop corners, Escape to cancel.";
-    case "pen":
-      return "Markup canvas, Draw tool.";
-    case "select":
-      return "Markup canvas, Select tool. Tab to focus marks, Enter or Space to select, Delete to remove.";
-  }
-}
-
-function anchorStatusMessage(tool: TwoPointTool): string {
-  if (tool === "arrow") {
-    return "Arrow start point set. Move to endpoint and click or press Enter to finish, or Escape to cancel.";
-  }
-  const name = tool === "blur" ? "Blur" : "Box";
-  return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
 }
 
 function marksEqual(a: readonly Mark[], b: readonly Mark[]): boolean {
@@ -156,10 +141,12 @@ export function MarkupOverlay({
   initialCrop = null,
   pageWidth = null,
   onRetryCapture,
-  hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
+  hint,
   onDone,
   onCancel,
 }: MarkupOverlayProps) {
+  const words = useWidgetMessages();
+  const latest = useLatestMessages();
   const fullPage = pageWidth !== null;
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
@@ -169,7 +156,7 @@ export function MarkupOverlay({
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [crop, setCrop] = useState<Box | null>(() => initialCrop ?? null);
   const [cropDraft, setCropDraft] = useState<Box | null>(null);
-  const [cropAnchor, setCropAnchor] = useState<Point | null>(null);
+  const [cropAnchor, setCropAnchor] = useState<CropAnchorState | null>(null);
   const [past, setPast] = useState<MarkupSnapshot[]>([]);
   const [future, setFuture] = useState<MarkupSnapshot[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -184,8 +171,20 @@ export function MarkupOverlay({
   const noteInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  /** Active pointer drag for drawing or resizing the crop box. */
-  const cropDragRef = useRef<{ pointerId: number; anchor: Point } | null>(null);
+  /** Active pointer drag for drawing or resizing the crop box. `grab` is how
+   *  far the dragged corner is from the pointer that took hold of it, kept for
+   *  the whole drag so the corner never jumps to the pointer. `clickFrom` is
+   *  where a corner was pressed, until the press moves enough to be a drag. */
+  const cropDragRef = useRef<{
+    pointerId: number;
+    anchor: Point;
+    grab: Point;
+    mode: CropInteractionMode;
+    clickFrom?: Point | null;
+  } | null>(null);
+  /** The active crop anchor while a second press is down: a click finishes
+   *  from this anchor, while a fresh drag past MIN_CROP_SIZE replaces it. */
+  const cropPendingRef = useRef<CropAnchorState | null>(null);
   /** The fingers on a full page, by pointer id, and whether they scroll it. */
   const touchesRef = useRef(new Map<number, Point>());
   const panningRef = useRef(false);
@@ -219,9 +218,9 @@ export function MarkupOverlay({
     };
     return marks.map((mark) => {
       counts[mark.kind] += 1;
-      return { mark, label: describeMark(mark, counts[mark.kind]) };
+      return { mark, label: describeMark(mark, counts[mark.kind], words) };
     });
-  }, [marks]);
+  }, [marks, words]);
 
   // Updaters stay pure - React may call one more than once, and pushing
   // history from inside `setMarks` would then record the same step twice and
@@ -255,6 +254,7 @@ export function MarkupOverlay({
       setCropDraft(null);
       setCropAnchor(null);
       cropDragRef.current = null;
+      cropPendingRef.current = null;
       setSelected(null);
       if (focusedMarkId && !snapshot.marks.some((m) => m.id === focusedMarkId)) {
         setFocusedMarkId(null);
@@ -270,8 +270,8 @@ export function MarkupOverlay({
     setPast(past.slice(0, -1));
     setFuture((f) => [...f, { marks, crop }]);
     restore(prev);
-    setStatusMessage(prev.marks !== marks ? "Last mark undone." : "Last crop undone.");
-  }, [crop, marks, past, restore, setStatusMessage]);
+    setStatusMessage(prev.marks !== marks ? words.markUndone : words.cropUndone);
+  }, [crop, words, marks, past, restore, setStatusMessage]);
 
   const redo = useCallback(() => {
     const next = future[future.length - 1];
@@ -279,8 +279,8 @@ export function MarkupOverlay({
     setFuture(future.slice(0, -1));
     setPast((p) => [...p, { marks, crop }]);
     restore(next);
-    setStatusMessage(next.marks !== marks ? "Mark redone." : "Crop redone.");
-  }, [crop, future, marks, restore, setStatusMessage]);
+    setStatusMessage(next.marks !== marks ? words.markRedone : words.cropRedone);
+  }, [crop, future, words, marks, restore, setStatusMessage]);
 
   /** The note still open in the text box, as a mark - null if there's nothing
    *  in it worth keeping. */
@@ -302,9 +302,9 @@ export function MarkupOverlay({
     setTyping(null);
     if (mark) {
       commit([...marks, mark]);
-      setStatusMessage(`${describeMark(mark, 1)} added.`);
+      setStatusMessage(formatMessage(words.markAdded, { mark: describeMark(mark, 1, words) }));
     }
-  }, [commit, marks, setStatusMessage, typedMark]);
+  }, [commit, words, marks, setStatusMessage, typedMark]);
 
   // Committed marks accumulate here (unlike the recording overlay, where they
   // fade into the replay), so the hook hands each finished shape to the undo
@@ -313,16 +313,17 @@ export function MarkupOverlay({
     (m: Mark) => {
       const sameKindCount = marks.filter((existing) => existing.kind === m.kind).length + 1;
       commit([...marks, m]);
-      setStatusMessage(`${describeMark(m, sameKindCount)} created.`);
+      const mark = describeMark(m, sameKindCount, words);
+      setStatusMessage(formatMessage(words.markCreated, { mark }));
     },
-    [commit, marks, setStatusMessage],
+    [commit, words, marks, setStatusMessage],
   );
 
   const onAnchor = useCallback(
     (_point: { x: number; y: number }, t: TwoPointTool) => {
-      setStatusMessage(anchorStatusMessage(t));
+      setStatusMessage(anchorStatus(t, words));
     },
-    [setStatusMessage],
+    [words, setStatusMessage],
   );
 
   const {
@@ -338,6 +339,7 @@ export function MarkupOverlay({
 
   const cancelCropInteraction = useCallback(() => {
     cropDragRef.current = null;
+    cropPendingRef.current = null;
     setCropAnchor(null);
     setCropDraft(null);
   }, []);
@@ -345,8 +347,8 @@ export function MarkupOverlay({
   const cancelAnchor = useCallback(() => {
     cancelDrawing();
     cancelCropInteraction();
-    setStatusMessage("Placement cancelled.");
-  }, [cancelCropInteraction, cancelDrawing, setStatusMessage]);
+    setStatusMessage(words.placementCancelled);
+  }, [cancelCropInteraction, cancelDrawing, words, setStatusMessage]);
 
   const selectTool = useCallback(
     (next: Tool) => {
@@ -366,15 +368,41 @@ export function MarkupOverlay({
   const reticleActive =
     !typing &&
     !blocked &&
-    (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur" || tool === "crop");
+    // A crop corner picked up with any tool can be put down from the keyboard.
+    (cropAnchor?.mode === "resize" ||
+      tool === "box" ||
+      tool === "arrow" ||
+      tool === "text" ||
+      tool === "blur" ||
+      tool === "crop");
+
+  // The bar's rows depend on the window's width and on touch-sized buttons.
+  const [toolbarClearance, setToolbarClearance] = useState(TOOLBAR_CLEARANCE);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const bar = surface?.querySelector("[data-tellfix-dock]")?.lastElementChild;
+    if (!fullPage || !surface || !bar) return;
+    const measure = () => {
+      const covered = Math.ceil(surface.getBoundingClientRect().bottom - bar.getBoundingClientRect().top);
+      setToolbarClearance(Math.max(TOOLBAR_CLEARANCE, covered));
+    };
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [fullPage]);
 
   /** The part of a full page on screen above the toolbar, in stage pixels. */
   const visiblePart = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return null;
-    const height = Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE);
+    const height = Math.max(1, scroller.clientHeight - toolbarClearance);
     return { x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth, height };
-  }, []);
+  }, [toolbarClearance]);
 
   /** Where a note asked for at `point` can be typed: on the part of the page
    *  that is on screen, clear of the toolbar and what is above it. */
@@ -407,9 +435,9 @@ export function MarkupOverlay({
         if (point.x < seen.x + margin) scroller.scrollLeft = point.x - margin;
         else if (point.x > seen.x + seen.width - margin) scroller.scrollLeft = point.x - seen.width + margin;
       }
-      if (tool === "crop" && cropAnchor) {
+      if (cropAnchor && (tool === "crop" || cropAnchor.mode === "resize")) {
         const clamped = clampPointToStage(point, stageSize());
-        setCropDraft(normalizeBox(cropAnchor, clamped));
+        setCropDraft(normalizeBox(cropAnchor.point, clamped));
         return;
       }
       previewTo(point);
@@ -420,28 +448,41 @@ export function MarkupOverlay({
   const handleReticleActivate = useCallback(
     (point: Point) => {
       if (typing) return;
+      if (cropAnchor?.mode === "resize") {
+        const clamped = clampPointToStage(point, stageSize());
+        const nextBox = normalizeBox(cropAnchor.point, clamped);
+        if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage(words.cropUpdated);
+          }
+          setCropAnchor(null);
+          setCropDraft(null);
+        }
+        return;
+      }
       if (tool === "text") {
         typedByKeyboard.current = true;
         setTyping({ ...noteAt(point), value: "" });
-        setStatusMessage("Text input opened.");
+        setStatusMessage(words.textInputOpened);
         return;
       }
       if (tool === "crop") {
         const clamped = clampPointToStage(point, stageSize());
         if (!cropAnchor) {
-          setCropAnchor(clamped);
+          setCropAnchor({ point: clamped, mode: "create" });
           setCropDraft(normalizeBox(clamped, clamped));
-          setStatusMessage(
-            "Crop start corner set. Move to opposite corner and press Enter to finish, or Escape to cancel.",
-          );
+          setStatusMessage(words.cropStartSet);
           return;
         }
-        const nextBox = normalizeBox(cropAnchor, clamped);
+        const nextBox = normalizeBox(cropAnchor.point, clamped);
         if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
-          commitCrop(nextBox);
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage(words.cropUpdated);
+          }
           setCropAnchor(null);
           setCropDraft(null);
-          setStatusMessage("Crop area updated.");
         }
         return;
       }
@@ -450,7 +491,7 @@ export function MarkupOverlay({
         placePoint(tool, point);
       }
     },
-    [commitCrop, cropAnchor, noteAt, placePoint, setStatusMessage, stageSize, tool, typing],
+    [commitCrop, crop, cropAnchor, words, noteAt, placePoint, setStatusMessage, stageSize, tool, typing],
   );
 
   const reticleBounds = useMemo(
@@ -495,7 +536,7 @@ export function MarkupOverlay({
       commit(marks.filter((m) => m.id !== selected));
       setSelected(null);
       setFocusedMarkId(null);
-      setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
+      setStatusMessage(removed ? formatMessage(words.markDeleted, { mark: removed.label }) : words.markDeletedAny);
       // The mark or the button that deleted it had focus, and can't keep it.
       if (focusedMarkId !== selected) markPointerInteraction();
       surfaceRef.current?.focus();
@@ -503,16 +544,19 @@ export function MarkupOverlay({
       return;
     }
     if (tool === "crop" && crop) {
+      cancelCropInteraction();
       commitCrop(null);
-      setStatusMessage("Crop cleared.");
+      setStatusMessage(words.cropCleared);
     }
   }, [
+    cancelCropInteraction,
     clearPointerInteraction,
     commit,
     commitCrop,
     crop,
     focusedMarkId,
     labeledMarks,
+    words,
     markPointerInteraction,
     marks,
     selected,
@@ -532,13 +576,13 @@ export function MarkupOverlay({
   }, [anchor, cancelDrawing, captureFailed]);
 
   useEffect(
-    () => (capturePending ? announce("Freezing the page...", "polite") : undefined),
-    [capturePending, announce],
+    () => (capturePending ? announce(latest.current.markupFreezing, "polite") : undefined),
+    [capturePending, announce, latest],
   );
 
   useEffect(
-    () => (captureFailed ? announce("Couldn't grab the screenshot", "assertive") : undefined),
-    [captureFailed, announce],
+    () => (captureFailed ? announce(latest.current.markupCaptureFailed, "assertive") : undefined),
+    [captureFailed, announce, latest],
   );
 
   useEffect(() => {
@@ -548,7 +592,7 @@ export function MarkupOverlay({
       // history keys are off with their buttons.
       if (typing || blocked || isTyping(e)) return;
       const scroller = scrollRef.current;
-      const page = scroller ? Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE) : 0;
+      const page = scroller ? Math.max(1, scroller.clientHeight - toolbarClearance) : 0;
       const by: Record<string, number> = { PageDown: page, PageUp: -page, End: Infinity, Home: -Infinity };
       const step = by[e.key];
       if (scroller && step !== undefined && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -587,7 +631,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [blocked, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
+  }, [blocked, redo, removeSelected, selectTool, shortcutMode, toolbarClearance, typing, undo]);
 
   const beginCropHandleDrag = useCallback(
     (corner: CropCorner, e: React.PointerEvent) => {
@@ -597,7 +641,16 @@ export function MarkupOverlay({
       setConfirmDiscard(false);
       if (typing) commitTyping();
       const opposite = oppositeCorner(crop, corner);
-      cropDragRef.current = { pointerId: e.pointerId, anchor: opposite };
+      const at = toStagePoint(e);
+      const held = { x: 2 * crop.x + crop.width - opposite.x, y: 2 * crop.y + crop.height - opposite.y };
+      cropPendingRef.current = null;
+      cropDragRef.current = {
+        pointerId: e.pointerId,
+        anchor: opposite,
+        grab: { x: held.x - at.x, y: held.y - at.y },
+        mode: "resize",
+        clickFrom: at,
+      };
       setCropAnchor(null);
       setCropDraft(crop);
       try {
@@ -606,8 +659,25 @@ export function MarkupOverlay({
         /* continue without pointer capture */
       }
     },
-    [blocked, commitTyping, crop, reticle, typing],
+    [blocked, commitTyping, crop, reticle, toStagePoint, typing],
   );
+
+  /** Where the pointer has the crop corner it is dragging, kept on the stage. */
+  const cropCornerAt = (e: React.PointerEvent, grab: Point): Point => {
+    const p = toStagePoint(e);
+    return clampPointToStage({ x: p.x + grab.x, y: p.y + grab.y }, stageSize());
+  };
+
+  /** Whether the press on a crop corner is still a click. Once it has moved
+   *  far enough to be a drag it stays one, even back where it started. */
+  const isCornerClick = (e: React.PointerEvent): boolean => {
+    const drag = cropDragRef.current;
+    if (!drag?.clickFrom) return false;
+    const p = toStagePoint(e);
+    if (Math.hypot(p.x - drag.clickFrom.x, p.y - drag.clickFrom.y) <= CROP_CLICK_SLOP) return true;
+    drag.clickFrom = null;
+    return false;
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     // Ignore clicks on the vertical scrollbar track in full-page mode.
@@ -631,7 +701,7 @@ export function MarkupOverlay({
         cancelCropInteraction();
         return;
       }
-      panningRef.current = tool === "select";
+      panningRef.current = tool === "select" && cropAnchor?.mode !== "resize";
     }
     reticle.markPointerInteraction();
     // Back on the canvas: the user chose to keep going.
@@ -643,14 +713,34 @@ export function MarkupOverlay({
     }
     if (blocked) return;
     const p = toStagePoint(e);
+    if (cropAnchor?.mode === "resize") {
+      if (e.button > 0) return;
+      setSelected(null);
+      const clamped = clampPointToStage(p, stageSize());
+      cropPendingRef.current = cropAnchor;
+      cropDragRef.current = { pointerId: e.pointerId, anchor: cropAnchor.point, grab: { x: 0, y: 0 }, mode: "resize" };
+      setCropDraft(normalizeBox(cropAnchor.point, clamped));
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* continue without pointer capture */
+      }
+      return;
+    }
     if (tool === "crop") {
       // A right click opens a menu, and its release may never come.
       if (e.button > 0) return;
       setSelected(null);
       const clamped = clampPointToStage(p, stageSize());
-      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped };
-      setCropAnchor(null);
-      setCropDraft(normalizeBox(clamped, clamped));
+      const prior = cropAnchor?.mode === "create" ? cropAnchor : null;
+      cropPendingRef.current = prior;
+      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped, grab: { x: 0, y: 0 }, mode: "create" };
+      if (prior) {
+        setCropDraft(normalizeBox(prior.point, clamped));
+      } else {
+        setCropAnchor(null);
+        setCropDraft(normalizeBox(clamped, clamped));
+      }
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -664,7 +754,7 @@ export function MarkupOverlay({
       if (hit) {
         const hitLabel = labeledMarks.find((entry) => entry.mark.id === hit)?.label;
         if (hitLabel) {
-          setStatusMessage(`${hitLabel} selected. Press Delete or Backspace to remove.`);
+          setStatusMessage(formatMessage(words.markSelected, { mark: hitLabel }));
         }
       }
       return;
@@ -672,7 +762,7 @@ export function MarkupOverlay({
     if (tool === "text") {
       typedByKeyboard.current = false;
       setTyping({ ...noteAt(p), value: "" });
-      setStatusMessage("Text input opened.");
+      setStatusMessage(words.textInputOpened);
       return;
     }
     if (isDragTool(tool)) {
@@ -695,8 +785,26 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      if (isCornerClick(e)) return;
+      const corner = cropCornerAt(e, activeCropDrag.grab);
+      const dragBox = normalizeBox(activeCropDrag.anchor, corner);
+      const pendingAnchor = cropPendingRef.current;
+      if (pendingAnchor) {
+        if (activeCropDrag.mode === "create" && dragBox.width >= MIN_CROP_SIZE && dragBox.height >= MIN_CROP_SIZE) {
+          cropPendingRef.current = null;
+          setCropAnchor(null);
+          setCropDraft(dragBox);
+        } else {
+          setCropDraft(normalizeBox(pendingAnchor.point, corner));
+        }
+      } else {
+        setCropDraft(dragBox);
+      }
+      return;
+    }
+    if (!blocked && cropAnchor) {
       const clamped = clampPointToStage(toStagePoint(e), stageSize());
-      setCropDraft(normalizeBox(activeCropDrag.anchor, clamped));
+      setCropDraft(normalizeBox(cropAnchor.point, clamped));
       return;
     }
     extend(e);
@@ -711,19 +819,75 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      const cornerClick = isCornerClick(e);
       cropDragRef.current = null;
+      const pendingAnchor = cropPendingRef.current;
+      cropPendingRef.current = null;
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         /* ignore when capture was not held */
       }
-      const clamped = clampPointToStage(toStagePoint(e), stageSize());
-      const nextBox = normalizeBox(activeCropDrag.anchor, clamped);
+      const corner = cropCornerAt(e, activeCropDrag.grab);
+      const nextBox = normalizeBox(activeCropDrag.anchor, corner);
+      const isValidBox = nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE;
+
+      if (e.type === "pointercancel") {
+        if (pendingAnchor) {
+          setCropAnchor(pendingAnchor);
+          setCropDraft(pendingAnchor.mode === "resize" ? null : normalizeBox(pendingAnchor.point, pendingAnchor.point));
+        } else {
+          setCropDraft(null);
+        }
+        return;
+      }
+
+      if (pendingAnchor) {
+        if (activeCropDrag.mode === "create" && isValidBox) {
+          setCropAnchor(null);
+          setCropDraft(null);
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage(words.cropUpdated);
+          }
+          return;
+        }
+        const anchoredBox = normalizeBox(pendingAnchor.point, corner);
+        if (anchoredBox.width >= MIN_CROP_SIZE && anchoredBox.height >= MIN_CROP_SIZE) {
+          setCropAnchor(null);
+          setCropDraft(null);
+          if (!cropsEqual(anchoredBox, crop)) {
+            commitCrop(anchoredBox);
+            setStatusMessage(words.cropUpdated);
+          }
+          return;
+        }
+        setCropAnchor(pendingAnchor);
+        setCropDraft(pendingAnchor.mode === "resize" ? null : anchoredBox);
+        return;
+      }
+
+      if (cornerClick) {
+        setCropAnchor({ point: activeCropDrag.anchor, mode: "resize" });
+        setCropDraft(null);
+        setStatusMessage(words.cropResizeSet);
+        return;
+      }
+
+      if (activeCropDrag.mode === "create" && !isValidBox) {
+        setCropAnchor({ point: activeCropDrag.anchor, mode: "create" });
+        setCropDraft(normalizeBox(activeCropDrag.anchor, activeCropDrag.anchor));
+        setStatusMessage(words.cropStartSet);
+        return;
+      }
+
+      setCropAnchor(null);
       setCropDraft(null);
-      if (e.type === "pointercancel") return;
-      if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+      // Let go where it was taken hold of: nothing to undo.
+      if (cropsEqual(nextBox, crop)) return;
+      if (isValidBox) {
         commitCrop(nextBox);
-        setStatusMessage("Crop area updated.");
+        setStatusMessage(words.cropUpdated);
       }
       return;
     }
@@ -815,6 +979,8 @@ export function MarkupOverlay({
   // has to be folded in here or it's silently dropped. The marks go on even
   // without a screenshot: they are still the report's region.
   const done = () => {
+    cancelDrawing();
+    cancelCropInteraction();
     const mark = typedMark();
     setTyping(null);
     const finalMarks = mark ? [...marks, mark] : marks;
@@ -846,8 +1012,17 @@ export function MarkupOverlay({
     else surfaceRef.current?.focus();
   }, [noteOpen]);
 
-  const cursor = blocked || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const cursor = blocked
+    ? "cursor-default"
+    : cropAnchor?.mode === "resize"
+      ? "cursor-crosshair"
+      : tool === "select"
+        ? "cursor-default"
+        : tool === "text"
+          ? "cursor-text"
+          : "cursor-crosshair";
 
+  const activeCropAnchor = captureFailed ? null : cropAnchor;
   const visibleCrop = captureFailed ? crop : (cropDraft ?? crop);
   const currentStage = { width: pageWidth ?? window.innerWidth, height: stageHeight ?? window.innerHeight };
 
@@ -884,7 +1059,7 @@ export function MarkupOverlay({
         <KeyboardReticle
           position={reticle.position}
           visible={reticle.visible}
-          anchor={anchor ?? cropAnchor}
+          anchor={anchor ?? activeCropAnchor?.point ?? null}
           color={color}
         />
         {focusedBounds && (
@@ -936,10 +1111,12 @@ export function MarkupOverlay({
         )}
       </svg>
 
-      {crop && !cropDraft && !captureFailed && <CropHandles crop={crop} onCornerPointerDown={beginCropHandleDrag} />}
+      {crop && (!cropDraft || cropsEqual(cropDraft, crop)) && !captureFailed && (
+        <CropHandles crop={crop} onCornerPointerDown={beginCropHandleDrag} />
+      )}
 
       {labeledMarks.length > 0 && (
-        <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
+        <div role="group" aria-label={words.marksGroup} className="pointer-events-none absolute inset-0">
           {labeledMarks.map(({ mark, label }) => {
             const b = boundsOf(mark);
             const isSelected = selected === mark.id;
@@ -955,10 +1132,10 @@ export function MarkupOverlay({
                   e.stopPropagation();
                   if (isSelected) {
                     setSelected(null);
-                    setStatusMessage(`${label} deselected.`);
+                    setStatusMessage(formatMessage(words.markDeselected, { mark: label }));
                   } else {
                     setSelected(mark.id);
-                    setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
+                    setStatusMessage(formatMessage(words.markSelected, { mark: label }));
                   }
                 }}
                 className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring [--focus-ring-width:2px]"
@@ -996,13 +1173,13 @@ export function MarkupOverlay({
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={requestCancel} />
-      <AnchorDismissLayer active={anchor !== null || cropAnchor !== null} onDismiss={cancelAnchor} />
+      <AnchorDismissLayer active={anchor !== null || activeCropAnchor !== null} onDismiss={cancelAnchor} />
       <div
         ref={surfaceRef}
         role="application"
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
-        aria-label={canvasAriaLabel(tool)}
+        aria-label={canvasLabel(words.canvasMarkup, tool, words)}
         className={`fixed inset-0 z-[2147483647] select-none overflow-hidden focus-ring-none touch-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
@@ -1022,7 +1199,7 @@ export function MarkupOverlay({
             className={`absolute inset-0 overflow-y-auto overscroll-contain ${waiting ? "" : "bg-black/30"} ${
               pageWidth > window.innerWidth ? "overflow-x-auto" : "overflow-x-hidden"
             }`}
-            style={{ paddingBottom: stageHeight === null ? undefined : TOOLBAR_CLEARANCE }}
+            style={{ paddingBottom: stageHeight === null ? undefined : toolbarClearance }}
           >
             <div ref={stageRef} className="relative" style={{ width: pageWidth, height: stageHeight ?? "100%" }}>
               {stageContent}
@@ -1051,7 +1228,7 @@ export function MarkupOverlay({
           statusSlot={
             confirming ? (
               <DiscardStrip
-                message={isReEditing ? "Discard your changes?" : "Discard your marks?"}
+                message={isReEditing ? words.markupDiscardChanges : words.markupDiscardMarks}
                 onKeep={keepEditing}
                 onDiscard={() => {
                   setConfirmDiscard(false);
@@ -1063,7 +1240,7 @@ export function MarkupOverlay({
               />
             ) : capturePending ? (
               // Static words, not a spinner: nothing in the widget moves.
-              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
+              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{words.markupFreezing}</span>
             ) : captureFailed ? (
               <div
                 role={hasProvider ? undefined : "alert"}
@@ -1072,34 +1249,37 @@ export function MarkupOverlay({
                 className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl"
               >
                 <ImageOff className="h-4 w-4 shrink-0 text-muted" />
-                <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
+                <span className="text-xs text-default">{words.markupCaptureFailed}</span>
                 {onRetryCapture && (
                   <button
                     type="button"
-                    onClick={onRetryCapture}
-                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+                    onClick={() => {
+                      cancelCropInteraction();
+                      onRetryCapture();
+                    }}
+                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover active:bg-brand-hover"
                   >
-                    Retry capture
+                    {words.markupRetryCapture}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={done}
-                  className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                  className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
                 >
-                  Continue without screenshot
+                  {words.markupContinueWithout}
                 </button>
               </div>
             ) : selectedEntry ? (
               // Words only: a button here would cover marks that were in reach
               // a moment ago, and Delete is in the toolbar.
               <span className="rounded-md bg-elevated px-3 py-1 text-center text-sm text-default">
-                {selectedEntry.label} selected. Press Delete or Backspace to remove.
+                {formatMessage(words.markSelected, { mark: selectedEntry.label })}
               </span>
             ) : (
               // Say plainly that this is a picture: people otherwise try to click
               // the page, which Record is for.
-              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
+              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint ?? words.markupHint}</span>
             )
           }
           onTool={(t) => {
@@ -1148,29 +1328,29 @@ function CropMask({ crop, stage }: { crop: Box; stage: { width: number; height: 
 
 const CROP_HANDLES: {
   corner: CropCorner;
-  label: string;
+  label: "markupCropTopLeft" | "markupCropTopRight" | "markupCropBottomLeft" | "markupCropBottomRight";
   cursor: string;
   x: (b: Box) => number;
   y: (b: Box) => number;
 }[] = [
-  { corner: "nw", label: "Resize top-left crop corner", cursor: "cursor-nwse-resize", x: (b) => b.x, y: (b) => b.y },
+  { corner: "nw", label: "markupCropTopLeft", cursor: "cursor-nwse-resize", x: (b) => b.x, y: (b) => b.y },
   {
     corner: "ne",
-    label: "Resize top-right crop corner",
+    label: "markupCropTopRight",
     cursor: "cursor-nesw-resize",
     x: (b) => b.x + b.width,
     y: (b) => b.y,
   },
   {
     corner: "sw",
-    label: "Resize bottom-left crop corner",
+    label: "markupCropBottomLeft",
     cursor: "cursor-nesw-resize",
     x: (b) => b.x,
     y: (b) => b.y + b.height,
   },
   {
     corner: "se",
-    label: "Resize bottom-right crop corner",
+    label: "markupCropBottomRight",
     cursor: "cursor-nwse-resize",
     x: (b) => b.x + b.width,
     y: (b) => b.y + b.height,
@@ -1184,21 +1364,24 @@ function CropHandles({
   crop: Box;
   onCornerPointerDown: (corner: CropCorner, e: React.PointerEvent) => void;
 }) {
+  const words = useWidgetMessages();
   return (
     <>
       {CROP_HANDLES.map(({ corner, label, cursor, x, y }) => (
         <div
           key={corner}
-          title={label}
+          title={words[label]}
           aria-hidden="true"
           data-crop-handle={corner}
           onPointerDown={(e) => onCornerPointerDown(corner, e)}
-          className={`absolute h-[14px] w-[14px] rounded-sm border border-interactive bg-elevated shadow-3xl ${cursor}`}
+          className={`absolute flex h-[24px] w-[24px] -translate-x-1/2 -translate-y-1/2 items-center justify-center pointer-coarse:h-[44px] pointer-coarse:w-[44px] ${cursor}`}
           style={{
-            left: Math.round(x(crop) - 7),
-            top: Math.round(y(crop) - 7),
+            left: Math.round(x(crop)),
+            top: Math.round(y(crop)),
           }}
-        />
+        >
+          <span className="h-[14px] w-[14px] rounded-sm border border-interactive bg-elevated shadow-3xl" />
+        </div>
       ))}
     </>
   );

@@ -189,6 +189,12 @@ export interface SubmitInput {
   /** Reporter name captured by the widget when the host app did not identify
    *  the visitor with a name. Never overwrites a host identity name. */
   name?: string;
+  /** Custom form field answers captured by the widget. Appended after
+   *  host-supplied `setFields()` entries; one whose label the host already uses
+   *  is sent as "Label (form)". */
+  formFields?: ReportField[];
+  /** Supporting files attached by the reporter. */
+  attachments?: File[];
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -410,7 +416,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email, name, formFields, attachments }: SubmitInput,
     signal: AbortSignal,
   ): Promise<SubmitResult> => {
     // A sign-in during capture must not link the guest's contact fields to a new account.
@@ -445,7 +451,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
         slowInteractions: feature ? undefined : (heldSlow === null ? ctx.slowInteractions?.() : heldSlow)?.(),
         identity,
-        fields: ctx.fields(),
+        fields: mergeReportFields(ctx.fields(), formFields),
         selector: region?.selector,
         comment: comment ?? undefined,
         forAgent,
@@ -456,6 +462,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       screenshot: screenshot ?? undefined,
       session: session ?? undefined,
       audio: voiceNote,
+      ...(attachments && attachments.length > 0 && { attachments }),
     };
     // The host's last word: scrub what it may not send, or drop the report.
     const outgoing = ctx.beforeSend ? await ctx.beforeSend(report) : report;
@@ -732,4 +739,45 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       set(EMPTY);
     },
   };
+}
+
+const MAX_REPORT_FIELDS = 30;
+const MAX_REPORT_FIELD_LABEL = 60;
+const MAX_REPORT_FIELD_VALUE = 500;
+
+/** `label`, or "label (form)" when it is taken: webhooks send fields as an
+ *  object by label, so two alike would leave only one of the values. */
+function freeLabel(label: string, taken: Set<string>): string {
+  let free = label;
+  for (let n = 1; taken.has(free.toLowerCase()); n++) {
+    const suffix = n === 1 ? " (form)" : ` (form ${n})`;
+    free = label.slice(0, MAX_REPORT_FIELD_LABEL - suffix.length) + suffix;
+  }
+  return free;
+}
+
+/** Combines host-supplied `setFields()` entries with widget custom form field
+ *  answers. Host fields come first and keep their labels. Past the limit the
+ *  host's last fields go, not what the reporter filled in. */
+function mergeReportFields(
+  hostFields: ReportField[] | undefined,
+  formFields: ReportField[] | undefined,
+): ReportField[] | undefined {
+  if (!formFields?.length) return hostFields;
+  const answers = formFields
+    .map((field) => ({
+      ...field,
+      label: field.label.trim().slice(0, MAX_REPORT_FIELD_LABEL),
+      value: field.value.trim().slice(0, MAX_REPORT_FIELD_VALUE),
+    }))
+    .filter((field) => field.label && field.value)
+    .slice(0, MAX_REPORT_FIELDS);
+  const merged = (hostFields ?? []).slice(0, MAX_REPORT_FIELDS - answers.length);
+  const taken = new Set(merged.map((field) => field.label.trim().toLowerCase()));
+  for (const answer of answers) {
+    const label = freeLabel(answer.label, taken);
+    taken.add(label.toLowerCase());
+    merged.push({ ...answer, label });
+  }
+  return merged.length > 0 ? merged : undefined;
 }

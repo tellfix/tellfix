@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 
-export interface PanelHeaderProps {
+interface PanelHeaderProps {
   title: ReactNode;
   titleId?: string;
+  logoUrl?: string;
   onClose: () => void;
   closeLabel?: string;
   closeAutoFocus?: boolean;
@@ -15,19 +17,33 @@ export interface PanelHeaderProps {
 export function PanelHeader({
   title,
   titleId,
+  logoUrl,
   onClose,
-  closeLabel = "Close",
+  closeLabel,
   closeAutoFocus,
   className = "mb-3",
 }: PanelHeaderProps) {
+  const m = useWidgetMessages();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showLogo = Boolean(logoUrl && failedUrl !== logoUrl);
   return (
     <div className={`${className} flex items-center justify-between gap-2`}>
-      <h2 id={titleId} className="text-sm font-bold text-emphasis">
-        {title}
-      </h2>
+      <div className="flex min-w-0 items-center gap-2">
+        {showLogo && (
+          <img
+            src={logoUrl}
+            alt=""
+            onError={() => setFailedUrl(logoUrl ?? null)}
+            className="max-h-6 max-w-24 w-auto shrink-0 object-contain"
+          />
+        )}
+        <h2 id={titleId} className="text-sm font-bold text-emphasis">
+          {title}
+        </h2>
+      </div>
       <IconButton
         onClick={onClose}
-        aria-label={closeLabel}
+        aria-label={closeLabel ?? m.close}
         autoFocus={closeAutoFocus}
         className="-mr-1 text-muted hover:text-emphasis"
       >

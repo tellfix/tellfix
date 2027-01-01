@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { vi } from "vitest";
 
 import { testEnv } from "./env.ts";
@@ -9,6 +10,46 @@ import { testEnv } from "./env.ts";
 export const SHOP = "demo-store.myshopify.com";
 export const INSTALLATION_ID = "gid://shopify/AppInstallation/4242";
 export const PRIMARY_DOMAIN = "https://shop.demo-brand.example";
+
+/** Signs a query the way Shopify does, for tests and the fake. */
+export function signQuery(params: Record<string, string>, secret: string): URLSearchParams {
+  const query = new URLSearchParams(params);
+  const message = [...query.entries()]
+    .map(([key, value]) => `${key}=${value}`)
+    .sort()
+    .join("&");
+  query.set("hmac", createHmac("sha256", secret).update(message).digest("hex"));
+  return query;
+}
+
+/** The header Shopify would send with this body. */
+export function webhookHmac(rawBody: string, secret: string): string {
+  return createHmac("sha256", secret).update(rawBody, "utf8").digest("base64");
+}
+
+/** A session token as App Bridge would issue one, for tests and the fake. */
+export function signSessionToken(
+  { shop, apiKey, apiSecret }: { shop: string; apiKey: string; apiSecret: string },
+  over: Record<string, unknown> = {},
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = enc({ alg: "HS256", typ: "JWT" });
+  const payload = enc({
+    iss: `https://${shop}/admin`,
+    dest: `https://${shop}`,
+    aud: apiKey,
+    sub: "1",
+    exp: now + 60,
+    nbf: now,
+    iat: now,
+    jti: crypto.randomUUID(),
+    sid: crypto.randomUUID(),
+    ...over,
+  });
+  const signature = createHmac("sha256", apiSecret).update(`${header}.${payload}`).digest("base64url");
+  return `${header}.${payload}.${signature}`;
+}
 
 export interface ShopifyCall {
   path: string;

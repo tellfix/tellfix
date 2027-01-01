@@ -1,7 +1,7 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import type { IntegrationProvider } from "@tellfix/shared";
 
-export interface DestinationEditorProps {
+interface DestinationEditorProps {
   projectId: string;
   projectName: string;
   teamId: string;

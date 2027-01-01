@@ -10,8 +10,7 @@ import { InlineRetryError } from "./ui/inline-retry-error";
 import { Select } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
-const selectClass =
-  "h-8 min-w-0 max-w-72 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const selectClass = "h-8 min-w-0 max-w-72 rounded-md border border-interactive px-2 text-xs text-emphasis";
 
 /** Which feature a feature request counts toward, and the way to change it. */
 export function IssueFeature({

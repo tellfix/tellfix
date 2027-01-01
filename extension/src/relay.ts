@@ -10,12 +10,18 @@ import { ask, type ContentMessage, type WireReport } from "./messages.ts";
 
 /** Each file of a report as a `data:` URL: runtime messages carry JSON. */
 export async function toWire(report: BridgeReport): Promise<WireReport> {
-  const { screenshot, session, audio, ...rest } = report;
+  const { screenshot, session, audio, attachments, ...rest } = report;
   return {
     ...rest,
     ...(screenshot && { screenshot: await dataUrl(screenshot) }),
     ...(session && { session: await dataUrl(session) }),
     ...(audio && { audio: await dataUrl(audio) }),
+    ...(attachments &&
+      attachments.length > 0 && {
+        attachments: await Promise.all(
+          attachments.map(async (file) => ({ name: file.name, data: await dataUrl(file) })),
+        ),
+      }),
   };
 }
 

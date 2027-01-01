@@ -1,5 +1,5 @@
 /** How long the UI may take to arrive before opening it counts as failed. */
-export const UI_LOAD_TIMEOUT_MS = 10_000;
+const UI_LOAD_TIMEOUT_MS = 10_000;
 
 class TimedOutError extends Error {
   override name = "TimedOutError";
