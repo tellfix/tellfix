@@ -6,9 +6,13 @@ import type {
   ProjectKey,
   Region,
   WidgetAccess,
+  WidgetCopyOverrides,
+  WidgetFormField,
+  WidgetLocaleSetting,
 } from "@tellfix/shared";
-import { forgetReviewToken, rememberLinkOnly, rememberedLinkOnly, takeReviewToken } from "./review.ts";
+import { forgetReviewToken, rememberHold, rememberedHold, takeReviewToken } from "./review.ts";
 import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
+import { parseWidgetTargeting } from "./targeting.ts";
 import { untracked } from "./trail.ts";
 
 /** A finished report, as handed to a `Transport`. Core does not know about
@@ -28,6 +32,8 @@ export interface Report {
   session?: Blob;
   /** Voice note, or the mic track of a recording. */
   audio?: Blob;
+  /** Supporting files attached by the reporter. */
+  attachments?: File[];
 }
 
 /** What a transport reports back. `id` is whatever the receiving side assigned,
@@ -133,10 +139,11 @@ export function tellfixTransport({
   let reviewToken = reviewLinks ? takeReviewToken() : null;
   // One check per page load: the next one asks again.
   let checked: Promise<WidgetAccess> | null = null;
-  // A project that hid the widget last time is likely link-only still: its
-  // launcher waits for this page load's answer instead of flashing up. Every
-  // other project's shows at once, as it did before review links.
-  const hold = reviewLinks && rememberedLinkOnly(projectKey);
+  // A project that hid the widget last time is likely link-only still, and one
+  // with targeting rules may hide it on this page: the launcher waits for this
+  // page load's answer instead of flashing up. Every other project's shows at
+  // once, as it did before review links.
+  const hold = reviewLinks && rememberedHold(projectKey);
 
   return {
     async send(report, signal) {
@@ -164,6 +171,11 @@ export function tellfixTransport({
         }
         if (report.audio && report.audio.size > 0) {
           fd.append("audio", report.audio, audioFilename(report.audio.type));
+        }
+        if (report.attachments) {
+          for (const attachment of report.attachments) {
+            fd.append("attachments", attachment, attachment.name);
+          }
         }
         return { method: "POST", body: fd, mode: "cors", credentials, headers: requestHeaders, signal };
       };
@@ -240,7 +252,7 @@ function checkAccess(
   });
   const asked = askAccess(endpoint, projectKey, reviewToken, credentials).then((answer) => {
     // Only an answer from the backend is remembered, not a failure to get one.
-    if (answer) rememberLinkOnly(projectKey, !answer.show);
+    if (answer) rememberHold(projectKey, !answer.show || answer.targeting !== undefined);
     return answer ?? SHOW_WIDGET;
   });
   return Promise.race([asked, late]).finally(() => clearTimeout(timer));
@@ -275,6 +287,26 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const formFields = parseFormFields(answer.formFields);
+    const widgetLocale = isWidgetLocaleSetting(answer.widgetLocale) ? answer.widgetLocale : undefined;
+    const widgetCopy = parseWidgetCopy(answer.widgetCopy);
+    const targeting = parseWidgetTargeting(answer.targeting);
+    const widgetColor =
+      typeof answer.widgetColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(answer.widgetColor)
+        ? answer.widgetColor
+        : undefined;
+    const widgetLauncherStyle =
+      answer.widgetLauncherStyle === "circle" ||
+      answer.widgetLauncherStyle === "pill" ||
+      answer.widgetLauncherStyle === "tab"
+        ? answer.widgetLauncherStyle
+        : undefined;
+    const widgetLauncherLabel =
+      typeof answer.widgetLauncherLabel === "string" && answer.widgetLauncherLabel.trim().length > 0
+        ? answer.widgetLauncherLabel.trim().slice(0, 24)
+        : undefined;
+    const widgetLogoUrl =
+      typeof answer.widgetLogoUrl === "string" && answer.widgetLogoUrl.length > 0 ? answer.widgetLogoUrl : undefined;
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
@@ -282,10 +314,77 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(formFields && formFields.length > 0 && { formFields }),
+      ...(widgetLocale && { widgetLocale }),
+      ...(widgetCopy && { widgetCopy }),
+      ...(targeting && { targeting }),
+      ...(widgetColor && { widgetColor }),
+      ...(widgetLauncherStyle && { widgetLauncherStyle }),
+      ...(widgetLauncherLabel && { widgetLauncherLabel }),
+      ...(widgetLogoUrl && { widgetLogoUrl }),
     };
   } catch {
     return null;
   }
+}
+
+function parseFormFields(raw: unknown): WidgetFormField[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: WidgetFormField[] = [];
+  for (const item of raw) {
+    if (out.length >= 10 || !item || typeof item !== "object") continue;
+    const f = item as Record<string, unknown>;
+    if (typeof f.id !== "string" || !f.id.trim()) continue;
+    if (typeof f.label !== "string" || !f.label.trim()) continue;
+    if (f.type !== "select" && f.type !== "text" && f.type !== "textarea" && f.type !== "checkbox") continue;
+    if (typeof f.required !== "boolean") continue;
+    if (f.appliesTo !== "bug" && f.appliesTo !== "feature" && f.appliesTo !== "both") continue;
+    const options =
+      f.type === "select" && Array.isArray(f.options)
+        ? f.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0).slice(0, 20)
+        : undefined;
+    if (f.type === "select" && (!options || options.length === 0)) continue;
+    const placeholder =
+      (f.type === "text" || f.type === "textarea") && typeof f.placeholder === "string" && f.placeholder.trim()
+        ? f.placeholder.trim()
+        : undefined;
+    out.push({
+      id: f.id.trim(),
+      label: f.label.trim().slice(0, 60),
+      type: f.type,
+      ...(placeholder !== undefined && { placeholder }),
+      ...(options !== undefined && { options }),
+      required: f.required,
+      appliesTo: f.appliesTo,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+const WIDGET_LOCALE_SETTINGS: ReadonlySet<string> = new Set(["auto", "en", "es", "fr", "de", "pt", "ja", "nl", "it"]);
+
+function isWidgetLocaleSetting(value: unknown): value is WidgetLocaleSetting {
+  return typeof value === "string" && WIDGET_LOCALE_SETTINGS.has(value);
+}
+
+const WIDGET_COPY_KEYS = ["panelTitle", "screenshotLabel", "submitLabel", "confirmationMessage"] as const;
+
+function parseWidgetCopy(value: unknown): WidgetCopyOverrides | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const out: WidgetCopyOverrides = {};
+  let hasAny = false;
+  for (const key of WIDGET_COPY_KEYS) {
+    const raw = record[key];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        out[key] = trimmed;
+        hasAny = true;
+      }
+    }
+  }
+  return hasAny ? out : undefined;
 }
 
 /** The backend turned the report away for now: too many came from this

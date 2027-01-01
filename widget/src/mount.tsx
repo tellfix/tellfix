@@ -1,12 +1,6 @@
 import { createRoot } from "react-dom/client";
-import {
-  createTellfix,
-  optInChoice,
-  type TellfixOptions,
-  type Identity,
-  type ReportField,
-  type SentrySource,
-} from "@tellfix/core";
+import { createTellfix, optInChoice, type TellfixOptions } from "@tellfix/core";
+import type { TellfixHandle } from "@tellfix/core/bindings";
 import { TellfixProvider } from "@tellfix/react";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Position } from "./lib/position.ts";
@@ -48,37 +42,12 @@ export interface MountOptions extends TellfixOptions {
   emailCapture?: EmailCaptureMode;
   /** Override whether to show the optional guest name field. */
   nameCapture?: boolean;
+  /** Override the project's widget locale (`"auto"` or a built-in locale like `"fr"`). */
+  locale?: string;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
-export interface WidgetHandle {
-  /** Show the chooser. */
-  open(): void;
-  /** Go straight into a screenshot, a recording or a feature request,
-   *  skipping the chooser. */
-  start(mode: StartMode): void;
-  close(): void;
-  /** Who files from now on. `null` forgets them, for a sign-out, so later
-   *  reports carry no identity. */
-  identify(identity: Identity | null): void;
-  /** Replaces your app's details sent with every report. */
-  setFields(fields: ReportField[]): void;
-  /** Opt this user in: with `optIn`, our launcher shows. Remembered on this
-   *  site. */
-  enable(): void;
-  /** Opt this user out: with `optIn`, our launcher hides and an open widget
-   *  closes. Remembered on this site. */
-  disable(): void;
-  /** Whether this user has opted in, for your own "Help improve this app"
-   *  toggle. `tellfix:enabled-change` on `window` says when it changes. */
-  isEnabled(): boolean;
-  /** Where bug reports' Sentry ids come from: your Sentry namespace, ids
-   *  passed by hand (`{ eventId, replayId, traceId, dsn }`), `true` for
-   *  `window.Sentry` (the default), or `false` for none. */
-  setSentry(source: SentrySource): void;
-  /** Unmount the UI, remove it from the page and destroy the instance. */
-  destroy(): void;
-}
+export type WidgetHandle = TellfixHandle<StartMode>;
 
 /** Put the widget on the page. This is what the script-tag bundle calls; a
  *  React host should render `<TellfixWidget />` instead. `handoff` is for
@@ -100,6 +69,7 @@ export function mount(
     caption,
     emailCapture,
     nameCapture,
+    locale,
     ...options
   }: MountOptions,
   handoff?: LoaderHandoff,
@@ -140,6 +110,7 @@ export function mount(
           caption={caption}
           emailCapture={emailCapture}
           nameCapture={nameCapture}
+          locale={locale}
         />
       </LoaderHandoffContext>
     </TellfixProvider>,

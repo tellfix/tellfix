@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReportField } from "@tellfix/shared";
+import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { ImageOff, Pencil } from "./icons.tsx";
+import { Pencil } from "./icons.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
+import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
+import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
 import { ContentError } from "./ContentError.tsx";
 
@@ -28,9 +34,17 @@ export interface ComposerProps extends ComposerBaseProps {
   voiceClip?: Blob;
   /** The user deleted `voiceClip`: leave it out of the report. */
   onDeleteVoice?: () => void;
-  /** Send the report with what the user typed, the voice note, and their
-   *  optional email and name. Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
+  /** Send the report with what the user typed, the voice note, their optional
+   *  email and name, any attached files, and any custom form field answers.
+   *  Send is held while a voice note is still recording. */
+  onSubmit: (
+    text: string,
+    audio: Blob | null,
+    email?: string,
+    name?: string,
+    attachments?: File[],
+    formFields?: ReportField[],
+  ) => void;
 }
 
 export function Composer({
@@ -42,10 +56,12 @@ export function Composer({
   onDeleteVoice,
   capturePending,
   captureFailed,
+  onRetryCapture,
   position,
   onCancel,
   onEditMarkup,
   onSubmit,
+  formFields,
   caption,
   emailMode,
   defaultEmail,
@@ -58,11 +74,14 @@ export function Composer({
   onKeepEditing,
   onConfirmDiscard,
 }: ComposerProps) {
-  const [initialText] = useState(() =>
-    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
-  );
+  const m = useWidgetMessages();
+  const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "bug")));
+  const initialText = restored?.text ?? "";
   const [text, setText] = useState(initialText);
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "bug"), [formFields]);
+  const [attachments, setAttachments] = useState<File[]>([]);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
@@ -87,7 +106,11 @@ export function Composer({
   };
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null,
+    hasContent:
+      text.trim().length > 0 ||
+      audio !== null ||
+      attachments.length > 0 ||
+      hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: !!sessionReady || voiceDone,
     onDirtyChange,
     onCancel,
@@ -98,9 +121,16 @@ export function Composer({
 
   const { announce } = useLiveAnnouncer();
   useEffect(
-    () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
-    [capturePending, announce],
+    () => (capturePending ? announce(m.grabbingScreenshotAnnounce, "polite") : undefined),
+    [capturePending, announce, m.grabbingScreenshotAnnounce],
   );
+  const { pendingRef, retryButtonRef, editMarkupRef, handleRetryCapture } = useCaptureRetryFocus({
+    capturePending,
+    captureFailed,
+    screenshotUrl,
+    onRetryCapture,
+    fallbackRef: textareaRef,
+  });
 
   const canSend = !captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady;
   const block = useSubmitBlock(draft.voiceBusy, canSend);
@@ -108,19 +138,29 @@ export function Composer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next, formValues });
+  };
+
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (draft.showConfirm) draft.keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text, formValues: next });
   };
 
   return (
     <ComposerShell
-      title="Send feedback"
-      submitLabel="Send"
+      title={m.panelTitle}
+      submitLabel={m.submitLabel}
       position={position}
       caption={caption}
       emailMode={emailMode}
       defaultEmail={defaultEmail}
       showName={showName}
       defaultName={defaultName}
+      formFields={visibleFormFields}
+      formValues={formValues}
+      onFormFieldChange={handleFormFieldChange}
       draft={draft}
       canSend={canSend}
       block={block}
@@ -128,32 +168,38 @@ export function Composer({
         openTyping(true);
         textareaRef.current?.focus();
       }}
-      onSubmit={(trimmedEmail, trimmedName) => {
-        if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
+      onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
+        const files = attachments.length > 0 ? attachments : undefined;
+        if (reportFormFields) onSubmit(text, audio, trimmedEmail, trimmedName, files, reportFormFields);
+        else if (files) onSubmit(text, audio, trimmedEmail, trimmedName, files);
+        else if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, trimmedEmail);
         else onSubmit(text, audio);
       }}
     >
       {capturePending ? (
         // Static words, not a spinner: nothing in the widget moves.
-        <div className="mb-3 flex h-40 items-center justify-center rounded-lg bg-background">
-          <span className="text-xs text-muted">Grabbing the screenshot…</span>
+        <div
+          key="capture-pending"
+          ref={pendingRef}
+          tabIndex={-1}
+          className="mb-3 flex h-40 items-center justify-center rounded-lg bg-background focus-ring"
+        >
+          <span className="text-xs text-muted">{m.grabbingScreenshot}</span>
         </div>
       ) : captureFailed ? (
-        <p
-          role="alert"
-          aria-live="assertive"
-          className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
-        >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
-          through.
-        </p>
+        <CaptureFailedNotice
+          className="mb-3"
+          message={m.captureFailedBug}
+          onRetry={handleRetryCapture}
+          retryButtonRef={retryButtonRef}
+        />
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="mb-3 overflow-hidden rounded-lg">
             <img
               src={screenshotUrl}
-              alt={sessionSource === "replay" ? "Replay preview" : "Recording preview"}
+              alt={sessionSource === "replay" ? m.replayPreviewAlt : m.recordingPreviewAlt}
               className="max-h-44 w-full bg-background object-contain"
             />
           </div>
@@ -163,14 +209,19 @@ export function Composer({
         </>
       ) : screenshotUrl ? (
         <div className="relative mb-3 overflow-hidden rounded-lg">
-          <img src={screenshotUrl} alt="Captured screenshot" className="max-h-44 w-full bg-background object-contain" />
+          <img
+            src={screenshotUrl}
+            alt={m.capturedScreenshotAlt}
+            className="max-h-44 w-full bg-background object-contain"
+          />
           {onEditMarkup && (
             <button
+              ref={editMarkupRef}
               type="button"
               onClick={onEditMarkup}
-              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-interactive bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
             >
-              <Pencil className="h-3 w-3" /> Edit markup
+              <Pencil className="h-3 w-3" /> {m.editMarkup}
             </button>
           )}
         </div>
@@ -181,7 +232,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background">
         {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={draft.voiceKey}
@@ -202,34 +253,41 @@ export function Composer({
               maxLength={10000}
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
-              aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
+              aria-label={voiceDone ? m.additionalDetailsLabel : m.describeIssueLabel}
               {...block.field}
               onChange={(e) => handleTextChange(e.target.value)}
-              placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+              placeholder={voiceDone ? m.anythingToAddPlaceholder : m.describeIssuePlaceholder}
+              className="h-20 w-full resize-none rounded-xl bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}
       </div>
 
-      <ContentError block={block} message="Add a note or voice clip before sending." />
+      <ContentError block={block} message={m.bugContentRequired} />
 
       {!typing && (
         <CompactActionButton onClick={() => openTyping(true)} className="mt-2 text-default hover:text-emphasis">
-          <Pencil className="h-3 w-3" /> Prefer to type?
+          <Pencil className="h-3 w-3" /> {m.preferToType}
         </CompactActionButton>
       )}
+
+      <AttachmentPicker
+        files={attachments}
+        onChange={(next) => {
+          setAttachments(next);
+          if (draft.showConfirm) draft.keepEditing();
+        }}
+      />
     </ComposerShell>
   );
 }
 
 /** What a recording or replay attached, in the panel's own words. */
 function SessionNote({ voice, source }: { voice?: boolean; source?: "recording" | "replay" }) {
+  const m = useWidgetMessages();
   return (
     <p className="mb-3 text-sm text-default">
-      {source === "replay"
-        ? "✓ Replay attached - it will replay in the dashboard."
-        : `✓ Session recorded${voice ? " with voice" : ""} - it will replay in the dashboard.`}
+      {source === "replay" ? m.replayAttached : voice ? m.sessionRecordedWithVoice : m.sessionRecorded}
     </p>
   );
 }

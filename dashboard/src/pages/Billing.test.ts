@@ -55,6 +55,7 @@ afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
   sessionStorage.clear();
+  vi.useRealTimers();
 });
 
 async function renderBilling(initialEntry = "/billing") {
@@ -596,6 +597,140 @@ describe("Billing page", () => {
     });
     expect(setSpendCapMock).toHaveBeenCalledWith(3_550);
     expect(host.textContent).toContain("Overage stops being billed at $35.50 a month.");
+    const savedParagraph = Array.from(host.querySelectorAll("form p")).find((p) => p.textContent === "Saved.");
+    expect(savedParagraph).toBeDefined();
+    expect(savedParagraph?.getAttribute("role")).toBeNull();
+  });
+
+  it("clears spend cap saved and error feedback on subsequent edits and auto-expires Saved. after 2500ms", async () => {
+    vi.useFakeTimers();
+    getBillingStateMock.mockResolvedValue({
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+      subscription: {
+        plan: "team",
+        period: "monthly",
+        status: "active",
+        ticketsPerPeriod: 5_000,
+        ticketsUsed: 10,
+        projectsUsed: 2,
+        projectLimit: 15,
+        overageCentsPerTicket: 4,
+        spendCapCents: null,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+    });
+    setSpendCapMock.mockResolvedValue({ spendCapCents: 5_000 });
+    const host = await renderBilling();
+    const input = host.querySelector("input") as HTMLInputElement;
+    const form = host.querySelector("form") as HTMLFormElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+    const setInput = async (next: string) => {
+      await act(async () => {
+        setter?.call(input, next);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    const submitForm = async () => {
+      await act(async () => {
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+    };
+
+    // 1. Save succeeds -> "Saved." appears, then clears immediately on subsequent edit.
+    await setInput("50");
+    await submitForm();
+    expect(host.textContent).toContain("Saved.");
+
+    await setInput("75");
+    expect(host.textContent).not.toContain("Saved.");
+
+    // 2. Invalid input -> alert appears, then clears immediately on subsequent edit.
+    await setInput("not-a-number");
+    await submitForm();
+    expect(host.querySelector('form [role="alert"]')?.textContent).toContain("Enter an amount in dollars");
+
+    await setInput("50");
+    expect(host.querySelector('form [role="alert"]')).toBeNull();
+
+    // 3. Save again -> "Saved." auto-expires after 2500ms.
+    await submitForm();
+    expect(host.textContent).toContain("Saved.");
+
+    act(() => {
+      vi.advanceTimersByTime(2499);
+    });
+    expect(host.textContent).toContain("Saved.");
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(host.textContent).not.toContain("Saved.");
+  });
+
+  it("ignores duplicate spend cap submits and keeps the input readOnly while saving", async () => {
+    getBillingStateMock.mockResolvedValue({
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+      subscription: {
+        plan: "team",
+        period: "monthly",
+        status: "active",
+        ticketsPerPeriod: 5_000,
+        ticketsUsed: 10,
+        projectsUsed: 2,
+        projectLimit: 15,
+        overageCentsPerTicket: 4,
+        spendCapCents: null,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+    });
+    let resolveSave: ((res: { spendCapCents: number | null }) => void) | undefined;
+    setSpendCapMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const host = await renderBilling();
+    const input = host.querySelector("input") as HTMLInputElement;
+    const form = host.querySelector("form") as HTMLFormElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+    await act(async () => {
+      setter?.call(input, "25");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(input.readOnly).toBe(true);
+    expect(form.querySelector('button[type="submit"]')?.getAttribute("aria-disabled")).toBe("true");
+    expect(setSpendCapMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(setSpendCapMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSave?.({ spendCapCents: 2_500 });
+      await Promise.resolve();
+    });
+    expect(input.readOnly).toBe(false);
+    expect(host.textContent).toContain("Saved.");
   });
 
   it("supports roving tabIndex and Arrow-key navigation in the billing period radiogroup", async () => {
@@ -626,5 +761,45 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("60,000 reports a year, then $0.04 each");
     expect(host.textContent).toContain("180,000 reports a year, then $0.03 each");
     expect(host.textContent).toContain("$190 billed yearly, 2 months free");
+  });
+
+  it("renders ActiveBilling section labels as h2 headings with the plan name as h3", async () => {
+    getBillingStateMock.mockResolvedValue({
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+      subscription: {
+        plan: "team",
+        period: "monthly",
+        status: "active",
+        ticketsPerPeriod: 5_000,
+        ticketsUsed: 10,
+        projectsUsed: 2,
+        projectLimit: 15,
+        overageCentsPerTicket: 4,
+        spendCapCents: null,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+    });
+    const host = await renderBilling();
+    const headings = [...host.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((el) => [
+      el.tagName,
+      el.textContent?.trim(),
+    ]);
+    expect(headings).toEqual([
+      ["H1", "Billing"],
+      ["H2", "Current plan"],
+      ["H3", "Team · Monthly"],
+      ["H2", "Ticket usage"],
+      ["H2", "Projects"],
+      ["H2", "Monthly spend cap"],
+      ["H2", "Change plan"],
+      ["H3", "Starter"],
+      ["H3", "Team"],
+      ["H3", "Agency"],
+    ]);
   });
 });

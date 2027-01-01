@@ -1,12 +1,44 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
-import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
-import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
+import {
+  canSessionRecord,
+  captureShortcut,
+  evaluateWidgetTargeting,
+  optInChoice,
+  shortcutModePreference,
+  takeOptInLink,
+} from "@tellfix/core";
+import type {
+  EmailCaptureMode,
+  ReportField,
+  TriggerMode,
+  WidgetAccess,
+  WidgetCopyOverrides,
+  WidgetFormField,
+  WidgetLauncherStyle,
+  WidgetLocaleSetting,
+  WidgetTargeting,
+  WidgetTheme,
+} from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
+import { EN_MESSAGES } from "./lib/i18n/en.ts";
+import { WidgetI18nContext } from "./lib/i18n/context.ts";
+import { launcherMessages } from "./lib/i18n/launcher-messages.ts";
 import { Launcher } from "./components/Launcher.tsx";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { ErrorStatusPopover, LoadingStatusPopover, WidgetErrorBoundary } from "./components/StatusPopover.tsx";
+import { applyBrandTokens } from "./lib/branding.ts";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
@@ -14,6 +46,11 @@ import { preloadable } from "./lib/preload.ts";
 import type { Position } from "./lib/position.ts";
 import { OPEN_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
+import {
+  getTargetingEnvironment,
+  serverTargetingEnvironment,
+  subscribeTargetingEnvironment,
+} from "./lib/targeting-observer.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { returnFocus } from "./lib/vanilla-status.ts";
 import { widgetStore } from "./lib/widget-store.ts";
@@ -78,6 +115,8 @@ export interface TellfixWidgetProps {
   emailCapture?: EmailCaptureMode;
   /** Override whether to show the optional guest name field. */
   nameCapture?: boolean;
+  /** Override the project's widget locale (`"auto"` or a built-in locale like `"fr"`). */
+  locale?: string;
 }
 
 /**
@@ -101,6 +140,7 @@ export function TellfixWidget({
   caption,
   emailCapture,
   nameCapture,
+  locale,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
   const handoff = useContext(LoaderHandoffContext);
@@ -124,7 +164,26 @@ export function TellfixWidget({
       was = now;
     });
   }, [optIn, choice, tellfix]);
-  const launcher = trigger === "floating" && (!optIn || enabled);
+  const access = useAccess(tellfix, handoff?.access);
+  const hasTargeting = access.targeting != null;
+  const subscribeEnv = useCallback(
+    (listener: () => void) => (hasTargeting ? subscribeTargetingEnvironment(listener) : noopUnsubscribe),
+    [hasTargeting],
+  );
+  const env = useSyncExternalStore(subscribeEnv, getTargetingEnvironment, serverTargetingEnvironment);
+  const subscribeFields = useCallback(
+    (listener: () => void) =>
+      hasTargeting ? (tellfix?.subscribeFields?.(listener) ?? noopUnsubscribe) : noopUnsubscribe,
+    [tellfix, hasTargeting],
+  );
+  const getFields = useCallback(() => tellfix?.getFields?.(), [tellfix]);
+  const fields = useSyncExternalStore<ReportField[] | undefined>(subscribeFields, getFields, emptyFieldsOnServer);
+  const targetingMatched = evaluateWidgetTargeting(access.targeting, {
+    pathname: env.pathname,
+    device: env.device,
+    fields,
+  }).matched;
+  const launcher = trigger === "floating" && (!optIn || enabled) && targetingMatched;
   // Off from the host or from the user is off: the host's turns every
   // shortcut off, whatever the user picked.
   const shortcutMode = shortcuts ? (handoff?.shortcuts ?? shortcutModePreference(optInScope)) : SHORTCUTS_OFF;
@@ -160,12 +219,23 @@ export function TellfixWidget({
     [position],
   );
 
-  const access = useAccess(tellfix);
+  useEffect(() => {
+    if (host) applyBrandTokens(host.container, access.widgetColor);
+  }, [host, access.widgetColor]);
+  // The launcher and the popovers beside it are drawn before the UI, which
+  // carries every language's catalog, has loaded: they get just their own words.
+  const uiLocale = locale ?? access.widgetLocale;
+  const launcherWords = useMemo(
+    () => ({ ...EN_MESSAGES, ...launcherMessages(uiLocale, access.widgetCopy) }),
+    [uiLocale, access.widgetCopy],
+  );
   // "Fixed since you reported it", asked once per instance, and only on a
   // page view that gets the widget, for a user who hasn't opted out. The UI
   // dismisses it once it is on screen, so the next page doesn't repeat it.
   // `widget.js` may have asked already, and hands over what it heard.
   const tells = !optIn || enabled;
+  // On this page, for this user: what the page shows or hears unasked.
+  const offered = tells && targetingMatched;
   const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
   const asked = handoff?.fixed !== undefined;
   useEffect(() => {
@@ -184,7 +254,7 @@ export function TellfixWidget({
   const keepsReplay = access.show && !access.pending && tells;
   useEffect(() => (keepsReplay ? tellfix?.startReplay?.() : undefined), [tellfix, keepsReplay]);
   const clearFixed = useCallback(() => setFixed(null), []);
-  const notice = tells ? fixed : null;
+  const notice = offered ? fixed : null;
   // A fresh open clears a prior error dismissal so the next click retries.
   if (dismissed && isOpen) setDismissed(false);
   // The notice is drawn by the UI, so a fixed report loads it too.
@@ -246,9 +316,9 @@ export function TellfixWidget({
   // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
   // press opens or starts the widget; once it is wanted, App's own listener
   // takes over. Only for a user who can see the widget (opted in, where it
-  // asks) and in a mode that has shortcuts.
+  // asks, and matching targeting rules) and in a mode that has shortcuts.
   useEffect(() => {
-    if (wanted || !tellfix || !access.show || !tells) return;
+    if (wanted || !tellfix || !access.show || !offered) return;
     const store = widgetStore(tellfix);
     const onKeyDown = (e: KeyboardEvent) => {
       const action = captureShortcut(e, shortcutMode.get());
@@ -259,7 +329,7 @@ export function TellfixWidget({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcutMode, wanted, tellfix, access.show, tells]);
+  }, [shortcutMode, wanted, tellfix, access.show, offered]);
 
   if (!tellfix || !host || !access.show) return null;
 
@@ -267,7 +337,14 @@ export function TellfixWidget({
     launcher && !ownLauncher ? (
       <>
         <style>{launcherCss}</style>
-        <Launcher position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} onIntent={ui.preload} />
+        <Launcher
+          position={corner}
+          onClick={open}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
+          onIntent={ui.preload}
+        />
       </>
     ) : null;
 
@@ -279,6 +356,8 @@ export function TellfixWidget({
           position={corner}
           onClick={open}
           onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
           onIntent={ui.preload}
           busy={isOpen}
         />
@@ -291,7 +370,13 @@ export function TellfixWidget({
     <>
       <style>{launcherCss}</style>
       {launcher && !ownLauncher && (
-        <Launcher position={corner} onClick={retryLoad} onMove={movable ? moveLauncher : undefined} />
+        <Launcher
+          position={corner}
+          onClick={retryLoad}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
+        />
       )}
       {isOpen && (
         <ErrorStatusPopover
@@ -308,80 +393,153 @@ export function TellfixWidget({
 
   return createPortal(
     <LiveAnnouncerProvider>
-      {!wanted ? (
-        idleLauncher
-      ) : (
-        <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
-          {/* a host's own launcher waits for the stylesheet, as it always has */}
-          <Suspense fallback={loadingFallback}>
-            <ShortcutModeContext value={shortcutMode}>
-              <LazyWidgetUi
-                tellfix={tellfix}
-                hostEl={host.element}
-                // the UI draws our launcher only for `floating`
-                trigger={launcher ? "floating" : "manual"}
-                position={position}
-                featureRequests={featureRequests}
-                commentsForAgent={commentsForAgent}
-                draggable={draggable}
-                pageShortcuts={tells}
-                components={components}
-                caption={caption}
-                emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-                nameCapture={nameCapture ?? access.nameCapture ?? false}
-                widgetBrand={access.pending ? "" : access.widgetBrand}
-                accessPending={access.pending}
-                reviewerEmail={access.reviewerEmail}
-                reviewerName={access.reviewerName}
-                fixed={notice}
-                onFixedClose={clearFixed}
-                draftScope={optInScope ?? "default"}
-              />
-            </ShortcutModeContext>
-          </Suspense>
-        </WidgetErrorBoundary>
-      )}
+      <WidgetI18nContext value={launcherWords}>
+        {!wanted ? (
+          idleLauncher
+        ) : (
+          <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
+            {/* a host's own launcher waits for the stylesheet, as it always has */}
+            <Suspense fallback={loadingFallback}>
+              <ShortcutModeContext value={shortcutMode}>
+                <LazyWidgetUi
+                  tellfix={tellfix}
+                  hostEl={host.element}
+                  // the UI draws our launcher only for `floating`
+                  trigger={launcher ? "floating" : "manual"}
+                  position={position}
+                  featureRequests={featureRequests}
+                  commentsForAgent={commentsForAgent}
+                  draggable={draggable}
+                  pageShortcuts={offered}
+                  components={components}
+                  caption={caption}
+                  emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+                  nameCapture={nameCapture ?? access.nameCapture ?? false}
+                  formFields={access.formFields}
+                  widgetBrand={access.pending ? "" : access.widgetBrand}
+                  locale={uiLocale}
+                  copy={access.widgetCopy}
+                  widgetLauncherStyle={access.widgetLauncherStyle}
+                  widgetLauncherLabel={access.widgetLauncherLabel}
+                  widgetLogoUrl={access.widgetLogoUrl}
+                  accessPending={access.pending}
+                  reviewerEmail={access.reviewerEmail}
+                  reviewerName={access.reviewerName}
+                  fixed={notice}
+                  onFixedClose={clearFixed}
+                  draftScope={optInScope ?? "default"}
+                />
+              </ShortcutModeContext>
+            </Suspense>
+          </WidgetErrorBoundary>
+        )}
+      </WidgetI18nContext>
     </LiveAnnouncerProvider>,
     host.container,
   );
 }
 
 /** Whether this page view gets the widget, and what the project's access
- *  check says about email capture and any verified review link. */
-function useAccess(tellfix: Tellfix | null): {
+ *  check says about email capture, visual branding, and any verified review link. */
+function useAccess(
+  tellfix: Tellfix | null,
+  initial?: WidgetAccess,
+): {
   show: boolean;
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  formFields?: WidgetFormField[];
   widgetBrand?: string;
+  widgetLocale?: WidgetLocaleSetting;
+  widgetCopy?: WidgetCopyOverrides;
+  widgetColor?: string;
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  widgetLauncherLabel?: string;
+  widgetLogoUrl?: string;
   reviewerEmail?: string;
   reviewerName?: string;
+  targeting?: WidgetTargeting;
 } {
   const [answer, setAnswer] = useState<{
     for: Tellfix;
     show: boolean;
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
+    formFields?: WidgetFormField[];
     widgetBrand?: string;
+    widgetLocale?: WidgetLocaleSetting;
+    widgetCopy?: WidgetCopyOverrides;
+    widgetColor?: string;
+    widgetLauncherStyle?: WidgetLauncherStyle;
+    widgetLauncherLabel?: string;
+    widgetLogoUrl?: string;
     reviewerEmail?: string;
     reviewerName?: string;
-  } | null>(null);
+    targeting?: WidgetTargeting;
+  } | null>(() =>
+    tellfix && initial
+      ? {
+          for: tellfix,
+          show: initial.show,
+          emailCapture: initial.emailCapture,
+          nameCapture: initial.nameCapture,
+          formFields: initial.formFields,
+          widgetBrand: initial.widgetBrand,
+          widgetLocale: initial.widgetLocale,
+          widgetCopy: initial.widgetCopy,
+          widgetColor: initial.widgetColor,
+          widgetLauncherStyle: initial.widgetLauncherStyle,
+          widgetLauncherLabel: initial.widgetLauncherLabel,
+          widgetLogoUrl: initial.widgetLogoUrl,
+          reviewerEmail: initial.reviewer?.email,
+          reviewerName: initial.reviewer?.name,
+          targeting: initial.targeting,
+        }
+      : null,
+  );
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
-      if (current) {
-        setAnswer({
-          for: tellfix,
+    void tellfix
+      .access()
+      .then(
+        ({
           show,
           emailCapture,
           nameCapture,
+          formFields,
           widgetBrand,
-          reviewerEmail: reviewer?.email,
-          reviewerName: reviewer?.name,
-        });
-      }
-    });
+          widgetLocale,
+          widgetCopy,
+          widgetColor,
+          widgetLauncherStyle,
+          widgetLauncherLabel,
+          widgetLogoUrl,
+          reviewer,
+          targeting,
+        }) => {
+          if (current) {
+            setAnswer({
+              for: tellfix,
+              show,
+              emailCapture,
+              nameCapture,
+              formFields,
+              widgetBrand,
+              widgetLocale,
+              widgetCopy,
+              widgetColor,
+              widgetLauncherStyle,
+              widgetLauncherLabel,
+              widgetLogoUrl,
+              reviewerEmail: reviewer?.email,
+              reviewerName: reviewer?.name,
+              targeting,
+            });
+          }
+        },
+      );
     return () => {
       current = false;
     };
@@ -392,12 +550,22 @@ function useAccess(tellfix: Tellfix | null): {
       show: answer.show,
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
+      formFields: answer.formFields,
       widgetBrand: answer.widgetBrand,
+      widgetLocale: answer.widgetLocale,
+      widgetCopy: answer.widgetCopy,
+      widgetColor: answer.widgetColor,
+      widgetLauncherStyle: answer.widgetLauncherStyle,
+      widgetLauncherLabel: answer.widgetLauncherLabel,
+      widgetLogoUrl: answer.widgetLogoUrl,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
+      targeting: answer.targeting,
     };
   }
   return { show: !tellfix.holdForAccess(), pending: true };
 }
 
 const optedOutOnServer = () => false;
+const noopUnsubscribe = () => {};
+const emptyFieldsOnServer = (): ReportField[] | undefined => undefined;

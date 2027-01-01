@@ -10,6 +10,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { AsanaMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -131,7 +132,7 @@ function TaskSettings(props: OAuthSettingsRenderProps<"asana">) {
     saveDestination(config);
   }
 
-  if (workspaces.error) return <p className="text-xs text-error">{workspaces.error}</p>;
+  if (workspaces.error) return <StatusBanner className="text-xs">{workspaces.error}</StatusBanner>;
   if (!workspaces.data) return <Loading />;
   if (workspaces.data.length === 0) {
     return (
@@ -218,21 +219,21 @@ function TaskSettings(props: OAuthSettingsRenderProps<"asana">) {
       </div>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Asana didn't let Tellfix add the webhook that tells it when a task is marked complete or incomplete, so that side doesn't sync yet. Save again to retry."
+              : syncStatus
+                ? "Tellfix adds a webhook to the project, so Asana tells it when a task is marked complete or incomplete."
+                : "Tasks and reports stay as they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Asana didn't let Tellfix add the webhook that tells it when a task is marked complete or incomplete, so that
-            side doesn't sync yet. Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook to the project, so Asana tells it when a task is marked complete or incomplete."
-              : "Tasks and reports stay as they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

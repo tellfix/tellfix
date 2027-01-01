@@ -14,12 +14,32 @@ interface StoredDraft {
   kind: IssueKind;
   text: string;
   importance?: Importance;
+  formValues?: Record<string, string | boolean>;
 }
 
 const isIssueKind = (value: unknown): value is IssueKind => value === "bug" || value === "feature";
 
 const isImportance = (value: unknown): value is Importance =>
   value === "nice" || value === "important" || value === "critical";
+
+function parseFormValues(raw: unknown): Record<string, string | boolean> | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string | boolean> = {};
+  let hasEntries = false;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string" || typeof v === "boolean") {
+      out[k] = v;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? out : undefined;
+}
+
+function hasNonEmptyFormValues(values: Record<string, string | boolean> | undefined): boolean {
+  if (!values) return false;
+  return Object.values(values).some((v) => (typeof v === "boolean" ? v : v.trim().length > 0));
+}
 
 const currentPage = () => window.location.pathname;
 
@@ -36,10 +56,12 @@ export function loadStoredDraft(scope: string, kind: IssueKind): StoredDraft | n
     if (!isIssueKind(candidate.kind) || typeof candidate.text !== "string") return null;
     if (candidate.importance !== undefined && !isImportance(candidate.importance)) return null;
     if (candidate.kind !== kind || candidate.page !== currentPage()) return null;
+    const formValues = parseFormValues(candidate.formValues);
     return {
       kind: candidate.kind,
       text: candidate.text,
       ...(candidate.importance !== undefined && { importance: candidate.importance }),
+      ...(formValues !== undefined && { formValues }),
     };
   } catch {
     return null;
@@ -50,11 +72,18 @@ export function loadStoredDraft(scope: string, kind: IssueKind): StoredDraft | n
  *  storage that refuses only means the draft stays in memory. */
 export function saveStoredDraft(scope: string, draft: StoredDraft): void {
   try {
-    if (draft.text.trim() === "" && draft.importance === undefined) {
+    if (draft.text.trim() === "" && draft.importance === undefined && !hasNonEmptyFormValues(draft.formValues)) {
       window.sessionStorage.removeItem(draftStorageKey(scope));
       return;
     }
-    window.sessionStorage.setItem(draftStorageKey(scope), JSON.stringify({ ...draft, page: currentPage() }));
+    const payload = {
+      kind: draft.kind,
+      text: draft.text,
+      ...(draft.importance !== undefined && { importance: draft.importance }),
+      ...(hasNonEmptyFormValues(draft.formValues) && { formValues: draft.formValues }),
+      page: currentPage(),
+    };
+    window.sessionStorage.setItem(draftStorageKey(scope), JSON.stringify(payload));
   } catch {
     // private mode, full quota or a sandboxed frame: kept in memory only
   }

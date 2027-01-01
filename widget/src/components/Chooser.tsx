@@ -3,7 +3,9 @@ import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, Lightbulb, Maximize2, MessageSquarePlus, RotateCcw, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
-import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
+import { panelClass, type Position } from "../lib/position.ts";
 import { shortcutHint } from "../lib/shortcuts.ts";
 
 /** As they sit on the screen, unlike `POSITIONS`. */
@@ -45,6 +47,8 @@ export interface ChooserProps {
   caption?: string;
   /** Undefined shows Tellfix, empty hides the footer, otherwise plain text. */
   widgetBrand?: string;
+  /** Optional company logo URL shown in the chooser header (up to 24px tall). */
+  widgetLogoUrl?: string;
 }
 
 export function Chooser({
@@ -62,10 +66,12 @@ export function Chooser({
   shortcuts = false,
   caption,
   widgetBrand,
+  widgetLogoUrl,
 }: ChooserProps) {
+  const m = useWidgetMessages();
   return (
     <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
-      <PanelHeader title="Send feedback" onClose={onCancel} />
+      <PanelHeader title={m.panelTitle} logoUrl={widgetLogoUrl} onClose={onCancel} />
       {caption && (
         <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
           {caption}
@@ -75,13 +81,13 @@ export function Chooser({
       <div className="mb-2 flex flex-col gap-1.5">
         <button
           onClick={onScreenshot}
-          title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          title={shortcuts ? `${m.screenshotLabel} (${shortcutHint("screenshot")})` : undefined}
+          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           <Camera className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
-            <span className="block text-sm font-bold text-emphasis">Screenshot</span>
-            <span className="block text-sm text-default">Mark up the page, then talk it through</span>
+            <span className="block text-sm font-bold text-emphasis">{m.screenshotLabel}</span>
+            <span className="block text-sm text-default">{m.screenshotDescription}</span>
           </span>
         </button>
 
@@ -89,10 +95,10 @@ export function Chooser({
           <button
             type="button"
             onClick={onFullPageScreenshot}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-default px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
           >
             <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-            <span>Full page</span>
+            <span>{m.fullPageLabel}</span>
           </button>
         )}
       </div>
@@ -100,13 +106,13 @@ export function Chooser({
       {canRecord && (
         <button
           onClick={onRecord}
-          title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          title={shortcuts ? `${m.recordLabel} (${shortcutHint("record")})` : undefined}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
-            <span className="block text-sm font-bold text-emphasis">Record</span>
-            <span className="block text-sm text-default">Capture your actions · voice optional</span>
+            <span className="block text-sm font-bold text-emphasis">{m.recordLabel}</span>
+            <span className="block text-sm text-default">{m.recordDescription}</span>
           </span>
         </button>
       )}
@@ -114,12 +120,14 @@ export function Chooser({
       {onAttachReplay && (
         <button
           onClick={onAttachReplay}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           <RotateCcw className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
-            <span className="block text-sm font-bold text-emphasis">Attach last {replayWindowSeconds ?? 60}s</span>
-            <span className="block text-sm text-default">Include what just happened on screen</span>
+            <span className="block text-sm font-bold text-emphasis">
+              {formatMessage(m.attachReplayLabel, { seconds: replayWindowSeconds ?? 60 })}
+            </span>
+            <span className="block text-sm text-default">{m.attachReplayDescription}</span>
           </span>
         </button>
       )}
@@ -127,12 +135,12 @@ export function Chooser({
       {onComment && (
         <button
           onClick={onComment}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
-            <span className="block text-sm font-bold text-emphasis">Comment</span>
-            <span className="block text-sm text-default">Point at something on the page</span>
+            <span className="block text-sm font-bold text-emphasis">{m.commentLabel}</span>
+            <span className="block text-sm text-default">{m.commentDescription}</span>
           </span>
         </button>
       )}
@@ -140,12 +148,12 @@ export function Chooser({
       {onFeature && (
         <button
           onClick={onFeature}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
-            <span className="block text-sm font-bold text-emphasis">Suggest a feature</span>
-            <span className="block text-sm text-default">Tell us what you wish it did</span>
+            <span className="block text-sm font-bold text-emphasis">{m.featureLabel}</span>
+            <span className="block text-sm text-default">{m.featureDescription}</span>
           </span>
         </button>
       )}
@@ -159,7 +167,7 @@ export function Chooser({
           rel="noopener noreferrer"
           className="mt-3 block rounded-md text-center text-xs text-muted focus-ring hover:text-emphasis"
         >
-          Powered by Tellfix
+          {m.poweredBy}
         </a>
       ) : widgetBrand ? (
         <p className="mt-3 break-words text-center text-xs text-muted">{widgetBrand}</p>
@@ -171,6 +179,7 @@ export function Chooser({
 /** Moving our button without dragging it. Closed at first: few need it, and
  *  the chooser should fit a small screen. */
 function CornerPicker({ position, onMove }: { position: Position; onMove: (corner: Position) => void }) {
+  const m = useWidgetMessages();
   const [open, setOpen] = useState(false);
   const toggle = useId();
   const { announce } = useLiveAnnouncer();
@@ -185,12 +194,13 @@ function CornerPicker({ position, onMove }: { position: Position; onMove: (corne
         onClick={() => setOpen(!open)}
         className="text-muted hover:text-emphasis"
       >
-        Move feedback button
+        {m.moveButtonLabel}
       </CompactActionButton>
       {open && (
         <div role="group" aria-labelledby={toggle} className="mt-1.5 grid grid-cols-2 gap-1.5">
           {CORNERS.map((corner) => {
             const active = position === corner;
+            const cornerLabel = m.corners[corner];
             return (
               <CompactActionButton
                 key={corner}
@@ -198,15 +208,13 @@ function CornerPicker({ position, onMove }: { position: Position; onMove: (corne
                 onClick={() => {
                   if (active) return;
                   onMove(corner);
-                  forget.current = announce(`Feedback button moved to ${POSITION_LABELS[corner]}`);
+                  forget.current = announce(formatMessage(m.launcherMoved, { corner: cornerLabel }));
                 }}
-                className={`w-full rounded-lg border px-2 py-1.5 ${
-                  active
-                    ? "border-interactive bg-interactive-hover font-bold text-emphasis"
-                    : "border-default text-default hover:text-emphasis"
+                className={`w-full rounded-lg border border-interactive px-2 py-1.5 ${
+                  active ? "bg-interactive-hover font-bold text-emphasis" : "text-default hover:text-emphasis"
                 }`}
               >
-                {POSITION_LABELS[corner]}
+                {cornerLabel}
               </CompactActionButton>
             );
           })}

@@ -19,6 +19,7 @@ import { ClickupMark } from "./ProviderMark";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -157,7 +158,7 @@ function TaskSettings(props: OAuthSettingsRenderProps<"clickup">) {
     });
   }
 
-  if (workspaces.error) return <p className="text-xs text-error">{workspaces.error}</p>;
+  if (workspaces.error) return <StatusBanner className="text-xs">{workspaces.error}</StatusBanner>;
   if (!workspaces.data) return <Loading />;
   if (workspaces.data.length === 0) {
     return <p className="text-sm text-muted">Tellfix may use no Workspace. Connect ClickUp again and select one.</p>;
@@ -264,7 +265,7 @@ function TaskSettings(props: OAuthSettingsRenderProps<"clickup">) {
               disabled={busy}
               aria-pressed={picked.includes(t.name)}
               onClick={() => toggleTag(t.name)}
-              className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
+              className={`rounded-md border border-interactive px-2 py-0.5 text-xs focus-ring ${
                 picked.includes(t.name) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >
@@ -275,20 +276,21 @@ function TaskSettings(props: OAuthSettingsRenderProps<"clickup">) {
       )}
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus
+              ? webhookMissing
+                ? "ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side doesn't sync yet. Save again to retry."
+                : "Saving adds a webhook in ClickUp for this list, so ClickUp tells Tellfix when a task's status changes."
+              : undefined
+          }
+          descriptionClassName={webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Move tasks and reports to done, and back, on both sides
         </Checkbox>
-        {syncStatus &&
-          (webhookMissing ? (
-            <p className="mt-2 text-xs text-error">
-              ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side
-              doesn't sync yet. Save again to retry.
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-muted">
-              Saving adds a webhook in ClickUp for this list, so ClickUp tells Tellfix when a task's status changes.
-            </p>
-          ))}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

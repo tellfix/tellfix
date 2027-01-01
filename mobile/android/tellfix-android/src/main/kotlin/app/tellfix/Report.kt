@@ -104,10 +104,14 @@ internal fun Report.encode(projectKey: String): String {
         }).toString()
 }
 
-@Suppress("DEPRECATION")
 internal fun Activity.metadata(title: String?, url: String?, sdk: Sdk): Metadata {
-    val info = packageManager.getPackageInfo(packageName, 0)
-    val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    val info = packageManager.packageInfoCompat(packageName, 0)
+    val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        info.versionCode.toLong()
+    }
     val app = App(packageName, applicationInfo.loadLabel(packageManager).toString().clip(100),
         info.versionName?.takeIf { it.isNotBlank() }?.clip(50) ?: "0", build.toString())
     val orientation = when (resources.configuration.orientation) {

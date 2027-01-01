@@ -1,16 +1,5 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import {
-  Check,
-  ChevronDown,
-  Minus,
-  OctagonAlert,
-  SignalHigh,
-  SignalLow,
-  SignalMedium,
-  Tag,
-  User,
-  UserX,
-} from "lucide-react";
+import { ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium, Tag, User, UserX } from "lucide-react";
 import type {
   IssueCloseReason,
   IssuePriority,
@@ -28,6 +17,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { StatusBanner } from "./ui/status-banner";
@@ -96,6 +87,7 @@ function TriageMenu({
   disabled,
   triggerContent,
   className,
+  onCloseAutoFocus,
   children,
 }: {
   tip: string;
@@ -103,6 +95,8 @@ function TriageMenu({
   disabled?: boolean;
   triggerContent: ReactNode;
   className: string;
+  /** The menu has closed; focus goes back to the trigger right after. */
+  onCloseAutoFocus?: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -116,7 +110,7 @@ function TriageMenu({
   const closedAt = useRef(0);
 
   function pickByNumber(e: KeyboardEvent<HTMLDivElement>) {
-    const items = e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    const items = e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]');
     const index = menuDigit(e.key, items.length);
     if (index === null) return;
     e.preventDefault();
@@ -146,18 +140,22 @@ function TriageMenu({
           <ChevronDown className="size-3 text-muted" />
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent align="start" className={className} onKeyDown={pickByNumber}>
+      <DropdownMenuContent
+        align="start"
+        className={className}
+        onKeyDown={pickByNumber}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** The end of a menu item: a check on the current one, then its number key. */
-function ItemEnd({ current, n }: { current: boolean; n: number }) {
+/** The end of a menu item: its number key. */
+function ItemEnd({ n }: { n: number }) {
   return (
-    <span className="ml-auto flex items-center gap-2 pl-3">
-      {current && <Check aria-label="Current" className="size-3.5 text-emphasis" />}
+    <span className="ml-auto flex items-center pl-3">
       <Kbd className="w-2 text-center">{n}</Kbd>
     </span>
   );
@@ -168,6 +166,7 @@ export function StatusMenu({
   status,
   closeReason,
   onChange,
+  onPickDuplicate,
   disabled,
   label,
   shortcut,
@@ -175,6 +174,8 @@ export function StatusMenu({
   status?: IssueStatus;
   closeReason?: IssueCloseReason;
   onChange: (patch: IssueTriagePatch) => void;
+  /** Intercepts "Close as -> Duplicate" to prompt for a canonical target report. */
+  onPickDuplicate?: () => void;
   disabled?: boolean;
   /** Trigger text when there is no single current status (bulk edit). */
   label?: string;
@@ -182,12 +183,29 @@ export function StatusMenu({
   shortcut?: string;
 }) {
   const open = STATUSES.filter((s) => s.value !== "closed");
+  const radioValue = status === "closed" ? (closeReason ? `closed:${closeReason}` : "") : status;
+  // The picker opens once the menu has closed: opened sooner, the menu's
+  // closing would take the focus back off it, and the picker couldn't return
+  // it to the trigger when it closes.
+  const duplicatePicked = useRef(false);
+  function selectCloseReason(reason: IssueCloseReason) {
+    if (reason === "duplicate" && onPickDuplicate) {
+      duplicatePicked.current = true;
+    } else {
+      onChange({ status: "closed", closeReason: reason });
+    }
+  }
   return (
     <TriageMenu
       tip={status ? "Change status" : (label ?? "Set status")}
       shortcut={shortcut}
       disabled={disabled}
       className="min-w-52"
+      onCloseAutoFocus={() => {
+        if (!duplicatePicked.current) return;
+        duplicatePicked.current = false;
+        onPickDuplicate?.();
+      }}
       triggerContent={
         <>
           {status && <StatusDot status={status} />}
@@ -195,21 +213,47 @@ export function StatusMenu({
         </>
       }
     >
-      {open.map((s, i) => (
-        <DropdownMenuItem key={s.value} onSelect={() => onChange({ status: s.value })}>
-          <StatusDot status={s.value} />
-          {s.label}
-          <ItemEnd current={status === s.value} n={i + 1} />
-        </DropdownMenuItem>
-      ))}
-      <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
-      {CLOSE_REASONS.map((r, i) => (
-        <DropdownMenuItem key={r.value} onSelect={() => onChange({ status: "closed", closeReason: r.value })}>
-          <StatusDot status="closed" />
-          {r.label}
-          <ItemEnd current={status === "closed" && closeReason === r.value} n={open.length + i + 1} />
-        </DropdownMenuItem>
-      ))}
+      {status !== undefined ? (
+        <DropdownMenuRadioGroup value={radioValue}>
+          {open.map((s, i) => (
+            <DropdownMenuRadioItem key={s.value} value={s.value} onSelect={() => onChange({ status: s.value })}>
+              <StatusDot status={s.value} />
+              {s.label}
+              <ItemEnd n={i + 1} />
+            </DropdownMenuRadioItem>
+          ))}
+          <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
+          {CLOSE_REASONS.map((r, i) => (
+            <DropdownMenuRadioItem
+              key={r.value}
+              value={`closed:${r.value}`}
+              onSelect={() => selectCloseReason(r.value)}
+            >
+              <StatusDot status="closed" />
+              {r.label}
+              <ItemEnd n={open.length + i + 1} />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      ) : (
+        <>
+          {open.map((s, i) => (
+            <DropdownMenuItem key={s.value} onSelect={() => onChange({ status: s.value })}>
+              <StatusDot status={s.value} />
+              {s.label}
+              <ItemEnd n={i + 1} />
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
+          {CLOSE_REASONS.map((r, i) => (
+            <DropdownMenuItem key={r.value} onSelect={() => selectCloseReason(r.value)}>
+              <StatusDot status="closed" />
+              {r.label}
+              <ItemEnd n={open.length + i + 1} />
+            </DropdownMenuItem>
+          ))}
+        </>
+      )}
     </TriageMenu>
   );
 }
@@ -241,16 +285,30 @@ export function PriorityMenu({
         </>
       }
     >
-      {PRIORITIES.map((p, i) => (
-        <DropdownMenuItem key={p.value} onSelect={() => onChange({ priority: p.value })}>
-          <PriorityIcon priority={p.value} />
-          {p.label}
-          <ItemEnd current={priority === p.value} n={i + 1} />
-        </DropdownMenuItem>
-      ))}
+      {priority !== undefined ? (
+        <DropdownMenuRadioGroup value={priority}>
+          {PRIORITIES.map((p, i) => (
+            <DropdownMenuRadioItem key={p.value} value={p.value} onSelect={() => onChange({ priority: p.value })}>
+              <PriorityIcon priority={p.value} />
+              {p.label}
+              <ItemEnd n={i + 1} />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      ) : (
+        PRIORITIES.map((p, i) => (
+          <DropdownMenuItem key={p.value} onSelect={() => onChange({ priority: p.value })}>
+            <PriorityIcon priority={p.value} />
+            {p.label}
+            <ItemEnd n={i + 1} />
+          </DropdownMenuItem>
+        ))
+      )}
     </TriageMenu>
   );
 }
+
+const UNASSIGNED_RADIO_VALUE = "unassigned";
 
 /** Monochrome assignee picker for single-issue Properties card and BulkBar. */
 export function AssigneeMenu({
@@ -276,6 +334,7 @@ export function AssigneeMenu({
 }) {
   const current = assigneeId ? members.find((m) => m.userId === assigneeId) : undefined;
   const triggerLabel = current ? (current.name ?? current.email) : label;
+  const radioValue = assigneeId === null ? UNASSIGNED_RADIO_VALUE : assigneeId ? `member:${assigneeId}` : undefined;
   return (
     <TriageMenu
       tip={current ? `Assigned to ${triggerLabel}` : "Assign teammate"}
@@ -290,21 +349,41 @@ export function AssigneeMenu({
         </>
       }
     >
-      <DropdownMenuItem onSelect={() => onChange({ assigneeId: null })}>
-        <UserX aria-hidden className="size-3.5 shrink-0 text-muted" />
-        Unassigned
-        {/* undefined, as in the bulk bar, is "no one value": nothing is current */}
-        {assigneeId === null && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
-      </DropdownMenuItem>
-      {members.map((m) => (
-        <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
-          <User aria-hidden className="size-3.5 shrink-0 text-muted" />
-          <span className="truncate" title={m.name ?? m.email}>
-            {m.name ?? m.email}
-          </span>
-          {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
-        </DropdownMenuItem>
-      ))}
+      {assigneeId !== undefined ? (
+        <DropdownMenuRadioGroup value={radioValue}>
+          <DropdownMenuRadioItem value={UNASSIGNED_RADIO_VALUE} onSelect={() => onChange({ assigneeId: null })}>
+            <UserX aria-hidden className="size-3.5 shrink-0 text-muted" />
+            Unassigned
+          </DropdownMenuRadioItem>
+          {members.map((m) => (
+            <DropdownMenuRadioItem
+              key={m.userId}
+              value={`member:${m.userId}`}
+              onSelect={() => onChange({ assigneeId: m.userId })}
+            >
+              <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate" title={m.name ?? m.email}>
+                {m.name ?? m.email}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      ) : (
+        <>
+          <DropdownMenuItem onSelect={() => onChange({ assigneeId: null })}>
+            <UserX aria-hidden className="size-3.5 shrink-0 text-muted" />
+            Unassigned
+          </DropdownMenuItem>
+          {members.map((m) => (
+            <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
+              <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate" title={m.name ?? m.email}>
+                {m.name ?? m.email}
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </>
+      )}
       {membersLoading && members.length === 0 && (
         <div className="px-2.5 py-1.5 text-xs text-muted">Loading teammates...</div>
       )}

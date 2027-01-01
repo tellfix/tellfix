@@ -230,8 +230,8 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     for (let i = 0; i < 250; i += 1) await makeIssue(project.id, { text: `Issue ${i}` });
     const store = getStore();
     let open = true;
-    const read = store.issues.listForProject.bind(store.issues);
-    vi.spyOn(store.issues, "listForProject").mockImplementation(async (...args) => {
+    const read = store.issues.listExportRows.bind(store.issues);
+    vi.spyOn(store.issues, "listExportRows").mockImplementation(async (...args) => {
       if (!open) throw new Error("the connection is closed");
       return read(...args);
     });
@@ -254,5 +254,104 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     await Promise.all(kept);
     expect(open).toBe(false);
     vi.restoreAllMocks();
+  });
+
+  it("uses lean export store methods for GET and POST export.csv and matches full CSV output", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    const store = getStore();
+
+    const textIssue = await makeIssue(project.id, {
+      text: "Checkout fails",
+      createdAt: new Date("2026-03-03T00:00:00Z"),
+      region: { x: 1, y: 2, width: 100, height: 50, selector: "button.pay" },
+      metadata: {
+        ...REPORT_METADATA,
+        viewport: { width: 1440, height: 900 },
+        consoleErrors: ["Err 1", "Err 2"],
+        console: [{ at: 1, level: "log", text: "huge console entry" }],
+      },
+    });
+    const crashIssue = await makeIssue(project.id, {
+      text: null,
+      createdAt: new Date("2026-03-02T00:00:00Z"),
+      crash: {
+        kind: "crash",
+        at: 1_700_000_000_000,
+        exception: "NSInvalidArgumentException",
+        reason: "Bad state",
+        appVersion: "2.1.0",
+        build: "42",
+        stackHead: "0 App 0x001",
+        stackLines: 12,
+      },
+      metadata: {
+        ...REPORT_METADATA,
+        platform: "ios",
+        viewport: { width: 390, height: 844 },
+        consoleErrors: [],
+      },
+    });
+    const fallbackIssue = await makeIssue(project.id, {
+      text: null,
+      createdAt: new Date("2026-03-01T00:00:00Z"),
+      metadata: {
+        ...REPORT_METADATA,
+        title: "",
+        url: "",
+        app: { id: "com.acme.ios", name: "Acme Mobile", version: "1.0.0", build: "1" },
+        consoleErrors: ["Err A"],
+      },
+    });
+    await store.issues.setTranscript(textIssue.id, "audio", { status: "done", text: "audio transcript secret" });
+    await store.triage?.setEmbedding(
+      textIssue.id,
+      Array.from({ length: 64 }, () => 0.25),
+    );
+
+    const listFullSpy = vi.spyOn(store.issues, "listForProject");
+    const getManySpy = vi.spyOn(store.issues, "getMany");
+    const listExportSpy = vi.spyOn(store.issues, "listExportRows");
+    const getExportSpy = vi.spyOn(store.issues, "getExportRowsByIds");
+
+    try {
+      const getRes = await app.request(`/api/projects/${project.id}/issues/export.csv`, { headers: { cookie } });
+      expect(getRes.status).toBe(200);
+      const getCsv = await getRes.text();
+
+      const postRes = await app.request(`/api/projects/${project.id}/issues/export.csv`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ ids: [textIssue.id, crashIssue.id, fallbackIssue.id] }),
+      });
+      expect(postRes.status).toBe(200);
+      const postCsv = await postRes.text();
+
+      expect(listFullSpy).not.toHaveBeenCalled();
+      expect(getManySpy).not.toHaveBeenCalled();
+      expect(listExportSpy).toHaveBeenCalledTimes(1);
+      expect(getExportSpy).toHaveBeenCalledTimes(1);
+
+      expect(postCsv).toBe(getCsv);
+      const rows = parseCsv(getCsv);
+      expect(rows).toHaveLength(4);
+      // Text title, viewport, console error count
+      expect(rows[1]?.[2]).toBe("Checkout fails");
+      expect(rows[1]?.[14]).toBe("1440x900");
+      expect(rows[1]?.[15]).toBe("2");
+      // Crash title, viewport, 0 console errors
+      expect(rows[2]?.[2]).toContain("NSInvalidArgumentException");
+      expect(rows[2]?.[14]).toBe("390x844");
+      expect(rows[2]?.[15]).toBe("0");
+      // Fallback app name title
+      expect(rows[3]?.[2]).toBe("Acme Mobile");
+      expect(rows[3]?.[15]).toBe("1");
+    } finally {
+      listFullSpy.mockRestore();
+      getManySpy.mockRestore();
+      listExportSpy.mockRestore();
+      getExportSpy.mockRestore();
+    }
   });
 });

@@ -36,7 +36,7 @@
   /* borders */
   --border-default: var(--gray-3);
   --border-subtle: var(--gray-2);
-  --border-interactive: var(--gray-a3);
+  --border-interactive: var(--gray-a9);
 
   /* interactive (gray) */
   --bg-interactive: var(--gray-a2);
@@ -51,7 +51,7 @@
   /* error (red) */
   --bg-error: var(--red-a3);
   --bg-error-hover: var(--red-a5);
-  --border-error: var(--red-a6);
+  --border-error: var(--red-a9);
   --border-error-subtle: var(--red-a4);
   --text-error: var(--red-a12);
   --ring-error: var(--red-a7);

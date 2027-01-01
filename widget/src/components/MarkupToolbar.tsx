@@ -16,29 +16,30 @@ import {
   X,
 } from "./icons.tsx";
 import {
-  colorName,
   MARK_COLORS,
   SHORTCUT_MODES,
-  SHORTCUT_MODE_LABELS,
   formatAriaKeyShortcuts,
   formatShortcutHint,
   type ShortcutMode,
   type Tool,
 } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
+import { colorLabel, toolLabels } from "../lib/mark-label.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { IconButton } from "./Buttons.tsx";
 
 /** Single-key shortcuts, the way every markup tool does it. Shown in the
  *  tooltip so they're discoverable without a legend. */
-const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] = [
-  { tool: "select", label: "Select", key: "v", Icon: MousePointer2 },
-  { tool: "box", label: "Box", key: "r", Icon: Square },
-  { tool: "arrow", label: "Arrow", key: "a", Icon: ArrowUpRight },
-  { tool: "pen", label: "Draw", key: "p", Icon: Pencil },
-  { tool: "text", label: "Text", key: "t", Icon: Type },
-  { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
-  { tool: "crop", label: "Crop", key: "x", Icon: Crop },
+const TOOLS: { tool: Tool; key: string; Icon: typeof Square }[] = [
+  { tool: "select", key: "v", Icon: MousePointer2 },
+  { tool: "box", key: "r", Icon: Square },
+  { tool: "arrow", key: "a", Icon: ArrowUpRight },
+  { tool: "pen", key: "p", Icon: Pencil },
+  { tool: "text", key: "t", Icon: Type },
+  { tool: "blur", key: "b", Icon: Grid3x3 },
+  { tool: "crop", key: "x", Icon: Crop },
 ];
 
 /** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
@@ -94,6 +95,8 @@ export function MarkupToolbar({
   doneDisabled = false,
   onDone,
 }: MarkupToolbarProps) {
+  const m = useWidgetMessages();
+  const labels = toolLabels(m);
   const [storedMode, setStoredMode, hostOff] = useShortcutMode();
   // The host's off wins over a mode handed in, and leaves no choice to show.
   const shortcutMode = hostOff ? "off" : (controlledShortcutMode ?? storedMode);
@@ -167,7 +170,8 @@ export function MarkupToolbar({
   }, [showPicker, shortcutsOpen]);
 
   const colorHint = formatShortcutHint("c", shortcutMode);
-  const shortcutsLabel = `Keyboard shortcuts: ${SHORTCUT_MODE_LABELS[shortcutMode]}`;
+  const colorTitle = formatMessage(m.colorLabel, { color: colorLabel(color, m) });
+  const shortcutsLabel = formatMessage(m.shortcutsLabel, { mode: m.shortcutModes[shortcutMode] });
 
   return (
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
@@ -193,7 +197,7 @@ export function MarkupToolbar({
           className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
           {MARK_COLORS.map((c) => {
-            const name = colorName(c);
+            const name = colorLabel(c, m);
             return (
               <button
                 key={c}
@@ -205,8 +209,8 @@ export function MarkupToolbar({
                   onColor(c);
                   dismissPicker();
                 }}
-                className={`flex h-7 w-7 pointer-coarse:h-[44px] pointer-coarse:w-[44px] items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
-                  c === color ? "bg-interactive-hover" : ""
+                className={`flex h-7 w-7 pointer-coarse:h-[44px] pointer-coarse:w-[44px] items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover active:bg-interactive-hover ${
+                  c === color ? "bg-interactive-hover active:opacity-80" : ""
                 }`}
               >
                 <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />
@@ -219,29 +223,29 @@ export function MarkupToolbar({
           ref={shortcutsMenuRef}
           role="menu"
           tabIndex={-1}
-          aria-label="Keyboard shortcuts"
+          aria-label={m.keyboardShortcuts}
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={moveInShortcutsMenu}
           className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
-          {SHORTCUT_MODES.map((m) => (
+          {SHORTCUT_MODES.map((mode) => (
             <button
-              key={m}
+              key={mode}
               type="button"
               role="menuitemradio"
-              aria-checked={m === shortcutMode}
-              tabIndex={m === shortcutMode ? 0 : -1}
+              aria-checked={mode === shortcutMode}
+              tabIndex={mode === shortcutMode ? 0 : -1}
               onClick={() => {
-                onShortcutMode(m);
+                onShortcutMode(mode);
                 setShortcutsOpen(false);
                 shortcutsToggleRef.current?.focus();
               }}
-              className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs pointer-coarse:min-h-[44px] focus-ring hover:bg-interactive-hover ${
-                m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
+              className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs pointer-coarse:min-h-[44px] focus-ring hover:bg-interactive-hover active:bg-interactive-hover ${
+                mode === shortcutMode ? "bg-interactive-hover text-emphasis active:opacity-80" : "text-default"
               }`}
             >
-              <span>{SHORTCUT_MODE_LABELS[m]}</span>
-              {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
+              <span>{m.shortcutModes[mode]}</span>
+              {mode === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
             </button>
           ))}
         </div>
@@ -260,8 +264,8 @@ export function MarkupToolbar({
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
         <IconButton
-          title="Cancel (Esc)"
-          aria-label="Cancel (Esc)"
+          title={m.cancelEsc}
+          aria-label={m.cancelEsc}
           data-autofocus=""
           onClick={() => {
             setPickerOpen(false);
@@ -275,7 +279,8 @@ export function MarkupToolbar({
 
         <Gap />
 
-        {TOOLS.map(({ tool: t, label, key, Icon }) => {
+        {TOOLS.map(({ tool: t, key, Icon }) => {
+          const label = labels[t];
           const hint = formatShortcutHint(key, shortcutMode);
           return (
             <button
@@ -287,10 +292,10 @@ export function MarkupToolbar({
               aria-pressed={!disabled && t === tool}
               disabled={disabled}
               onClick={() => onTool(t)}
-              className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted ${
+              className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent disabled:active:text-muted ${
                 !disabled && t === tool
-                  ? "bg-brand text-on-brand"
-                  : "text-default hover:bg-interactive-hover hover:text-emphasis"
+                  ? "bg-brand text-on-brand active:bg-brand-hover"
+                  : "text-default hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -305,8 +310,8 @@ export function MarkupToolbar({
         <button
           ref={toggleRef}
           type="button"
-          title={colorHint ? `Colour: ${colorName(color)} (${colorHint})` : `Colour: ${colorName(color)}`}
-          aria-label={`Colour: ${colorName(color)}`}
+          title={colorHint ? `${colorTitle} (${colorHint})` : colorTitle}
+          aria-label={colorTitle}
           aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
           aria-expanded={showPicker}
           disabled={disabled}
@@ -315,7 +320,7 @@ export function MarkupToolbar({
             if (!showPicker) onPopoverOpen?.();
             setPickerOpen(!showPicker);
           }}
-          className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+          className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:active:bg-transparent"
         >
           <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
         </button>
@@ -324,8 +329,8 @@ export function MarkupToolbar({
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
 
         <IconButton
-          title="Undo (⌘Z)"
-          aria-label="Undo (⌘Z)"
+          title={m.undo}
+          aria-label={m.undo}
           disabled={disabled || !canUndo}
           onClick={onUndo}
           className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -333,8 +338,8 @@ export function MarkupToolbar({
           <Undo2 className="h-4 w-4" />
         </IconButton>
         <IconButton
-          title="Redo (⇧⌘Z)"
-          aria-label="Redo (⇧⌘Z)"
+          title={m.redo}
+          aria-label={m.redo}
           disabled={disabled || !canRedo || !onRedo}
           onClick={() => onRedo?.()}
           className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -342,8 +347,8 @@ export function MarkupToolbar({
           <Redo2 className="h-4 w-4" />
         </IconButton>
         <IconButton
-          title="Delete (⌫)"
-          aria-label="Delete (⌫)"
+          title={m.delete}
+          aria-label={m.delete}
           disabled={disabled || !canDelete}
           onClick={onDelete}
           className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -364,9 +369,9 @@ export function MarkupToolbar({
               if (!shortcutsOpen) onPopoverOpen?.();
               setShortcutsOpen(!shortcutsOpen);
             }}
-            className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
+            className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis ${
               shortcutsOpen
-                ? "bg-interactive-hover text-emphasis"
+                ? "bg-interactive-hover text-emphasis active:opacity-80"
                 : shortcutMode === "off"
                   ? "text-muted"
                   : "text-default"
@@ -387,9 +392,9 @@ export function MarkupToolbar({
           type="button"
           disabled={doneDisabled}
           onClick={onDone}
-          className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-interactive disabled:text-muted disabled:shadow-none disabled:hover:bg-interactive"
+          className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover disabled:cursor-not-allowed disabled:bg-interactive disabled:text-muted disabled:shadow-none disabled:hover:bg-interactive disabled:active:bg-interactive"
         >
-          Next
+          {m.next}
         </button>
       </div>
     </div>

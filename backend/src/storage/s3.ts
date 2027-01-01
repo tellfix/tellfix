@@ -1,7 +1,7 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-import { mimeForKey, safeStorageContentType } from "./mime.ts";
+import { contentDispositionForKey, mimeForKey, safeStorageContentType } from "./mime.ts";
 import { mapBounded, type Storage } from "./types.ts";
 
 /** Default maximum number of concurrent per-key DELETE requests in flight. */
@@ -61,6 +61,7 @@ export class S3Storage implements Storage {
   }
 
   async presignGet(key: string): Promise<string> {
+    const disposition = contentDispositionForKey(key);
     return getSignedUrl(
       this.client,
       // Served as its key says (screenshot.png is image/png), whatever type
@@ -70,6 +71,7 @@ export class S3Storage implements Storage {
         Bucket: this.bucket,
         Key: key,
         ResponseContentType: mimeForKey(key),
+        ...(disposition && { ResponseContentDisposition: disposition }),
       }),
       { expiresIn: 3600 },
     );

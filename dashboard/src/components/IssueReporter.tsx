@@ -49,7 +49,9 @@ export function ReporterCard({
 
   return (
     <div className="mb-6">
-      <Eyebrow className="block px-1 pb-2">Reported by</Eyebrow>
+      <Eyebrow as="h2" className="block px-1 pb-2">
+        Reported by
+      </Eyebrow>
       <div className="overflow-hidden rounded-xl bg-elevated">
         <div className="p-4">
           <div className="flex items-center gap-3">
@@ -95,8 +97,7 @@ export function ReporterCard({
                 <dt className="truncate text-xs text-muted" title={tile.label}>
                   {tile.label}
                 </dt>
-                {/* truncate-ok: TileValue has the title */}
-                <dd className="mt-0.5 truncate text-xs">
+                <dd className="mt-0.5 text-xs">
                   <TileValue field={tile} />
                 </dd>
               </div>
@@ -127,7 +128,7 @@ function fillsHalfRow(tiles: ReportField[], index: number): boolean {
 }
 
 const ACTION =
-  "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-default text-xs text-default hover:bg-interactive-hover hover:text-emphasis";
+  "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-interactive text-xs text-default hover:bg-interactive-hover hover:text-emphasis";
 
 function ActionLink({
   href,
@@ -173,7 +174,7 @@ function TileValue({ field }: { field: ReportField }) {
   const href = fieldHref(field);
   if (!href) {
     return (
-      <span className="text-emphasis" title={field.value}>
+      <span className="block truncate text-emphasis" title={field.value}>
         {field.value}
       </span>
     );
@@ -183,7 +184,8 @@ function TileValue({ field }: { field: ReportField }) {
       href={href}
       title={field.value}
       {...(field.type === "url" && { target: "_blank", rel: "noreferrer" })}
-      className="text-emphasis underline underline-offset-4"
+      // truncates itself: a truncating parent would clip its focus ring
+      className="block w-fit max-w-full truncate text-emphasis underline underline-offset-4"
     >
       {field.value}
     </a>

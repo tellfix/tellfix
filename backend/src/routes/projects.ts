@@ -4,9 +4,11 @@ import {
   ISSUE_STATUSES,
   type CapturedMetadata,
   type IssueCounts,
+  type ProjectAnalytics,
   type ProjectTeam,
 } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
 import { prepareProjectWebhookRemovers } from "../integrations/webhook-cleanup-registry.ts";
@@ -31,10 +33,13 @@ import { toInstallStatus } from "../lib/install-status.ts";
 import { exportById, exportMatching, streamExport } from "../lib/issue-export.ts";
 import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
+import { LOGO_MAX_BYTES, validateAndSanitizeLogo } from "../lib/logo.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
+import { publicFileUrl } from "../lib/public-files.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
+import { widgetTargetingSchema } from "../lib/targeting.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
@@ -69,11 +74,121 @@ const alertEmail = z.string().trim().toLowerCase().refine(isValidEmail, "must be
 /** The longest `resolutionMessage` a project may set, in characters. */
 export const RESOLUTION_MESSAGE_MAX = 1000;
 
+/** Caps on project-configured custom widget form fields. */
+export const WIDGET_FORM_FIELD_LIMITS = {
+  count: 10,
+  id: 64,
+  label: 60,
+  placeholder: 120,
+  options: 20,
+  option: 100,
+} as const;
+
+const widgetFormFieldSchema = z
+  .object({
+    id: z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.id),
+    label: z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.label),
+    type: z.enum(["select", "text", "textarea", "checkbox"]),
+    placeholder: z.string().trim().max(WIDGET_FORM_FIELD_LIMITS.placeholder).optional(),
+    options: z
+      .array(z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.option))
+      .max(WIDGET_FORM_FIELD_LIMITS.options)
+      .optional(),
+    required: z.boolean(),
+    appliesTo: z.enum(["bug", "feature", "both"]),
+  })
+  .superRefine((field, ctx) => {
+    if (field.type === "select" && (!field.options || field.options.length === 0)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["options"],
+        message: "dropdown fields require at least one option",
+      });
+    }
+  })
+  .transform((field) => {
+    const placeholder = field.type === "text" || field.type === "textarea" ? field.placeholder || undefined : undefined;
+    const options = field.type === "select" && field.options ? [...new Set(field.options)] : undefined;
+    return {
+      id: field.id,
+      label: field.label,
+      type: field.type,
+      ...(placeholder !== undefined && { placeholder }),
+      ...(options !== undefined && { options }),
+      required: field.required,
+      appliesTo: field.appliesTo,
+    };
+  });
+
+const widgetFormFieldsSchema = z
+  .array(widgetFormFieldSchema)
+  .max(WIDGET_FORM_FIELD_LIMITS.count)
+  .superRefine((fields, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < fields.length; i++) {
+      const id = fields[i]?.id;
+      if (id && seen.has(id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "id"],
+          message: "field ids must be unique",
+        });
+      }
+      if (id) seen.add(id);
+    }
+    // A report's fields reach webhooks as an object by label: two alike on one
+    // form would leave only the last answer.
+    fields.forEach((field, i) => {
+      const twin = fields
+        .slice(0, i)
+        .some(
+          (other) =>
+            other.label.toLowerCase() === field.label.toLowerCase() &&
+            (other.appliesTo === "both" || field.appliesTo === "both" || other.appliesTo === field.appliesTo),
+        );
+      if (twin) {
+        ctx.addIssue({ code: "custom", path: [i, "label"], message: "labels must be unique on each form" });
+      }
+    });
+  });
+
+const WIDGET_LOCALE_SETTINGS = ["auto", "en", "es", "fr", "de", "pt", "ja", "nl", "it"] as const;
+
+const copyOverrideField = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .nullable()
+    .transform((v) => {
+      if (v === null) return undefined;
+      const cleaned = v.replace(/[\r\n\t]+/g, " ").trim();
+      return cleaned.length > 0 ? cleaned : undefined;
+    })
+    .optional();
+
+const widgetCopySchema = z
+  .object({
+    panelTitle: copyOverrideField(60),
+    screenshotLabel: copyOverrideField(40),
+    submitLabel: copyOverrideField(30),
+    confirmationMessage: copyOverrideField(120),
+  })
+  .strict()
+  .transform((obj) => {
+    const out: Partial<Record<"panelTitle" | "screenshotLabel" | "submitLabel" | "confirmationMessage", string>> = {};
+    if (obj.panelTitle) out.panelTitle = obj.panelTitle;
+    if (obj.screenshotLabel) out.screenshotLabel = obj.screenshotLabel;
+    if (obj.submitLabel) out.submitLabel = obj.submitLabel;
+    if (obj.confirmationMessage) out.confirmationMessage = obj.confirmationMessage;
+    return out;
+  });
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
     allowedOrigins: z.array(origin).max(20).optional(),
     allowedApps: z.array(appId).max(20).optional(),
+    widgetTargeting: widgetTargetingSchema.optional(),
     /** The Sentry organization's slug, or null (or "") to clear it. */
     sentryOrg: z
       .union([
@@ -90,7 +205,34 @@ const updateSchema = z
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     nameCapture: z.boolean().optional(),
+    widgetFormFields: widgetFormFieldsSchema.optional(),
     widgetBrand: z.string().trim().max(60).nullable().optional(),
+    widgetLocale: z.enum(WIDGET_LOCALE_SETTINGS).optional(),
+    widgetCopy: widgetCopySchema.optional(),
+    /** 6-digit #RRGGBB accent color; blank or null resets to default monochrome. */
+    widgetColor: z
+      .union([
+        z
+          .string()
+          .trim()
+          .regex(/^#[0-9A-Fa-f]{6}$/, "must be a 6-digit hex color like #4F46E5")
+          .transform((v) => v.toUpperCase()),
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    widgetLauncherStyle: z.enum(["circle", "pill", "tab"]).optional(),
+    /** Custom launcher text (max 24 chars); blank or null resets to default. */
+    widgetLauncherLabel: z
+      .string()
+      .max(24)
+      .nullable()
+      .transform((v) => v?.trim() || null)
+      .optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
     /** Optional Reply-To email address for automated reporter emails; blank or null clears it. */
@@ -132,17 +274,26 @@ const updateSchema = z
       ])
       .optional(),
     portalShowDeclined: z.boolean().optional(),
+    portalAllowSubmissions: z.boolean().optional(),
+    portalAllowComments: z.boolean().optional(),
   })
   .refine(
     (b) =>
       b.name !== undefined ||
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
+      b.widgetTargeting !== undefined ||
       b.sentryOrg !== undefined ||
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||
       b.nameCapture !== undefined ||
+      b.widgetFormFields !== undefined ||
       b.widgetBrand !== undefined ||
+      b.widgetLocale !== undefined ||
+      b.widgetCopy !== undefined ||
+      b.widgetColor !== undefined ||
+      b.widgetLauncherStyle !== undefined ||
+      b.widgetLauncherLabel !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
       b.replyToEmail !== undefined ||
@@ -151,7 +302,9 @@ const updateSchema = z
       b.teamAlertEmails !== undefined ||
       b.portalEnabled !== undefined ||
       b.portalSlug !== undefined ||
-      b.portalShowDeclined !== undefined,
+      b.portalShowDeclined !== undefined ||
+      b.portalAllowSubmissions !== undefined ||
+      b.portalAllowComments !== undefined,
     { message: "nothing to update" },
   );
 
@@ -223,6 +376,11 @@ const issueBaseQuerySchema = z.object({
 
 const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
 
+const analyticsQuerySchema = z.object({
+  range: z.enum(["7d", "14d", "30d", "3m", "6m", "12m"]).default("30d"),
+  kind: z.enum(["bug", "feature"]).optional(),
+});
+
 const exportQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true });
 
 /** Most reports one export takes by id. */
@@ -240,10 +398,11 @@ const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
   }
 });
 
-function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
+function presentProject(c: Context<AppEnv>, row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
   const widgetBranding = benefits?.branding ?? "powered-by";
+  const logoUrl = row.widgetLogoKey ? publicFileUrl(c.get("deps").options, row.widgetLogoKey) : null;
   return {
-    ...toProject(row, team),
+    ...toProject(row, team, logoUrl),
     widgetBranding,
     widgetBrand: widgetBrand(row, widgetBranding),
     historyMonths: benefits?.historyMonths,
@@ -275,7 +434,12 @@ export async function listProjects(c: Context<AppEnv>, uid: string) {
   return rows.flatMap((r) => {
     const team = byId.get(r.teamId);
     if (!team) return [];
-    const project = presentProject(r, { id: team.id, name: team.name, role: team.role }, benefits.get(team.id) ?? null);
+    const project = presentProject(
+      c,
+      r,
+      { id: team.id, name: team.name, role: team.role },
+      benefits.get(team.id) ?? null,
+    );
     return [{ ...project, issueCount: r.issueCount, featureRequestCount: r.featureRequestCount }];
   });
 }
@@ -321,7 +485,7 @@ export async function createProject(
     allowedOrigins: input.allowedOrigins ?? [],
     allowedApps: input.allowedApps ?? [],
   });
-  return presentProject(row, team, await teamBenefits(c, team.id));
+  return presentProject(c, row, team, await teamBenefits(c, team.id));
 }
 
 export const projectsRoute = new Hono<AppEnv>()
@@ -394,12 +558,84 @@ export const projectsRoute = new Hono<AppEnv>()
       throw err;
     }
     if (!row) return c.json({ error: "Not found" }, 404);
-    return c.json(presentProject(row, teamOf(access), access.benefits));
+    return c.json(presentProject(c, row, teamOf(access), access.benefits));
+  })
+  .post(
+    "/:id/logo",
+    bodyLimit({
+      maxSize: LOGO_MAX_BYTES + 16 * 1024,
+      onError: (c) => c.json({ error: "Logo must be 256 KB or smaller." }, 413),
+    }),
+    async (c) => {
+      const access = await projectAccess(c, c.req.param("id"), "admin");
+      if (access instanceof Response) return access;
+
+      const contentType = c.req.header("content-type") ?? "";
+      let bytes: Uint8Array;
+      let declaredMime: string | undefined;
+
+      if (contentType.toLowerCase().includes("multipart/form-data")) {
+        const form = await c.req.formData().catch(() => null);
+        const file = form?.get("file");
+        if (!(file instanceof File)) {
+          return c.json({ error: "Missing logo file." }, 400);
+        }
+        bytes = new Uint8Array(await file.arrayBuffer());
+        declaredMime = file.type;
+      } else {
+        bytes = new Uint8Array(await c.req.arrayBuffer());
+        declaredMime = contentType;
+      }
+
+      const checked = validateAndSanitizeLogo(bytes, declaredMime);
+      if (!checked.ok) {
+        return c.json({ error: checked.error }, 400);
+      }
+
+      const { storage, store } = c.get("deps");
+      const key = `${access.project.id}/brand/${crypto.randomUUID()}.${checked.logo.ext}`;
+      await storage.put(key, checked.logo.bytes, checked.logo.mime);
+
+      let row: ProjectRecord | null;
+      try {
+        row = await store.projects.update(access.project.id, { widgetLogoKey: key });
+      } catch (err) {
+        await storage.delete?.([key]).catch(() => undefined);
+        throw err;
+      }
+      if (!row) {
+        await storage.delete?.([key]).catch(() => undefined);
+        return c.json({ error: "Not found" }, 404);
+      }
+
+      const oldKey = access.project.widgetLogoKey;
+      if (oldKey && oldKey !== key && storage.delete) {
+        await storage.delete([oldKey]).catch((err: unknown) => {
+          console.error(`[projects] removing previous logo ${oldKey} failed:`, err);
+        });
+      }
+
+      return c.json(presentProject(c, row, teamOf(access), access.benefits));
+    },
+  )
+  .delete("/:id/logo", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { storage, store } = c.get("deps");
+    const oldKey = access.project.widgetLogoKey;
+    const row = await store.projects.update(access.project.id, { widgetLogoKey: null });
+    if (!row) return c.json({ error: "Not found" }, 404);
+    if (oldKey && storage.delete) {
+      await storage.delete([oldKey]).catch((err: unknown) => {
+        console.error(`[projects] removing logo ${oldKey} failed:`, err);
+      });
+    }
+    return c.json(presentProject(c, row, teamOf(access), access.benefits));
   })
   .get("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    return c.json(presentProject(access.project, teamOf(access), access.benefits));
+    return c.json(presentProject(c, access.project, teamOf(access), access.benefits));
   })
   .get("/:id/install-status", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
@@ -466,6 +702,11 @@ export const projectsRoute = new Hono<AppEnv>()
     const deps = c.get("deps");
     const removeWebhooks = await prepareProjectWebhookRemovers(deps, access.project.id);
     await deps.store.projects.delete(access.project.id);
+    if (access.project.widgetLogoKey && deps.storage.delete) {
+      await deps.storage.delete([access.project.widgetLogoKey]).catch((err: unknown) => {
+        console.error(`[projects] removing project logo ${access.project.widgetLogoKey} failed:`, err);
+      });
+    }
     await removeWebhooks();
     return c.json({ ok: true });
   })
@@ -482,6 +723,33 @@ export const projectsRoute = new Hono<AppEnv>()
     const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
+  })
+  // On-demand feedback analytics rollups for the project, clamped to the
+  // team's plan retention window (`access.benefits.since`).
+  .get("/:id/analytics", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = analyticsQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { store } = c.get("deps");
+    const analytics = await store.issues.getAnalytics(access.project.id, {
+      range: query.data.range,
+      kind: query.data.kind,
+      since: access.benefits.since,
+    });
+    if (store.teams && analytics.breakdowns.byAssignee.some((entry) => entry.assigneeId !== null)) {
+      const members = await store.teams.members(access.project.teamId);
+      const memberById = new Map(members.map((m) => [m.userId, m]));
+      for (const entry of analytics.breakdowns.byAssignee) {
+        if (!entry.assigneeId) continue;
+        const member = memberById.get(entry.assigneeId);
+        if (member) {
+          entry.name = member.name;
+          entry.email = member.email;
+        }
+      }
+    }
+    return c.json(analytics satisfies ProjectAnalytics);
   })
   // Every report the list's filters match, in its order, as a CSV file.
   .get("/:id/issues/export.csv", async (c) => {

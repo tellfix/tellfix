@@ -214,7 +214,7 @@ function CardSettings(props: OAuthSettingsRenderProps<"trello">) {
                 disabled={busy}
                 aria-pressed={pickedLabels.includes(l.id)}
                 onClick={() => toggleLabel(l.id)}
-                className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
+                className={`rounded-md border border-interactive px-2 py-0.5 text-xs focus-ring ${
                   pickedLabels.includes(l.id) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
                 }`}
               >
@@ -230,16 +230,17 @@ function CardSettings(props: OAuthSettingsRenderProps<"trello">) {
           checked={syncStatus && done !== NO_DONE_LIST}
           onChange={setSyncStatus}
           disabled={busy || done === NO_DONE_LIST}
+          description={
+            done === NO_DONE_LIST
+              ? "Pick the list resolved reports move to, and a card moved there (or archived) resolves its report."
+              : syncStatus
+                ? "Each new card gets a webhook, so Trello tells Tellfix when it moves list or is archived."
+                : "Cards and reports stay where they are on each side."
+          }
+          descriptionClassName="mt-2 text-xs text-muted"
         >
           Move cards and reports to done, and back, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {done === NO_DONE_LIST
-            ? "Pick the list resolved reports move to, and a card moved there (or archived) resolves its report."
-            : syncStatus
-              ? "Each new card gets a webhook, so Trello tells Tellfix when it moves list or is archived."
-              : "Cards and reports stay where they are on each side."}
-        </p>
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

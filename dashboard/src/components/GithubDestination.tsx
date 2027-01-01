@@ -10,6 +10,7 @@ import { GithubMark } from "./GithubMark";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 export function GithubDestination({
   projectId,
@@ -99,15 +100,14 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Close and reopen issues on both sides
         </Checkbox>
-        <div>
-          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-            Sync comments both ways
-          </Checkbox>
-          <p className="mt-0.5 pl-6 text-xs text-muted">
-            Public replies sync to GitHub and GitHub comments appear here; internal comments, edits, and deletions stay
-            on the side where they were made.
-          </p>
-        </div>
+        <Checkbox
+          checked={syncComments}
+          onChange={setSyncComments}
+          disabled={busy}
+          description="Public replies sync to GitHub and GitHub comments appear here; internal comments, edits, and deletions stay on the side where they were made."
+        >
+          Sync comments both ways
+        </Checkbox>
       </div>
     ),
     createLabel: picked ? `Send reports to ${picked.name}` : "Choose a repository",
@@ -126,7 +126,7 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
     });
   }
 
-  if (repoError) return <p className="text-xs text-error">{repoError}</p>;
+  if (repoError) return <StatusBanner className="text-xs">{repoError}</StatusBanner>;
   if (!repos) return <Loading />;
   if (repos.length === 0) {
     return (

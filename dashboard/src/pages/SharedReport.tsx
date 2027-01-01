@@ -28,13 +28,20 @@ type LoadResult =
   | { token: string; attempt: number; status: "unavailable" }
   | { token: string; attempt: number; status: "error"; message: string };
 
-function GuestBrand({ projectName }: { projectName?: string }) {
+/** Without `branded` the project's name stands where Tellfix's would. */
+function GuestBrand({ projectName, branded }: { projectName?: string; branded: boolean }) {
   return (
     <div className="mb-4 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
-        <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
-        {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+      <div className="flex min-h-5 items-center gap-2">
+        {branded ? (
+          <>
+            <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
+            <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
+            {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+          </>
+        ) : (
+          projectName && <span className="text-sm font-bold tracking-tight text-emphasis">{projectName}</span>
+        )}
       </div>
       <span className="text-xs text-muted">Shared report</span>
     </div>
@@ -59,11 +66,15 @@ function GuestCommentsSection({ token }: { token: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const sectionRef = useRef<HTMLElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [body, setBody] = useState("");
+  const [replyState, setReplyState] = useState<{ token: string; id: string; authorName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const replyTarget = replyState?.token === token ? replyState : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -93,6 +104,18 @@ function GuestCommentsSection({ token }: { token: string }) {
     setAttempt((n) => n + 1);
   }
 
+  function startReply(root: SharedComment) {
+    setReplyState({ token, id: root.id, authorName: root.authorName });
+    setSubmitError(null);
+    bodyRef.current?.focus();
+  }
+
+  function cancelReply() {
+    setReplyState(null);
+    setSubmitError(null);
+    bodyRef.current?.focus();
+  }
+
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
     const repliesByParent = new Map<string, SharedComment[]>();
@@ -111,6 +134,9 @@ function GuestCommentsSection({ token }: { token: string }) {
     const trimmedBody = body.trim();
     const trimmedEmail = guestEmail.trim();
     if (!trimmedName || !trimmedBody || busy) return;
+    const targetId = replyTarget?.id ?? null;
+    // While busy the fields are read-only and the button aria-disabled, not
+    // disabled: that would drop the guest's focus.
     setBusy(true);
     setSubmitError(null);
     try {
@@ -118,10 +144,15 @@ function GuestCommentsSection({ token }: { token: string }) {
         guestName: trimmedName,
         ...(trimmedEmail && { guestEmail: trimmedEmail }),
         body: trimmedBody,
+        ...(targetId && { parentCommentId: targetId }),
       });
       setComments((prev) => [...prev, created]);
+      // Emptying the box disables the submit button, which would drop its focus.
+      // A guest who has moved on to the rest of the page stays there.
+      if (formRef.current?.contains(document.activeElement)) bodyRef.current?.focus();
       setBody("");
-      announce("Comment posted.", "polite");
+      setReplyState(null);
+      announce(targetId ? "Reply posted." : "Comment posted.", "polite");
     } catch (err) {
       setSubmitError((err as Error).message);
     } finally {
@@ -187,12 +218,50 @@ function GuestCommentsSection({ token }: { token: string }) {
                   ))}
                 </div>
               )}
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => startReply(root)}
+                  disabled={busy}
+                  aria-label={`Reply to ${root.authorName}`}
+                  className="-ml-2 min-h-6 rounded-md px-2 py-1 text-xs font-bold text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis enabled:active:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
+                >
+                  Reply
+                </button>
+              </div>
             </div>
           ))}
         </div>
       )}
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="rounded-xl bg-elevated p-4 space-y-3">
+      <form
+        ref={formRef}
+        onSubmit={(e) => void handleSubmit(e)}
+        onKeyDown={(e) => {
+          // Escape while composing closes the input method's suggestions, not the reply.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Escape" && replyTarget && !busy) {
+            e.preventDefault();
+            cancelReply();
+          }
+        }}
+        className="rounded-xl bg-elevated p-4 space-y-3"
+      >
+        {replyTarget && (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-background px-3 py-2">
+            <span className="min-w-0 truncate text-xs text-default" title={replyTarget.authorName}>
+              Replying to <span className="font-bold text-emphasis">{replyTarget.authorName}</span>
+            </span>
+            <button
+              type="button"
+              onClick={cancelReply}
+              disabled={busy}
+              className="-mr-1 min-h-6 shrink-0 rounded-md px-2 py-1 text-xs font-bold text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis enabled:active:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField
             id="guest-comment-name"
@@ -209,7 +278,7 @@ function GuestCommentsSection({ token }: { token: string }) {
                 maxLength={80}
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
-                disabled={busy}
+                readOnly={busy}
                 placeholder="Jane Doe"
                 className="h-8 rounded-md bg-background px-2.5 text-xs"
               />
@@ -229,7 +298,7 @@ function GuestCommentsSection({ token }: { token: string }) {
                 maxLength={254}
                 value={guestEmail}
                 onChange={(e) => setGuestEmail(e.target.value)}
-                disabled={busy}
+                readOnly={busy}
                 placeholder="jane@example.com"
                 className="h-8 rounded-md bg-background px-2.5 text-xs"
               />
@@ -241,22 +310,23 @@ function GuestCommentsSection({ token }: { token: string }) {
             Comment
           </label>
           <textarea
+            ref={bodyRef}
             id="guest-comment-body"
             required
             maxLength={4000}
             rows={3}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            disabled={busy}
-            placeholder="Add a reply or extra details…"
+            readOnly={busy}
+            placeholder={replyTarget ? "Write a reply…" : "Add a comment or extra details…"}
             className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
           />
         </div>
         {submitError && <StatusBanner className="text-xs">{submitError}</StatusBanner>}
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">Visible to anyone with this share link</span>
-          <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
-            {busy ? "Posting…" : "Post comment"}
+          <Button type="submit" size="sm" aria-disabled={busy} disabled={!guestName.trim() || !body.trim()}>
+            {busy ? "Posting…" : replyTarget ? "Post reply" : "Post comment"}
           </Button>
         </div>
       </form>
@@ -284,7 +354,11 @@ export function SharedReport() {
   const unavailable = !token || current?.status === "unavailable";
   const loadError = current?.status === "error" ? current.message : null;
 
-  usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
+  // Until the report answers, nothing says whether it may carry Tellfix's
+  // name, so it doesn't. A link that leads nowhere belongs to no plan.
+  const branded = issue ? !issue.whiteLabel : unavailable;
+
+  usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : "Shared report", { branded });
 
   const appEvents = useAppEvents(issue?.events, "omit");
   const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
@@ -328,7 +402,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Report unavailable</h1>
           <p className="mt-2 text-sm text-default">
             This share link is invalid, expired, or has been revoked by the team.
@@ -343,7 +417,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <LoadError variant="section" message={loadError} onRetry={retry} />
         </div>
       </main>
@@ -355,7 +429,7 @@ export function SharedReport() {
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-6 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-6xl">
-          <GuestBrand />
+          <GuestBrand branded={branded} />
           <Loading />
         </div>
       </main>
@@ -370,7 +444,7 @@ export function SharedReport() {
       <GuestHead />
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
-          <GuestBrand projectName={issue.projectName} />
+          <GuestBrand projectName={issue.projectName} branded={branded} />
           <h1
             title={!noteIsTitle ? issueTitle(issue) : undefined}
             className={cn(

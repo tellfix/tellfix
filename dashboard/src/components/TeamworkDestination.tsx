@@ -15,6 +15,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { TeamworkMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -134,7 +135,7 @@ function TaskSettings(props: OAuthSettingsRenderProps<"teamwork">) {
     saveDestination(config);
   }
 
-  if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
+  if (projects.error) return <StatusBanner className="text-xs">{projects.error}</StatusBanner>;
   if (!projects.data) return <Loading />;
   if (projects.data.length === 0)
     return (
@@ -201,21 +202,21 @@ function TaskSettings(props: OAuthSettingsRenderProps<"teamwork">) {
       </div>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Teamwork didn't let Tellfix add the webhooks that tell it when a task is completed or reopened, so that side doesn't sync yet (Teamwork webhooks need a paid plan). Save again to retry."
+              : syncStatus
+                ? "Tellfix adds webhooks to the project, so Teamwork tells it when a task is completed or reopened. Teamwork webhooks need a paid plan."
+                : "Tasks and reports stay as they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Teamwork didn't let Tellfix add the webhooks that tell it when a task is completed or reopened, so that side
-            doesn't sync yet (Teamwork webhooks need a paid plan). Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds webhooks to the project, so Teamwork tells it when a task is completed or reopened. Teamwork webhooks need a paid plan."
-              : "Tasks and reports stay as they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

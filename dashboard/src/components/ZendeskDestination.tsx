@@ -54,13 +54,14 @@ export function ZendeskDestination({
       resolveNotice={(notice) => ZENDESK_INSTALL_NOTICE[notice]}
       isAvailable={(state) => Boolean(state.zendesk?.available)}
       unavailableText="Zendesk isn't set up on this deployment."
-      renderEmpty={({ connecting, onConnect }) => (
+      renderEmpty={({ connecting, onConnect, onDismiss }) => (
         <ConnectAccount
           connecting={connecting}
           onConnect={(subdomain) => {
             target.current = subdomain;
             onConnect();
           }}
+          onDismiss={onDismiss}
         />
       )}
       headerIcon={<ZendeskMark className="size-4 shrink-0" />}
@@ -83,7 +84,15 @@ export function ZendeskDestination({
 }
 
 /** Zendesk signs in on the account's own address, so it is asked for first. */
-function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConnect: (subdomain: string) => void }) {
+function ConnectAccount({
+  connecting,
+  onConnect,
+  onDismiss,
+}: {
+  connecting: boolean;
+  onConnect: (subdomain: string) => void;
+  onDismiss?: () => void;
+}) {
   const [typed, setTyped] = useState("");
   const subdomain = zendeskSubdomain(typed);
   return (
@@ -98,7 +107,7 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
         <ZendeskMark className="size-4 shrink-0" /> Zendesk: file every report as a ticket your support team answers.
       </p>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="block min-w-0 flex-1 text-xs text-muted">
+        <label className="block min-w-48 flex-1 text-xs text-muted">
           Zendesk address
           <Input
             aria-label="Zendesk address"
@@ -109,9 +118,16 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
             className="mt-1"
           />
         </label>
-        <Button type="submit" variant="outline" size="sm" disabled={connecting || !subdomain}>
-          <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Connect Zendesk"}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card disabled={connecting} onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" variant="outline" size="sm" disabled={connecting || !subdomain}>
+            <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Connect Zendesk"}
+          </Button>
+        </div>
       </div>
       {typed.trim() && !subdomain && (
         <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>
@@ -204,21 +220,21 @@ function TicketSettings(props: OAuthSettingsRenderProps<"zendesk">) {
       </p>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry."
+              : syncStatus
+                ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
+                : "Tickets and reports stay where they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Solve tickets and resolve reports together, and reopen them together
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that
-            side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
-              : "Tickets and reports stay where they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

@@ -4,6 +4,7 @@
   "title": "Tellfix",
   "description": "Read, search and triage the bug reports and feature requests your users send through Tellfix.",
   "websiteUrl": "https://tellfix.app/agents/mcp",
+  "repository": { "url": "https://github.com/tellfix/tellfix", "source": "github" },
   "version": "1.2.0",
   "icons": [{ "src": "https://tellfix.app/assets/tellfix-logo.png", "mimeType": "image/png" }],
   "remotes": [{ "type": "streamable-http", "url": "https://app.tellfix.app/mcp" }]

@@ -348,6 +348,24 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
   });
 
+  it("is white-label on the plan that includes it, and Tellfix's on the others", async () => {
+    for (const [plan, whiteLabel] of [
+      ["starter", false],
+      ["team", false],
+      ["agency", true],
+    ] as const) {
+      const owner = await makeUser(undefined, { subscribed: false });
+      await subscribeUser(owner.id, "active", { plan });
+      const project = await makeProject(owner.id);
+      const issue = await makeIssue(project.id);
+      const cookie = await authCookie(owner.id);
+      const share = await createShare(cookie, issue.id);
+      const res = await app.request(`/api/shared/${share.token}`);
+      expect(res.status, plan).toBe(200);
+      expect(await res.json(), plan).toMatchObject({ whiteLabel });
+    }
+  });
+
   it("rate limits guests per IP", async () => {
     const { cookie, issueId } = await seedReport();
     const share = await createShare(cookie, issueId);
@@ -572,6 +590,44 @@ describe("guest report share links", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("takes a guest's reply to a public thread of its own report, one level deep", async () => {
+    const { me, cookie, issueId } = await seedReport();
+    const other = await seedReport();
+    const collab = requireModule(getStore(), "collaboration");
+    const comment = { authorId: me.id, parentCommentId: null, body: "Which browser?", mentionedUserIds: [] };
+    const root = await collab.createComment({ ...comment, issueId, visibility: "public" });
+    const internal = await collab.createComment({ ...comment, issueId, visibility: "internal" });
+    const elsewhere = await collab.createComment({ ...comment, issueId: other.issueId, visibility: "public" });
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const reply = (parentCommentId: string) =>
+      app.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ guestName: "Pat", body: "Safari 18", parentCommentId }),
+      });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_reply" });
+    try {
+      const posted = await reply(root.id);
+      expect(posted.status).toBe(201);
+      const created = (await posted.json()) as SharedComment;
+      expect(created.parentCommentId).toBe(root.id);
+
+      // An internal note answers as if it weren't there, like another report's thread.
+      expect((await reply(internal.id)).status).toBe(404);
+      expect((await reply(elsewhere.id)).status).toBe(404);
+      expect((await reply(crypto.randomUUID())).status).toBe(404);
+      expect((await reply(created.id)).status).toBe(400);
+
+      const listed = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+      expect(listed.map((c) => [c.id, c.parentCommentId])).toEqual([
+        [root.id, undefined],
+        [created.id, root.id],
+      ]);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 
   it("rate-limits guest comment writes per IP", async () => {

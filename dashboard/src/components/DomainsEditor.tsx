@@ -45,12 +45,13 @@ export function DomainsEditor({
     if (document.activeElement === document.body) inputRef.current?.focus();
   }, [saving]);
 
-  async function save(next: string[]) {
+  async function save(next: string[], onSuccess?: () => void) {
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateProject(projectId, { allowedOrigins: next });
       onChange(updated.allowedOrigins);
+      onSuccess?.();
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
@@ -59,6 +60,7 @@ export function DomainsEditor({
   }
 
   function add() {
+    if (saving) return;
     setError(null);
     const origin = normalizeOrigin(input);
     if (!origin) {
@@ -69,8 +71,7 @@ export function DomainsEditor({
       setInput("");
       return;
     }
-    setInput("");
-    void save([...origins, origin]);
+    void save([...origins, origin], () => setInput(""));
   }
 
   /** The list without `origin`. Localhost goes with the last domain: alone it
@@ -155,6 +156,7 @@ export function DomainsEditor({
                   onChange={(e) => {
                     setInput(e.target.value);
                     setDomainError(null);
+                    setError(null);
                   }}
                   placeholder="myapp.com or *.myapp.com"
                   disabled={saving}
@@ -163,7 +165,7 @@ export function DomainsEditor({
                 <button
                   type="submit"
                   disabled={saving || !input.trim()}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-interactive px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>

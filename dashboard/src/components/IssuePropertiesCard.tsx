@@ -39,6 +39,7 @@ export function IssuePropertiesCard({
   collaborationOn,
   canManageTags,
   onTriage,
+  onPickDuplicate,
   onProjectTagCreated,
 }: {
   issue: Issue;
@@ -56,6 +57,7 @@ export function IssuePropertiesCard({
   /** Team owners and admins create project tags; members pick from them. */
   canManageTags: boolean;
   onTriage: (patch: IssueTriagePatch) => void;
+  onPickDuplicate?: () => void;
   onProjectTagCreated: (tag: ProjectTag) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -126,7 +128,9 @@ export function IssuePropertiesCard({
 
   return (
     <section aria-label="Properties" className="mb-6 rounded-xl bg-elevated p-4">
-      <Eyebrow className="mb-3 block">Properties</Eyebrow>
+      <Eyebrow as="h2" className="mb-3 block">
+        Properties
+      </Eyebrow>
       <div className="space-y-2.5">
         <Row label="Status">
           <div className="flex items-center gap-1.5">
@@ -134,6 +138,7 @@ export function IssuePropertiesCard({
               status={issue.status}
               closeReason={issue.closeReason ?? undefined}
               onChange={onTriage}
+              onPickDuplicate={onPickDuplicate}
               disabled={busy}
               shortcut="s"
             />
@@ -246,6 +251,7 @@ export function IssuePropertiesCard({
                             <button
                               type="button"
                               disabled={busy}
+                              aria-pressed={active}
                               onClick={(e) => {
                                 toggleTag(tag.id);
                                 // Picked by key: saving disables this button, and
@@ -261,7 +267,7 @@ export function IssuePropertiesCard({
                               <span className="min-w-0 flex-1 truncate" title={tag.name}>
                                 {tag.name}
                               </span>
-                              {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
+                              {active && <Check aria-hidden="true" className="size-3.5 shrink-0 text-emphasis" />}
                             </button>
                           </li>
                         );

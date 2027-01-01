@@ -12,7 +12,7 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetFormField, WidgetLauncherStyle } from "@tellfix/shared";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
@@ -38,6 +38,8 @@ import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 import { ReporterScope } from "./lib/reporter-contact.ts";
+import { useWidgetMessages } from "./lib/i18n/context.ts";
+import type { WidgetMessages } from "./lib/i18n/types.ts";
 import { FixedNotice } from "./components/FixedNotice.tsx";
 
 /** The longest a recording runs. Given to `startRecording` and to the
@@ -59,7 +61,11 @@ export function App({
   caption,
   emailCapture = "off",
   nameCapture = false,
+  formFields,
   widgetBrand,
+  widgetLauncherStyle,
+  widgetLauncherLabel,
+  widgetLogoUrl,
   accessPending = false,
   reviewerEmail,
   reviewerName,
@@ -92,7 +98,12 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Whether to ask unauthenticated visitors for an optional name. */
   nameCapture?: boolean;
+  /** Project-configured custom form fields for bug and feature composers. */
+  formFields?: WidgetFormField[];
   widgetBrand?: string;
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  widgetLauncherLabel?: string;
+  widgetLogoUrl?: string;
   /** A pending review link may still identify the reporter. */
   accessPending?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
@@ -115,6 +126,7 @@ export function App({
   const FeatureComposer = components.FeatureComposer ?? builtIn.FeatureComposer;
   const CommentOverlay = components.CommentOverlay ?? builtIn.CommentOverlay;
   const Result = components.Result ?? builtIn.Result;
+  const m = useWidgetMessages();
 
   // Open/closed is shared with the host (`useTellfixWidget`, `mount().open()`),
   // so it lives outside this component and the flow follows it: the store
@@ -304,6 +316,20 @@ export function App({
     [draft, dispatch],
   );
 
+  // The form's own retry. The form shows no marks, so a new picture without
+  // them would send what the user blurred or cropped out.
+  const retryFormCapture = useCallback(() => {
+    if (marks.length === 0 && !crop) return retryCapture();
+    // The picture landed and only baking the marks failed: bake them again.
+    const landed = report.baseScreenshotUrl !== null;
+    if (!landed) retryCapture();
+    if (crop) draft.markUp(marks, crop);
+    else draft.markUp(marks);
+    // The page may have scrolled since the marks were drawn on it: show where
+    // they fall on the new picture.
+    if (!landed) editMarkup();
+  }, [draft, marks, crop, report.baseScreenshotUrl, retryCapture, editMarkup]);
+
   const startFeature = useCallback(() => {
     dispatch({ type: "feature" });
   }, [dispatch]);
@@ -352,10 +378,10 @@ export function App({
         await rec.stop();
         dispatch({ type: "stopped", run });
       } catch (e) {
-        dispatch({ type: "failed", run, message: reason(e, "Recording failed"), retry: false });
+        dispatch({ type: "failed", run, message: reason(e, m.recordingFailed), retry: false });
       }
     },
-    [dispatch],
+    [dispatch, m.recordingFailed],
   );
 
   // rrweb DOM recording - starts instantly, no permission prompt, captures only the app.
@@ -376,9 +402,9 @@ export function App({
     const { run } = flowRef.current;
     // A recorder that never loads says so now, not after a minute of clock.
     rec.ready.catch((e: unknown) => {
-      dispatch({ type: "failed", run, message: reason(e, "Couldn't start recording"), retry: false });
+      dispatch({ type: "failed", run, message: reason(e, m.couldntStartRecording), retry: false });
     });
-  }, [draft, dispatch, finishRecording]);
+  }, [draft, dispatch, finishRecording, m.couldntStartRecording]);
 
   const subscribeReplay = useCallback((cb: () => void) => tellfix.subscribeReplay?.(cb) ?? noopUnsubscribe, [tellfix]);
   const getHasReplay = useCallback(() => tellfix.hasReplay?.() ?? false, [tellfix]);
@@ -393,9 +419,9 @@ export function App({
       await draft.attachReplay();
       dispatch({ type: "attached", run });
     } catch (e) {
-      dispatch({ type: "failed", run, message: reason(e, "Couldn't attach replay"), retry: false });
+      dispatch({ type: "failed", run, message: reason(e, m.couldntAttachReplay), retry: false });
     }
-  }, [draft, dispatch]);
+  }, [draft, dispatch, m.couldntAttachReplay]);
 
   // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
   // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
@@ -534,10 +560,20 @@ export function App({
         dispatch({ type: "sent", run, issueId: id ?? "", ...(url ? { url } : {}) });
       } catch (e) {
         // Kept: the form, what is in it and the draft, for "Try again".
-        dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
+        dispatch({ type: "failed", run, message: reason(e, m.uploadFailed), retry: true });
       }
     },
-    [draft, dispatch, effectiveEmailMode, effectiveNameCapture, draftScope, guest, getIdentity, identity],
+    [
+      draft,
+      dispatch,
+      effectiveEmailMode,
+      effectiveNameCapture,
+      draftScope,
+      guest,
+      getIdentity,
+      identity,
+      m.uploadFailed,
+    ],
   );
 
   const sendComment = useCallback(
@@ -628,7 +664,7 @@ export function App({
         ? retry
         : requestDismiss;
 
-  const dialogLabel = dialogLabelFor(step.name, kind);
+  const dialogLabel = dialogLabelFor(step.name, kind, m);
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -643,7 +679,13 @@ export function App({
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {trigger === "floating" && (step.name === "idle" || parked) && (
-        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+        <Launcher
+          position={corner}
+          onClick={ui.open}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={widgetLauncherStyle}
+          launcherLabel={widgetLauncherLabel}
+        />
       )}
       {/* Under every panel, and gone while the page is a frozen screenshot.
           After the launcher, so an open card lies over it: the launcher would
@@ -665,6 +707,7 @@ export function App({
       {step.name === "choosing" && (
         <Chooser
           widgetBrand={widgetBrand}
+          widgetLogoUrl={widgetLogoUrl}
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
@@ -745,10 +788,21 @@ export function App({
                 onDeleteVoice={clearVoice}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={!report.hasSession ? retryFormCapture : undefined}
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
-                onSubmit={(text, audio, email, name) => void send({ text, audio, email, name })}
+                onSubmit={(text, audio, email, name, attachments, submittedFields) =>
+                  void send({
+                    text,
+                    audio,
+                    email,
+                    name,
+                    attachments,
+                    ...(submittedFields && { formFields: submittedFields }),
+                  })
+                }
+                formFields={formFields}
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
                 active={!parked}
@@ -772,14 +826,25 @@ export function App({
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={retryFormCapture}
                 position={corner}
                 onScreenshot={startMarkup}
                 onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
-                onSubmit={(text, audio, importance, email, name) =>
-                  void send({ text, audio, kind: "feature", importance, email, name })
+                onSubmit={(text, audio, importance, email, name, attachments, submittedFields) =>
+                  void send({
+                    text,
+                    audio,
+                    kind: "feature",
+                    importance,
+                    email,
+                    name,
+                    attachments,
+                    ...(submittedFields && { formFields: submittedFields }),
+                  })
                 }
+                formFields={formFields}
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
                 active={!parked}
@@ -803,9 +868,9 @@ export function App({
           the same panel changing its words, not a second one popping in over
           the corner the first just left. */}
       {parked ? null : step.name === "stopping" ? (
-        <Result kind="loading" message="Finishing the recording…" position={corner} />
+        <Result kind="loading" message={m.finishingRecording} position={corner} />
       ) : step.name === "attaching" ? (
-        <Result kind="loading" message="Attaching replay…" position={corner} />
+        <Result kind="loading" message={m.attachingReplay} position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />
       ) : step.name === "done" ? (
@@ -813,7 +878,7 @@ export function App({
           kind="success"
           id={step.issueId}
           url={step.url}
-          thanks={kind === "feature" ? "Thanks! Your idea was sent." : undefined}
+          thanks={kind === "feature" ? m.featureConfirmationMessage : undefined}
           position={corner}
           onClose={reset}
         />
@@ -839,6 +904,7 @@ function DiscardConfirmPanel({
   onKeep: () => void;
   onDiscard: () => void;
 }) {
+  const m = useWidgetMessages();
   useDismissLayer(true, onKeep, 10);
   const id = useId();
   return (
@@ -850,10 +916,10 @@ function DiscardConfirmPanel({
       className={`${panelClass(position)} w-80 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
       <p id={`${id}-title`} className="text-sm font-bold text-emphasis">
-        Discard this draft?
+        {m.discardDraft}
       </p>
       <p id={`${id}-body`} className="mt-1 text-xs text-default">
-        Your unsaved report will be lost if you close now.
+        {m.discardDraftBody}
       </p>
       <div className="mt-4 flex justify-end gap-2">
         <button
@@ -861,16 +927,16 @@ function DiscardConfirmPanel({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+          className="rounded-lg border border-interactive px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
-          Keep editing
+          {m.keepEditing}
         </button>
         <button
           type="button"
           onClick={onDiscard}
-          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
         >
-          Discard
+          {m.discard}
         </button>
       </div>
     </div>
@@ -899,27 +965,27 @@ const getFalseOnServer = () => false;
  * renders before every panel.
  */
 /** What a screen reader calls the widget's dialog at each step. */
-function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
+function dialogLabelFor(step: StepName, kind: Flow["kind"], m: WidgetMessages): string {
   switch (step) {
     case "choosing":
     case "composing":
-      return "Send feedback";
+      return m.panelTitle;
     case "marking":
-      return "Markup screenshot";
+      return m.dialogMarkup;
     case "requesting":
-      return "Suggest a feature";
+      return m.featureTitle;
     case "stopping":
-      return "Finishing recording";
+      return m.dialogFinishingRecording;
     case "attaching":
-      return "Attaching replay";
+      return m.dialogAttachingReplay;
     case "submitting":
-      return kind === "feature" ? "Sending idea" : "Sending feedback";
+      return kind === "feature" ? m.dialogSendingIdea : m.dialogSendingFeedback;
     case "done":
-      return kind === "feature" ? "Idea sent" : "Feedback sent";
+      return kind === "feature" ? m.dialogIdeaSent : m.dialogFeedbackSent;
     case "error":
-      return "Feedback error";
+      return m.dialogError;
     default:
-      return "Feedback";
+      return m.dialogFeedback;
   }
 }
 

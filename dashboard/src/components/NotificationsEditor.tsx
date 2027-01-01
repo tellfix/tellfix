@@ -10,7 +10,7 @@ import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { StatusBanner } from "./ui/status-banner";
-import { Switch } from "./ui/switch";
+import { SwitchRow } from "./ui/switch";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
 /** The backend's limit (RESOLUTION_MESSAGE_MAX). */
@@ -157,7 +157,7 @@ export function NotificationsEditor({
             busy={anyPending}
             manual
             onValueChange={(emailCapture) => void patch(captureFeedback, { emailCapture })}
-            className="shrink-0 self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
+            className="shrink-0 self-start rounded-lg border border-interactive bg-background p-1 sm:self-auto"
           >
             {CAPTURE_OPTIONS.map((option) => (
               <RadioGroupItem
@@ -171,13 +171,13 @@ export function NotificationsEditor({
           </RadioGroup>
         </div>
 
-        <ToggleRow
+        <SwitchRow
           label="Ask for visitor name (optional)"
           description="Show an optional name field for unauthenticated visitors"
           checked={project.nameCapture}
           disabled={!admin}
           busy={anyPending}
-          onChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
+          onCheckedChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
         />
 
         {captureFeedback.error && <StatusBanner className="text-xs">{captureFeedback.error}</StatusBanner>}
@@ -189,22 +189,22 @@ export function NotificationsEditor({
 
         {reporterFeedback.error && <StatusBanner className="text-xs">{reporterFeedback.error}</StatusBanner>}
 
-        <ToggleRow
+        <SwitchRow
           label="Send receipt email"
           description="Confirm submission with a summary link"
           checked={project.sendReceiptEmail}
           disabled={!admin}
           busy={anyPending}
-          onChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
+          onCheckedChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
         />
 
-        <ToggleRow
+        <SwitchRow
           label="Email reporter when resolved"
           description="Notify the visitor when an issue resolves or a requested feature ships"
           checked={project.sendResolutionEmail}
           disabled={!admin}
           busy={anyPending}
-          onChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
+          onCheckedChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
         />
 
         <form noValidate onSubmit={saveReplyTo}>
@@ -240,13 +240,13 @@ export function NotificationsEditor({
           </FormField>
         </form>
 
-        <ToggleRow
+        <SwitchRow
           label="Show fixed notice in the widget"
           description={'Say "Fixed since you reported it" on the reporter\'s next visit'}
           checked={project.showFixedNotice}
           disabled={!admin}
           busy={anyPending}
-          onChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
+          onCheckedChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
         />
 
         <form
@@ -375,33 +375,6 @@ function SectionTitle({ title, saved }: { title: string; saved: string | null })
     <div className="flex items-baseline gap-2">
       <p className="text-sm font-bold text-emphasis">{title}</p>
       {saved && <span className="text-xs text-default">{saved}</span>}
-    </div>
-  );
-}
-
-function ToggleRow({
-  label,
-  description,
-  checked,
-  disabled,
-  busy,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  /** Refuses a change without `disabled`, which would drop the focus. */
-  busy: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-sm text-emphasis">{label}</p>
-        <p className="mt-0.5 text-xs text-muted">{description}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }

@@ -299,8 +299,14 @@ describe("widget keyboard accessibility and live regions", () => {
       expect(ta.getAttribute("aria-label")?.trim().length).toBeGreaterThan(0);
     }
 
-    const noteInput = container.querySelector("input");
+    const noteInput = container.querySelector('input:not([type="file"])');
     expect(noteInput?.getAttribute("aria-label")).toBe("Annotation note");
+
+    const fileInputs = Array.from(container.querySelectorAll('input[type="file"]'));
+    expect(fileInputs).toHaveLength(3);
+    for (const fileInput of fileInputs) {
+      expect(fileInput.getAttribute("aria-label")).toBe("Attach files");
+    }
 
     const headings = Array.from(container.querySelectorAll("h2")).map((h) => h.textContent?.trim());
     expect(headings).toEqual(["Send feedback", "Send feedback", "Send feedback", "Suggest a feature"]);
@@ -718,7 +724,7 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
     const assertive = () => container.querySelector('[data-tellfix-live="assertive"]')?.textContent?.trim() ?? "";
-    expect(polite()).toBe("Freezing the page...");
+    expect(polite()).toBe("Freezing the page…");
 
     // Capture failure announces assertively once via LiveAnnouncer, with no duplicate visual role=alert
     act(() => {
@@ -744,7 +750,7 @@ describe("widget keyboard accessibility and live regions", () => {
     };
     renderCapture(true);
     expect(assertive()).toBe("");
-    expect(polite()).toBe("Freezing the page...");
+    expect(polite()).toBe("Freezing the page…");
     renderCapture(false);
     expect(polite()).toBe("");
     expect(container.querySelector('[data-tellfix-live="assertive"]')).toBe(liveAlert);
@@ -775,7 +781,7 @@ describe("widget keyboard accessibility and live regions", () => {
       act(() => {
         micBtn?.click();
       });
-      expect(polite()).toBe("Waiting for the microphone...");
+      expect(polite()).toBe("Waiting for the microphone…");
     } finally {
       spy.mockRestore();
     }

@@ -174,7 +174,9 @@ export function PlanSwitcher({
   return (
     <section ref={section} tabIndex={-1} aria-label="Change plan" className="focus-ring-none">
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Eyebrow className="block">Change plan</Eyebrow>
+        <Eyebrow as="h2" className="block">
+          Change plan
+        </Eyebrow>
         <BillingPeriodToggle
           period={period}
           disabled={busy}

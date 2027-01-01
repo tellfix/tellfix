@@ -15,6 +15,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { BasecampMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -147,7 +148,7 @@ function TodoSettings(props: OAuthSettingsRenderProps<"basecamp">) {
     saveDestination(config);
   }
 
-  if (accounts.error) return <p className="text-xs text-error">{accounts.error}</p>;
+  if (accounts.error) return <StatusBanner className="text-xs">{accounts.error}</StatusBanner>;
   if (!accounts.data) return <Loading />;
   if (accounts.data.length === 0) {
     return (
@@ -240,21 +241,21 @@ function TodoSettings(props: OAuthSettingsRenderProps<"basecamp">) {
       </div>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Basecamp didn't let Tellfix add the webhook that tells it when a to-do is completed or uncompleted, so that side doesn't sync yet. Save again to retry."
+              : syncStatus
+                ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
+                : "To-dos and reports stay as they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Mark to-dos and reports done, and not done, on both sides
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Basecamp didn't let Tellfix add the webhook that tells it when a to-do is completed or uncompleted, so that
-            side doesn't sync yet. Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
-              : "To-dos and reports stay as they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

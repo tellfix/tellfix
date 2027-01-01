@@ -22,7 +22,7 @@ export function BillingPeriodToggle({
       value={period}
       onValueChange={onChange}
       disabled={disabled}
-      className="rounded-lg border border-default p-1"
+      className="rounded-lg border border-interactive p-1"
     >
       {PERIODS.map((p) => (
         <RadioGroupItem

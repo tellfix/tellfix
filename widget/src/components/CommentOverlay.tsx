@@ -5,7 +5,9 @@ import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
-import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
+import { getSubmitBlocker } from "../lib/submit-validation.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
 import { ContentError } from "./ContentError.tsx";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
@@ -319,6 +321,7 @@ function PickBar({
   onConfirmDiscard: () => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
+  const m = useWidgetMessages();
   const wasConfirmingRef = useRef(false);
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDiscard && !hidden) {
@@ -332,9 +335,8 @@ function PickBar({
       <div className="pointer-events-auto flex max-w-[calc(100%-1rem)] flex-col gap-2 rounded-2xl bg-elevated px-4 py-2 shadow-3xl">
         {confirmDiscard && (
           <DiscardStrip
-            message="Discard your comment draft?"
-            keepLabel="Keep draft"
-            discardLabel="Discard"
+            message={m.commentDiscardDraft}
+            keepLabel={m.commentKeepDraft}
             onKeep={onKeepDraft}
             onDiscard={onConfirmDiscard}
             dismissPriority={30}
@@ -347,27 +349,31 @@ function PickBar({
             sent > 0 ? (
               <span className="text-sm text-default">
                 <span className="text-emphasis">
-                  Comment draft kept. {sent === 1 ? "1 comment sent." : `${sent} comments sent.`} Pick the next thing,
+                  {m.commentDraftKept}{" "}
+                  {sent === 1 ? m.commentSentOne : formatMessage(m.commentSentMany, { count: sent })}{" "}
+                  {m.commentPickNext}
                 </span>{" "}
-                <span className="text-muted">or press Done.</span>
+                <span className="text-muted">{m.commentOrDone}</span>
               </span>
             ) : (
               <span className="text-sm text-default">
-                <span className="text-emphasis">Comment draft kept. Pick something to comment on it.</span>{" "}
-                <span className="text-muted">Or Tab to it and press Enter. Esc to stop.</span>
+                <span className="text-emphasis">
+                  {m.commentDraftKept} {m.commentPickSomething}
+                </span>{" "}
+                <span className="text-muted">{m.commentKeysHint}</span>
               </span>
             )
           ) : sent > 0 ? (
             <span className="text-sm text-default">
               <span className="text-emphasis">
-                {sent === 1 ? "Comment sent." : `${sent} comments sent.`} Pick the next thing,
+                {sent === 1 ? m.commentSent : formatMessage(m.commentSentMany, { count: sent })} {m.commentPickNext}
               </span>{" "}
-              <span className="text-muted">or press Done.</span>
+              <span className="text-muted">{m.commentOrDone}</span>
             </span>
           ) : (
             <span className="text-sm text-default">
-              <span className="text-emphasis">Click anything, or select text, to comment on it.</span>{" "}
-              <span className="text-muted">Or Tab to it and press Enter. Esc to stop.</span>
+              <span className="text-emphasis">{m.commentPrompt}</span>{" "}
+              <span className="text-muted">{m.commentKeysHint}</span>
             </span>
           )}
           {sent > 0 ? (
@@ -375,19 +381,19 @@ function PickBar({
               ref={buttonRef}
               type="button"
               onClick={onCancel}
-              aria-label="Done commenting"
-              className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+              aria-label={m.commentDoneLabel}
+              className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
             >
-              Done
+              {m.commentDone}
             </button>
           ) : (
             <button
               ref={buttonRef}
               type="button"
               onClick={onCancel}
-              aria-label="Stop commenting"
-              title="Stop commenting"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              aria-label={m.commentStop}
+              title={m.commentStop}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             >
               <X className="h-4 w-4" />
             </button>
@@ -439,6 +445,7 @@ function Popover({
   onConfirmBack: () => void;
   onSubmit: () => void;
 }) {
+  const m = useWidgetMessages();
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -605,18 +612,18 @@ function Popover({
         }}
       >
         <PanelHeader
-          title="Comment"
+          title={m.commentTitle}
           titleId={title}
           onClose={onBack}
-          closeLabel="Pick something else"
+          closeLabel={m.commentPickElse}
           className="mb-2 shrink-0"
         />
 
         {confirmDropVoice && (
           <DiscardStrip
-            message="Drop voice note?"
-            keepLabel="Keep"
-            discardLabel="Drop"
+            message={m.commentDropVoice}
+            keepLabel={m.keep}
+            discardLabel={m.drop}
             onKeep={onKeepVoice}
             onDiscard={onConfirmBack}
             dismissPriority={30}
@@ -629,33 +636,42 @@ function Popover({
             scrolls instead. */}
         <div className="-m-1 min-h-20 flex-1 overflow-y-auto overscroll-contain p-1">
           {comment.quote ? (
-            <ScrollRegion label="Quoted text" className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2">
+            <ScrollRegion
+              label={m.commentQuotedText}
+              className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2"
+            >
               <blockquote className="text-xs text-default [overflow-wrap:anywhere]">
                 &ldquo;{comment.quote}&rdquo;
               </blockquote>
             </ScrollRegion>
           ) : (
-            visibleName(comment.element) && (
-              <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
+            visibleName(comment.element, m) && (
+              <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element, m)}</p>
             )
           )}
 
-          <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+          <div className="overflow-hidden rounded-xl border border-interactive bg-background">
             <textarea
               ref={textareaRef}
               value={text}
               maxLength={10000}
               autoFocus
-              aria-label="Your comment"
+              aria-label={m.commentAriaLabel}
               {...block.field}
               onChange={(e) => onText(e.target.value)}
-              placeholder="What should change here?"
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+              placeholder={m.commentPlaceholder}
+              className="h-20 w-full resize-none rounded-xl bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring focus-ring-inset placeholder:text-muted"
             />
             {/* Saying it instead of typing it, or as well. */}
-            <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" active={!hidden} />
+            <VoiceNote
+              key={voiceKey}
+              onChange={onAudio}
+              onPhaseChange={setVoice}
+              prompt={m.commentVoicePrompt}
+              active={!hidden}
+            />
           </div>
-          <ContentError block={block} message="Add a comment or record a voice note." />
+          <ContentError block={block} message={m.commentContentRequired} />
 
           {emailMode !== "off" && (
             <EmailField
@@ -672,7 +688,7 @@ function Popover({
 
         {block.on === "voice" && (
           <p id={block.id} role="alert" aria-live="assertive" className="mt-2 shrink-0 text-xs text-error">
-            {VOICE_BUSY_ERROR}
+            {m.voiceBusyError}
           </p>
         )}
 
@@ -683,9 +699,9 @@ function Popover({
           }}
           onClick={submit}
           aria-describedby={submitDescribedBy}
-          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
         >
-          <Send className="h-4 w-4" /> Send comment
+          <Send className="h-4 w-4" /> {m.commentSubmit}
         </button>
       </div>
     </>
