@@ -22,6 +22,7 @@ import type {
   DestinationInputs,
   DeviceGrant,
   EmailCaptureMode,
+  WidgetFormField,
   Feature,
   FeatureDetail,
   FeatureStatus,
@@ -461,6 +462,7 @@ export const api = {
       aiKey?: string | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
+      widgetFormFields?: WidgetFormField[];
       widgetBrand?: string | null;
       widgetLocale?: WidgetLocaleSetting;
       widgetCopy?: WidgetCopyOverrides;

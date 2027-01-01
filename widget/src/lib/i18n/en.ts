@@ -102,6 +102,9 @@ export const EN_MESSAGES: WidgetMessages = {
   nameOptionalLabel: "Your name (optional)",
   namePlaceholder: "Jane Doe",
 
+  fieldRequiredError: "{label} is required",
+  fieldSelectPlaceholder: "Select an option…",
+
   fixedSingleTitle: "Fixed since you reported it",
   fixedMultipleTitle: "{count} bugs you reported are fixed",
   fixedDefaultBody: "Thanks for reporting it. The team has fixed it.",

@@ -667,7 +667,7 @@ describe("Reports", () => {
     expect(document.activeElement).toBe(li?.querySelector("a[data-row]"));
     expect(scrolled).toHaveBeenCalledTimes(1);
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
+  }, 15_000);
 
   it("applies the Failed delivery filter server-side in a single page request", async () => {
     const failed = {

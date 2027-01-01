@@ -11,7 +11,7 @@ import {
   strip,
 } from "./lib/server.ts";
 import { emptyUsageIndex } from "./lib/usageBuckets.ts";
-import { emailCaptureMode, nullable, widgetLauncherStyle, widgetTargeting } from "./validators.ts";
+import { emailCaptureMode, nullable, widgetFormField, widgetLauncherStyle, widgetTargeting } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -41,6 +41,7 @@ export const create = serverMutation({
     widgetTargeting: v.optional(nullable(widgetTargeting)),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
+    widgetFormFields: v.optional(v.array(widgetFormField)),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),
@@ -60,6 +61,7 @@ export const create = serverMutation({
       widgetTargeting: targeting,
       emailCapture,
       nameCapture,
+      widgetFormFields,
       sendReceiptEmail,
       sendResolutionEmail,
       replyToEmail,
@@ -93,6 +95,7 @@ export const create = serverMutation({
       widgetTargeting: targeting ?? null,
       emailCapture: emailCapture ?? ("off" as const),
       nameCapture: nameCapture ?? false,
+      widgetFormFields: widgetFormFields ?? [],
       sendReceiptEmail: sendReceiptEmail ?? false,
       sendResolutionEmail: sendResolutionEmail ?? false,
       replyToEmail: replyToEmail ?? null,
@@ -187,6 +190,7 @@ export const update = serverMutation({
     widgetLogoKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
+    widgetFormFields: v.optional(v.array(widgetFormField)),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),
@@ -218,6 +222,7 @@ export const update = serverMutation({
       widgetLogoKey,
       emailCapture,
       nameCapture,
+      widgetFormFields,
       sendReceiptEmail,
       sendResolutionEmail,
       replyToEmail,
@@ -262,6 +267,7 @@ export const update = serverMutation({
       ...(widgetLogoKey !== undefined && { widgetLogoKey }),
       ...(emailCapture !== undefined && { emailCapture }),
       ...(nameCapture !== undefined && { nameCapture }),
+      ...(widgetFormFields !== undefined && { widgetFormFields }),
       ...(sendReceiptEmail !== undefined && { sendReceiptEmail }),
       ...(sendResolutionEmail !== undefined && { sendResolutionEmail }),
       ...(replyToEmail !== undefined && { replyToEmail }),

@@ -1349,6 +1349,7 @@ function toProject(
       | "aiKey"
       | "emailCapture"
       | "nameCapture"
+      | "widgetFormFields"
       | "sendReceiptEmail"
       | "sendResolutionEmail"
       | "replyToEmail"
@@ -1372,6 +1373,7 @@ function toProject(
     aiKey?: string | null;
     emailCapture?: ProjectRecord["emailCapture"];
     nameCapture?: boolean;
+    widgetFormFields?: ProjectRecord["widgetFormFields"];
     sendReceiptEmail?: boolean;
     sendResolutionEmail?: boolean;
     replyToEmail?: string | null;
@@ -1399,6 +1401,7 @@ function toProject(
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",
     nameCapture: row.nameCapture ?? false,
+    widgetFormFields: row.widgetFormFields ?? [],
     widgetBrand: row.widgetBrand ?? null,
     widgetLocale: row.widgetLocale ?? "en",
     widgetCopy: row.widgetCopy ?? {},

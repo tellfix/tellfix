@@ -116,6 +116,24 @@ const SCREENS: [string, () => HTMLElement][] = [
     () => render(<Composer position="bottom-right" onCancel={noop} onSubmit={noop} emailMode="required" showName />),
   ],
   [
+    "bug form with a required field of the project's own, sent empty",
+    () => {
+      const host = render(
+        <Composer
+          position="bottom-right"
+          onCancel={noop}
+          onSubmit={noop}
+          formFields={[
+            { id: "f1", label: "¤Plan", type: "select", options: ["¤Free"], required: true, appliesTo: "both" },
+          ]}
+        />,
+      );
+      press(host, " Send");
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe("¤Plan ¤is ¤required");
+      return host;
+    },
+  ],
+  [
     "bug form, capture failed",
     () =>
       render(<Composer captureFailed onRetryCapture={noop} position="bottom-right" onCancel={noop} onSubmit={noop} />),

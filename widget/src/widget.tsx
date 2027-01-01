@@ -24,6 +24,7 @@ import type {
   TriggerMode,
   WidgetAccess,
   WidgetCopyOverrides,
+  WidgetFormField,
   WidgetLauncherStyle,
   WidgetLocaleSetting,
   WidgetTargeting,
@@ -414,6 +415,7 @@ export function TellfixWidget({
                   caption={caption}
                   emailCapture={emailCapture ?? access.emailCapture ?? "off"}
                   nameCapture={nameCapture ?? access.nameCapture ?? false}
+                  formFields={access.formFields}
                   widgetBrand={access.pending ? "" : access.widgetBrand}
                   locale={uiLocale}
                   copy={access.widgetCopy}
@@ -447,6 +449,7 @@ function useAccess(
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  formFields?: WidgetFormField[];
   widgetBrand?: string;
   widgetLocale?: WidgetLocaleSetting;
   widgetCopy?: WidgetCopyOverrides;
@@ -463,6 +466,7 @@ function useAccess(
     show: boolean;
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
+    formFields?: WidgetFormField[];
     widgetBrand?: string;
     widgetLocale?: WidgetLocaleSetting;
     widgetCopy?: WidgetCopyOverrides;
@@ -480,6 +484,7 @@ function useAccess(
           show: initial.show,
           emailCapture: initial.emailCapture,
           nameCapture: initial.nameCapture,
+          formFields: initial.formFields,
           widgetBrand: initial.widgetBrand,
           widgetLocale: initial.widgetLocale,
           widgetCopy: initial.widgetCopy,
@@ -503,6 +508,7 @@ function useAccess(
           show,
           emailCapture,
           nameCapture,
+          formFields,
           widgetBrand,
           widgetLocale,
           widgetCopy,
@@ -519,6 +525,7 @@ function useAccess(
               show,
               emailCapture,
               nameCapture,
+              formFields,
               widgetBrand,
               widgetLocale,
               widgetCopy,
@@ -543,6 +550,7 @@ function useAccess(
       show: answer.show,
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
+      formFields: answer.formFields,
       widgetBrand: answer.widgetBrand,
       widgetLocale: answer.widgetLocale,
       widgetCopy: answer.widgetCopy,

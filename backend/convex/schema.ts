@@ -26,6 +26,7 @@ import {
   triageRuleDelivery,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetFormField,
   widgetLauncherStyle,
   widgetTargeting,
 } from "./validators.ts";
@@ -150,6 +151,7 @@ export default defineSchema({
     aiKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
+    widgetFormFields: v.optional(v.array(widgetFormField)),
     widgetBrand: v.optional(nullable(v.string())),
     widgetLocale: v.optional(
       v.union(

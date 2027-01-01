@@ -1,4 +1,4 @@
-import type { EmailCaptureMode, WidgetLauncherStyle, WidgetTargeting } from "./project.ts";
+import type { EmailCaptureMode, WidgetFormField, WidgetLauncherStyle, WidgetTargeting } from "./project.ts";
 import type { WidgetCopyOverrides, WidgetLocaleSetting } from "./widget-locale.ts";
 
 // Review links: a project's way to let someone without an account, such as an
@@ -65,6 +65,8 @@ export interface WidgetAccess {
   nameCapture?: boolean;
   /** Omitted for Tellfix attribution, empty for no footer, otherwise plain text. */
   widgetBrand?: string;
+  /** Project-configured custom form fields; omitted when none are configured. */
+  formFields?: WidgetFormField[];
   /** Project default widget locale when non-English (`"auto"` or a built-in locale). */
   widgetLocale?: WidgetLocaleSetting;
   /** Non-empty plain-text overrides for key widget labels. */

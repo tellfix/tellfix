@@ -266,7 +266,7 @@ ingest.post(
       ? publicFileUrl(c.get("deps").options, project.widgetLogoKey)
       : undefined;
     return c.json<WidgetAccess>({
-      ...widgetAccess(review, project.emailCapture, project.nameCapture),
+      ...widgetAccess(review, project.emailCapture, project.nameCapture, project.widgetFormFields),
       ...(brand !== null && { widgetBrand: brand }),
       ...(locale && { widgetLocale: locale }),
       ...(copy && { widgetCopy: copy }),

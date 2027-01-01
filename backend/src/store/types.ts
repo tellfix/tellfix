@@ -164,6 +164,8 @@ export interface ProjectRecord {
   emailCapture: EmailCaptureMode;
   /** Whether the widget asks unauthenticated visitors for an optional name. */
   nameCapture: boolean;
+  /** Custom form fields shown in the widget bug/feature composers (max 10). */
+  widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
   /** Project default widget language (`"auto"` or a built-in locale). */
@@ -241,6 +243,7 @@ type NewProject = Omit<
   | "widgetLauncherLabel"
   | "widgetLogoKey"
   | "nameCapture"
+  | "widgetFormFields"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
   | "replyToEmail"
@@ -261,6 +264,7 @@ type NewProject = Omit<
   widgetTargeting?: WidgetTargeting | null;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
   sendReceiptEmail?: boolean;
   sendResolutionEmail?: boolean;
   replyToEmail?: string | null;
@@ -750,6 +754,7 @@ interface ProjectStore {
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
+      widgetFormFields?: import("@tellfix/shared").WidgetFormField[];
       widgetBrand?: string | null;
       widgetLocale?: WidgetLocaleSetting;
       widgetCopy?: WidgetCopyOverrides;

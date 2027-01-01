@@ -3,6 +3,7 @@ import type {
   EmailCaptureMode,
   ProjectKey,
   WidgetCopyOverrides,
+  WidgetFormField,
   WidgetLauncherStyle,
   WidgetLocaleSetting,
   WidgetTargeting,
@@ -53,6 +54,8 @@ export const projects = pgTable(
     widgetLogoKey: text("widget_logo_key"),
     // Whether the widget asks unauthenticated visitors for an optional name.
     nameCapture: boolean("name_capture").notNull().default(false),
+    // Project-configured custom widget form fields (max 10).
+    widgetFormFields: jsonb("widget_form_fields").$type<WidgetFormField[]>().notNull().default([]),
     // Automated confirmation email sent to reporters who supply an email.
     sendReceiptEmail: boolean("send_receipt_email").notNull().default(false),
     // Automated resolution email sent to reporters when an issue is resolved.

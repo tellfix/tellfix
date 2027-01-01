@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReportField } from "@tellfix/shared";
 import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
@@ -8,6 +9,7 @@ import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
+import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
 import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
@@ -33,9 +35,16 @@ export interface ComposerProps extends ComposerBaseProps {
   /** The user deleted `voiceClip`: leave it out of the report. */
   onDeleteVoice?: () => void;
   /** Send the report with what the user typed, the voice note, their optional
-   *  email and name, and any attached files. Send is held while a voice note is
-   *  still recording. */
-  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string, attachments?: File[]) => void;
+   *  email and name, any attached files, and any custom form field answers.
+   *  Send is held while a voice note is still recording. */
+  onSubmit: (
+    text: string,
+    audio: Blob | null,
+    email?: string,
+    name?: string,
+    attachments?: File[],
+    formFields?: ReportField[],
+  ) => void;
 }
 
 export function Composer({
@@ -52,6 +61,7 @@ export function Composer({
   onCancel,
   onEditMarkup,
   onSubmit,
+  formFields,
   caption,
   emailMode,
   defaultEmail,
@@ -65,11 +75,12 @@ export function Composer({
   onConfirmDiscard,
 }: ComposerProps) {
   const m = useWidgetMessages();
-  const [initialText] = useState(() =>
-    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
-  );
+  const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "bug")));
+  const initialText = restored?.text ?? "";
   const [text, setText] = useState(initialText);
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "bug"), [formFields]);
   const [attachments, setAttachments] = useState<File[]>([]);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
@@ -95,7 +106,11 @@ export function Composer({
   };
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || attachments.length > 0,
+    hasContent:
+      text.trim().length > 0 ||
+      audio !== null ||
+      attachments.length > 0 ||
+      hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: !!sessionReady || voiceDone,
     onDirtyChange,
     onCancel,
@@ -123,7 +138,14 @@ export function Composer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next, formValues });
+  };
+
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (draft.showConfirm) draft.keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text, formValues: next });
   };
 
   return (
@@ -136,6 +158,9 @@ export function Composer({
       defaultEmail={defaultEmail}
       showName={showName}
       defaultName={defaultName}
+      formFields={visibleFormFields}
+      formValues={formValues}
+      onFormFieldChange={handleFormFieldChange}
       draft={draft}
       canSend={canSend}
       block={block}
@@ -143,8 +168,10 @@ export function Composer({
         openTyping(true);
         textareaRef.current?.focus();
       }}
-      onSubmit={(trimmedEmail, trimmedName) => {
-        if (attachments.length > 0) onSubmit(text, audio, trimmedEmail, trimmedName, attachments);
+      onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
+        const files = attachments.length > 0 ? attachments : undefined;
+        if (reportFormFields) onSubmit(text, audio, trimmedEmail, trimmedName, files, reportFormFields);
+        else if (files) onSubmit(text, audio, trimmedEmail, trimmedName, files);
         else if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, trimmedEmail);
         else onSubmit(text, audio);

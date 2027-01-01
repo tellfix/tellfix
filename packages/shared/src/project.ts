@@ -15,6 +15,25 @@ export type WidgetTheme = "dark" | "light" | "system";
 /** Whether the widget asks unauthenticated visitors for an email address. */
 export type EmailCaptureMode = "off" | "optional" | "required";
 
+/** Input control type for a project-configured custom widget form field. */
+export type WidgetFormFieldType = "select" | "text" | "textarea" | "checkbox";
+
+/** Which widget composers display a custom form field. */
+export type WidgetFormFieldScope = "bug" | "feature" | "both";
+
+/** A project-configured custom input rendered in the widget composer and
+ *  submitted alongside host-supplied `metadata.fields`. */
+export interface WidgetFormField {
+  id: string;
+  label: string;
+  type: WidgetFormFieldType;
+  placeholder?: string;
+  /** Choices shown when `type === "select"`. */
+  options?: string[];
+  required: boolean;
+  appliesTo: WidgetFormFieldScope;
+}
+
 /** Device classes supported by dashboard widget targeting rules. */
 export type WidgetTargetingDevice = "desktop" | "tablet" | "mobile";
 
@@ -68,6 +87,8 @@ export interface Project {
   /** Whether the widget asks unauthenticated visitors for an optional name.
    *  Default `false`. */
   nameCapture: boolean;
+  /** Custom form fields shown in the widget bug/feature composers (max 10). */
+  widgetFormFields?: WidgetFormField[];
   /** Effective widget footer. Null shows Tellfix, empty hides it, otherwise
    *  the plain text names the customer's brand. */
   widgetBrand?: string | null;

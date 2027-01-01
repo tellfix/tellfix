@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
+import type { ReportField } from "@tellfix/shared";
 import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
@@ -7,6 +8,7 @@ import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { Camera, Pencil } from "./icons.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
+import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { useCaptureRetryFocus } from "../lib/use-capture-retry-focus.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
@@ -35,6 +37,7 @@ export interface FeatureComposerProps extends ComposerBaseProps {
     email?: string,
     name?: string,
     attachments?: File[],
+    formFields?: ReportField[],
   ) => void;
 }
 
@@ -51,6 +54,7 @@ export function FeatureComposer({
   onRemoveScreenshot,
   onCancel,
   onSubmit,
+  formFields,
   caption,
   emailMode,
   defaultEmail,
@@ -71,8 +75,10 @@ export function FeatureComposer({
   };
   const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const addScreenshotRef = useRef<HTMLButtonElement>(null);
@@ -101,7 +107,12 @@ export function FeatureComposer({
   }, [captureFailed, hasShot]);
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined || attachments.length > 0,
+    hasContent:
+      text.trim().length > 0 ||
+      audio !== null ||
+      importance !== undefined ||
+      attachments.length > 0 ||
+      hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: hasShot,
     onDirtyChange,
     onCancel,
@@ -116,14 +127,21 @@ export function FeatureComposer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance, formValues });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next, formValues });
+  };
+
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (draft.showConfirm) draft.keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance, formValues: next });
   };
 
   return (
@@ -136,12 +154,17 @@ export function FeatureComposer({
       defaultEmail={defaultEmail}
       showName={showName}
       defaultName={defaultName}
+      formFields={visibleFormFields}
+      formValues={formValues}
+      onFormFieldChange={handleFormFieldChange}
       draft={draft}
       canSend={canSend}
       block={block}
       onContentBlocked={() => textareaRef.current?.focus()}
-      onSubmit={(trimmedEmail, trimmedName) => {
-        if (attachments.length > 0) onSubmit(text, audio, importance, trimmedEmail, trimmedName, attachments);
+      onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
+        const files = attachments.length > 0 ? attachments : undefined;
+        if (reportFormFields) onSubmit(text, audio, importance, trimmedEmail, trimmedName, files, reportFormFields);
+        else if (files) onSubmit(text, audio, importance, trimmedEmail, trimmedName, files);
         else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
         else onSubmit(text, audio, importance);

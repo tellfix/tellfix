@@ -152,6 +152,7 @@ export function createMemoryStore(): Store {
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
           nameCapture: input.nameCapture ?? false,
+          widgetFormFields: input.widgetFormFields ? structuredClone(input.widgetFormFields) : [],
           widgetLocale: "en",
           widgetCopy: {},
           widgetColor: null,
@@ -220,6 +221,7 @@ export function createMemoryStore(): Store {
         if (patch.widgetLauncherLabel !== undefined) row.widgetLauncherLabel = patch.widgetLauncherLabel;
         if (patch.widgetLogoKey !== undefined) row.widgetLogoKey = patch.widgetLogoKey;
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
+        if (patch.widgetFormFields !== undefined) row.widgetFormFields = structuredClone(patch.widgetFormFields);
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
         if (patch.replyToEmail !== undefined) row.replyToEmail = patch.replyToEmail;
@@ -1188,6 +1190,7 @@ function copyProject(row: ProjectRecord): ProjectRecord {
     allowedApps: [...row.allowedApps],
     widgetTargeting: row.widgetTargeting ? structuredClone(row.widgetTargeting) : null,
     teamAlertEmails: [...row.teamAlertEmails],
+    ...(row.widgetFormFields !== undefined && { widgetFormFields: structuredClone(row.widgetFormFields) }),
     ...(row.widgetCopy !== undefined && { widgetCopy: { ...row.widgetCopy } }),
   };
 }
