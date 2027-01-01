@@ -245,7 +245,7 @@ export function WidgetBrandingEditor({
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <label className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-default bg-background">
+                <label className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-interactive bg-background">
                   <span
                     className="h-5 w-5 rounded"
                     style={{ backgroundColor: validColor ?? "#000000" }}

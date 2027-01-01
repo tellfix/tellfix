@@ -84,7 +84,7 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
           onClick={onClose}
           aria-label="Close"
           aria-keyshortcuts="Escape"
-          className="absolute right-4 top-4 rounded-full border border-default bg-elevated p-2 text-muted focus-ring hover:text-emphasis"
+          className="absolute right-4 top-4 rounded-full border border-interactive bg-elevated p-2 text-muted focus-ring hover:text-emphasis"
         >
           <X className="h-5 w-5" />
         </button>

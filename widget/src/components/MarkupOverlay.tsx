@@ -1265,7 +1265,7 @@ export function MarkupOverlay({
                 <button
                   type="button"
                   onClick={done}
-                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
+                  className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
                 >
                   {words.markupContinueWithout}
                 </button>
@@ -1380,7 +1380,7 @@ function CropHandles({
             top: Math.round(y(crop)),
           }}
         >
-          <span className="h-[14px] w-[14px] rounded-sm border border-default bg-elevated shadow-3xl" />
+          <span className="h-[14px] w-[14px] rounded-sm border border-interactive bg-elevated shadow-3xl" />
         </div>
       ))}
     </>

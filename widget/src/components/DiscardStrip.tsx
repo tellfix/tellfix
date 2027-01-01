@@ -61,7 +61,7 @@ export function DiscardStrip({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg border border-default bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
+          className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg border border-interactive bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           {resolvedKeepLabel}
         </button>

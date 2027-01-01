@@ -577,7 +577,7 @@ function SuggestIdeaModal({
                 disabled={submitting}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Describe the problem you're trying to solve and how it would help..."
-                className="mt-1.5 w-full resize-y rounded-lg border border-default bg-background p-2.5 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
+                className="mt-1.5 w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-default focus-ring placeholder:text-muted"
               />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -883,7 +883,7 @@ function FeatureDetailDrawer({
               setPostError(null);
             }}
             placeholder={replyTo ? `Reply to ${replyTo.authorName}...` : "Share your use case..."}
-            className="w-full resize-y rounded-lg border border-default bg-background p-2.5 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
+            className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-default focus-ring placeholder:text-muted"
           />
           <div className="flex justify-end">
             <Button type="submit" size="sm" disabled={posting || !guestName.trim() || !body.trim()}>

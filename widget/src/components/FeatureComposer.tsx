@@ -170,7 +170,7 @@ export function FeatureComposer({
         else onSubmit(text, audio, importance);
       }}
     >
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background">
         <textarea
           ref={textareaRef}
           value={text}
@@ -181,7 +181,7 @@ export function FeatureComposer({
           placeholder={m.featurePlaceholder}
           aria-label={m.featureAriaLabel}
           {...block.field}
-          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+          className="h-24 w-full resize-none rounded-xl bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring focus-ring-inset placeholder:text-muted"
         />
         <VoiceNote
           key={draft.voiceKey}
@@ -203,10 +203,10 @@ export function FeatureComposer({
             onClick={() => toggleImportance(value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
-            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
+            className={`flex-1 rounded-lg border border-interactive px-2 py-1.5 text-xs focus-ring ${
               importance === value
-                ? "border-interactive bg-interactive-hover text-emphasis active:opacity-80"
-                : "border-default text-default hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
+                ? "bg-interactive-hover text-emphasis active:opacity-80"
+                : "text-default hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             }`}
           >
             {importanceLabels[value]}

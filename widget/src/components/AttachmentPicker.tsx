@@ -55,7 +55,7 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
           type="button"
           disabled={atLimit}
           onClick={() => inputRef.current?.click()}
-          className="inline-flex min-h-7 pointer-coarse:min-h-[44px] items-center gap-1.5 rounded-lg border border-default bg-background px-2.5 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:text-muted disabled:hover:bg-background disabled:active:bg-background"
+          className="inline-flex min-h-7 pointer-coarse:min-h-[44px] items-center gap-1.5 rounded-lg border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:text-muted disabled:hover:bg-background disabled:active:bg-background"
         >
           <Paperclip className="h-3.5 w-3.5 shrink-0" />
           <span>{m.attachFiles}</span>

@@ -560,13 +560,18 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
   });
 
   // A control's own shape needs 3:1 (SC 1.4.11): the off switch's track on what
-  // it sits on, and its thumb on the track.
+  // it sits on, its thumb on the track, and the border of a control or a field
+  // in error. --border-default is the hairline of panels, which carries nothing.
   it.each(
     (["light", "dark"] as const).flatMap((theme) =>
       [
         ["--bg-control-off", "--bg-background"],
         ["--bg-control-off", "--bg-elevated"],
         ["--bg-background", "--bg-control-off"],
+        ["--border-interactive", "--bg-background"],
+        ["--border-interactive", "--bg-elevated"],
+        ["--border-error", "--bg-background"],
+        ["--border-error", "--bg-elevated"],
       ].map(([fg, bg]) => [theme, fg!, bg!] as const),
     ),
   )("%s: %s on %s >= 3:1", (theme, fg, bg) => {

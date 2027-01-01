@@ -219,7 +219,7 @@ export function Composer({
               ref={editMarkupRef}
               type="button"
               onClick={onEditMarkup}
-              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-interactive bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
             >
               <Pencil className="h-3 w-3" /> {m.editMarkup}
             </button>
@@ -232,7 +232,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background">
         {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={draft.voiceKey}
@@ -257,7 +257,7 @@ export function Composer({
               {...block.field}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? m.anythingToAddPlaceholder : m.describeIssuePlaceholder}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+              className="h-20 w-full resize-none rounded-xl bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}

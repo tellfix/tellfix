@@ -125,7 +125,7 @@ function SaveViewForm({
           <div
             role="group"
             aria-label="View visibility"
-            className="grid grid-cols-2 gap-1 rounded-lg border border-default bg-background p-0.5"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-interactive bg-background p-0.5"
           >
             {(["personal", "team"] as const).map((option) => {
               const active = visibility === option;
@@ -157,7 +157,7 @@ function SaveViewForm({
               value={teamId}
               onValueChange={setTeamId}
               options={teamOptions}
-              className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-emphasis"
+              className="h-8 rounded-lg border border-interactive bg-background px-2 text-xs text-emphasis"
             />
           </div>
         )}

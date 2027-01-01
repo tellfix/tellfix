@@ -82,8 +82,8 @@ function CustomFieldRow({
               setTouched(true);
             }}
             onBlur={() => setTouched(true)}
-            className={`mt-0.5 h-4 w-4 shrink-0 rounded border bg-background accent-current forced-focus-ring ${
-              invalid ? "border-error" : "border-default"
+            className={`mt-0.5 h-4 w-4 shrink-0 rounded border bg-background accent-current focus-ring ${
+              invalid ? "border-error" : "border-interactive"
             }`}
           />
           <span className="text-sm text-default">
@@ -105,7 +105,7 @@ function CustomFieldRow({
   }
 
   const textValue = formFieldText(field, value);
-  const borderClass = invalid ? "border-error" : "border-default focus:border-interactive";
+  const borderClass = invalid ? "border-error" : "border-interactive";
 
   return (
     <div data-form-field={field.id}>
@@ -129,7 +129,7 @@ function CustomFieldRow({
             aria-describedby={invalid ? errorId : undefined}
             onChange={(e) => onChange(e.target.value)}
             onBlur={() => setTouched(true)}
-            className={`w-full appearance-none rounded-xl border bg-background py-2 pl-3 pr-8 text-sm pointer-coarse:text-[16px] forced-focus-ring ${
+            className={`w-full appearance-none rounded-xl border bg-background py-2 pl-3 pr-8 text-sm pointer-coarse:text-[16px] focus-ring ${
               textValue ? "text-default" : "text-muted"
             } ${borderClass}`}
           >
@@ -155,7 +155,7 @@ function CustomFieldRow({
           onChange={(e) => onChange(e.target.value)}
           onBlur={() => setTouched(true)}
           placeholder={field.placeholder}
-          className={`w-full resize-none rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted ${borderClass}`}
+          className={`w-full resize-none rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] focus-ring placeholder:text-muted ${borderClass}`}
         />
       ) : (
         <input
@@ -170,7 +170,7 @@ function CustomFieldRow({
           onChange={(e) => onChange(e.target.value)}
           onBlur={() => setTouched(true)}
           placeholder={field.placeholder}
-          className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted ${borderClass}`}
+          className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] focus-ring placeholder:text-muted ${borderClass}`}
         />
       )}
 

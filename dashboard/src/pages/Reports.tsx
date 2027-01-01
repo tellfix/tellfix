@@ -2439,7 +2439,7 @@ export function Reports() {
               <DropdownMenuTrigger
                 aria-label="Saved views"
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs focus-ring",
+                  "inline-flex items-center gap-1.5 rounded-md border border-interactive px-2.5 py-1 text-xs focus-ring",
                   activeView
                     ? "bg-interactive-hover text-emphasis"
                     : "text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",

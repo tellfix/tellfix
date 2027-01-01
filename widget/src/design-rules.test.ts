@@ -396,6 +396,27 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
+
+  // The border of a control, or of a field in error, needs 3:1 (SC 1.4.11).
+  // --border-default is the hairline of panels, which carries nothing.
+  it.each(
+    (["light", "dark"] as const).flatMap((theme) =>
+      [
+        ["--border-interactive", "--bg-background"],
+        ["--border-interactive", "--bg-canvas"],
+        ["--border-interactive", "--bg-subtle"],
+        ["--border-interactive", "--bg-elevated"],
+        ["--border-error", "--bg-background"],
+        ["--border-error", "--bg-canvas"],
+        ["--border-error", "--bg-subtle"],
+        ["--border-error", "--bg-elevated"],
+      ].map(([fg, bg]) => [theme, fg!, bg!] as const),
+    ),
+  )("%s: %s on %s >= 3:1", (theme, fg, bg) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const colorOf = (name: string) => parseColor(resolveVar(name, tokens, RADIX_PRIMITIVES[theme]));
+    expect(contrastRatio(colorOf(fg), colorOf(bg))).toBeGreaterThanOrEqual(3);
+  });
 });
 
 // The launcher and its status panel (lib/launcher-css.ts) paint before the full
