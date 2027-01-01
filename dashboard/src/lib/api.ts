@@ -68,6 +68,8 @@ import type {
   SavedView,
   SharedComment,
   SharedIssue,
+  WidgetCopyOverrides,
+  WidgetLocaleSetting,
   ProjectDestination,
   ClickupList,
   ClickupListDetail,
@@ -460,6 +462,8 @@ export const api = {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetLocale?: WidgetLocaleSetting;
+      widgetCopy?: WidgetCopyOverrides;
       widgetColor?: string | null;
       widgetLauncherStyle?: WidgetLauncherStyle;
       widgetLauncherLabel?: string | null;

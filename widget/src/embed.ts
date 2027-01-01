@@ -22,6 +22,7 @@ import {
 } from "@tellfix/core";
 import { applyBrandTokens } from "./lib/branding.ts";
 import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from "./lib/config.ts";
+import { launcherMessages } from "./lib/i18n/launcher-messages.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
@@ -132,6 +133,7 @@ function ensureApp(): void {
           shortcuts: config.shortcuts,
           emailCapture: config.emailCapture,
           nameCapture: config.nameCapture,
+          locale: config.locale,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console, actions: config.actions },
           // The built widget-app.js fetches modern-screenshot and rrweb as
@@ -335,6 +337,7 @@ function boot() {
           position: config.position,
           draggable: config.draggable,
           onClick: () => api.open(),
+          messages: launcherMessages(config.locale),
         })
       : null;
 
@@ -345,6 +348,7 @@ function boot() {
         position: config.position,
         aboveLauncher: false,
       });
+  status?.setMessages(launcherMessages(config.locale));
 
   const targetingMatches = (state: BootState): boolean => {
     const env = getTargetingEnvironment();
@@ -459,6 +463,7 @@ function boot() {
     .then((access) => {
       if (access) {
         state.access = access;
+        (launcher ?? status)?.setMessages(launcherMessages(config.locale ?? access.widgetLocale, access.widgetCopy));
         if (launcher) {
           launcher.setBranding({
             color: access.widgetColor,

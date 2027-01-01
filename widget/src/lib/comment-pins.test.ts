@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPinStore, pageOf, pinElement, visibleName, type CommentPin } from "./comment-pins.ts";
+import { EN_MESSAGES } from "./i18n/en.ts";
 
 const pin = (id: string, over: Partial<CommentPin> = {}): CommentPin => ({
   id,
@@ -51,9 +52,9 @@ describe("pinElement", () => {
 
 describe("visibleName", () => {
   it("keeps an element's words and drops its tag, which visitors don't read", () => {
-    expect(visibleName('button "Buy nwo"')).toBe("On “Buy nwo”");
-    expect(visibleName('div[role=tab] "Billing"')).toBe("On “Billing”");
-    expect(visibleName("input")).toBeNull();
-    expect(visibleName(undefined)).toBeNull();
+    expect(visibleName('button "Buy nwo"', EN_MESSAGES)).toBe("On “Buy nwo”");
+    expect(visibleName('div[role=tab] "Billing"', EN_MESSAGES)).toBe("On “Billing”");
+    expect(visibleName("input", EN_MESSAGES)).toBeNull();
+    expect(visibleName(undefined, EN_MESSAGES)).toBeNull();
   });
 });

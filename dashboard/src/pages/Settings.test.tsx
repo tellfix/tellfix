@@ -632,6 +632,7 @@ describe("Settings page", () => {
       "Domains",
       "Widget targeting",
       "Apps",
+      "Widget language & copy",
       "Notifications",
       "Public portal",
       "Danger zone",

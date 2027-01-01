@@ -1,5 +1,7 @@
 import type { WidgetLauncherStyle } from "@tellfix/shared";
-import { applyBrandTokens, DEFAULT_LAUNCHER_LABEL } from "./branding.ts";
+import { applyBrandTokens } from "./branding.ts";
+import { LAUNCHER_MESSAGES, type LauncherMessages } from "./i18n/launcher-messages.ts";
+import { formatMessage } from "./i18n/types.ts";
 import { launcherCss } from "./launcher-css.ts";
 import { loadCorner, saveCorner } from "./launcher-corner.ts";
 import { createLauncherDragController } from "./launcher-drag.ts";
@@ -23,6 +25,8 @@ interface VanillaLauncherOptions {
   position: Position;
   draggable: boolean;
   onClick: () => void;
+  /** The language it speaks to begin with; English if left out. */
+  messages?: LauncherMessages;
 }
 
 export interface VanillaLauncherHandle {
@@ -30,6 +34,7 @@ export interface VanillaLauncherHandle {
   corner(): Position | null;
   setStatus(status: LauncherStatus): void;
   setBranding(branding: { color?: string; style?: WidgetLauncherStyle; label?: string }): void;
+  setMessages(messages: LauncherMessages): void;
   show(): void;
   hide(): void;
   destroy(): void;
@@ -64,6 +69,7 @@ export function createVanillaLauncher({
   position,
   draggable,
   onClick,
+  messages: initialMessages = LAUNCHER_MESSAGES.en,
 }: VanillaLauncherOptions): VanillaLauncherHandle {
   let styleEl: HTMLStyleElement | null = null;
   let buttonEl: HTMLButtonElement | null = null;
@@ -74,6 +80,7 @@ export function createVanillaLauncher({
   let destroyed = false;
   let launcherStyle: WidgetLauncherStyle = "circle";
   let launcherLabel: string | undefined;
+  let messages = initialMessages;
   let brandColor: string | undefined;
   let moved: Position | null = draggable ? loadCorner() : null;
   const activePosition = () => (draggable ? (moved ?? position) : position);
@@ -82,6 +89,7 @@ export function createVanillaLauncher({
     position: activePosition(),
     aboveLauncher: false,
   });
+  popover.setMessages(messages);
 
   const moveTo = (next: Position) => {
     moved = next === position ? null : next;
@@ -94,7 +102,7 @@ export function createVanillaLauncher({
   const syncBranding = () => {
     applyBrandTokens(container, brandColor);
     if (!buttonEl) return;
-    const text = launcherLabel || DEFAULT_LAUNCHER_LABEL;
+    const text = launcherLabel || messages.launcherLabel;
     if (launcherStyle === "circle") {
       buttonEl.removeAttribute("data-shape");
       buttonEl.setAttribute("aria-label", text);
@@ -126,6 +134,7 @@ export function createVanillaLauncher({
       }
     },
     onMove: moveTo,
+    formatAnnouncement: (corner) => formatMessage(messages.launcherMoved, { corner: messages.corners[corner] }),
     onAnnounce(message) {
       // Each move lands on another corner, so the words always change.
       if (statusEl) statusEl.textContent = message;
@@ -142,7 +151,6 @@ export function createVanillaLauncher({
       const btn = document.createElement("button");
       btn.type = "button";
       btn.setAttribute("data-tellfix-launcher", "");
-      btn.setAttribute("aria-label", "Send feedback");
       btn.setAttribute("data-position", activePosition());
       if (draggable) btn.setAttribute("data-draggable", "true");
       if (busy) btn.setAttribute("aria-busy", "true");
@@ -192,6 +200,12 @@ export function createVanillaLauncher({
       brandColor = branding.color;
       launcherStyle = branding.style ?? "circle";
       launcherLabel = branding.label;
+      syncBranding();
+    },
+    setMessages(next) {
+      if (destroyed) return;
+      messages = next;
+      popover.setMessages(next);
       syncBranding();
     },
     show() {

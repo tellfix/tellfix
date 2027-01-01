@@ -10,6 +10,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
+import { WidgetLocaleEditor } from "../components/WidgetLocaleEditor";
 import { WidgetTargetingEditor } from "../components/WidgetTargetingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
@@ -421,6 +422,17 @@ export function Settings() {
               <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Widget language & copy"
+            hint={
+              admin
+                ? "Choose the widget's language and customize key visitor-facing text."
+                : "Choose the widget's language and customize key visitor-facing text. Team admins change settings."
+            }
+          >
+            <WidgetLocaleEditor key={`locale:${project.id}`} project={project} admin={admin} onChange={setProject} />
+          </SettingsSection>
 
           <SettingsSection
             label="Notifications"

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { WidgetLauncherStyle } from "@tellfix/shared";
 import { MessageSquarePlus } from "./launcher-icon.tsx";
-import { DEFAULT_LAUNCHER_LABEL } from "../lib/branding.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { createLauncherDragController, type LauncherDragController } from "../lib/launcher-drag.ts";
 import { posClass, tabPosClass, type Position } from "../lib/position.ts";
 import { useStatus } from "../lib/use-status.ts";
@@ -34,8 +35,9 @@ export function Launcher({
 }: LauncherProps & { onIntent?: () => void; busy?: boolean }) {
   const [offset, setOffset] = useState<{ dx: number; dy: number } | null>(null);
   const [status, say] = useStatus();
+  const m = useWidgetMessages();
   const trimmedLabel = launcherLabel?.trim() ?? "";
-  const visibleLabel = trimmedLabel || DEFAULT_LAUNCHER_LABEL;
+  const visibleLabel = trimmedLabel || m.launcherLabel;
   const isCircle = launcherStyle === "circle";
   const shapeClass = isCircle
     ? "h-12 w-12 rounded-full"
@@ -44,9 +46,9 @@ export function Launcher({
       : `h-10 gap-2 pl-3.5 pr-3.5 text-sm font-bold whitespace-nowrap ${position.endsWith("-right") ? "rounded-l-xl" : "rounded-r-xl"}`;
   const anchorClass = launcherStyle === "tab" ? tabPosClass(position) : posClass(position);
 
-  const latest = useRef({ position, onMove });
+  const latest = useRef({ position, onMove, m });
   useEffect(() => {
-    latest.current = { position, onMove };
+    latest.current = { position, onMove, m };
   });
 
   const dragRef = useRef<LauncherDragController | null>(null);
@@ -57,6 +59,8 @@ export function Launcher({
       onOffsetChange: setOffset,
       onMove: (corner) => latest.current.onMove?.(corner),
       onAnnounce: say,
+      formatAnnouncement: (corner) =>
+        formatMessage(latest.current.m.launcherMoved, { corner: latest.current.m.corners[corner] }),
     });
     return dragRef.current;
   };
@@ -76,7 +80,7 @@ export function Launcher({
         onPointerUp={(e) => getDrag().onPointerUp(e)}
         onPointerCancel={() => getDrag().onPointerCancel()}
         onLostPointerCapture={(e) => getDrag().onLostPointerCapture(e)}
-        aria-label={isCircle ? trimmedLabel || "Send feedback" : undefined}
+        aria-label={isCircle ? trimmedLabel || m.launcherLabel : undefined}
         aria-busy={busy ? "true" : undefined}
         aria-keyshortcuts={onMove ? "ArrowUp ArrowDown ArrowLeft ArrowRight" : undefined}
         data-tellfix-launcher=""

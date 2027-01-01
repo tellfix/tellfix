@@ -43,11 +43,27 @@ function fileExtension(name: string): string {
     : "";
 }
 
+export interface AttachmentErrorMessages {
+  unsupportedType: (name: string) => string;
+  fileTooLarge: (name: string) => string;
+  tooManyFiles: (max: number) => string;
+  totalTooLarge: () => string;
+}
+
+const DEFAULT_ATTACHMENT_ERRORS: AttachmentErrorMessages = {
+  unsupportedType: (name) =>
+    `"${name}" is not a supported file type. Allowed: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.`,
+  fileTooLarge: (name) => `"${name}" exceeds the 10 MB per-file limit.`,
+  tooManyFiles: (max) => `You can attach up to ${max} files.`,
+  totalTooLarge: () => "Total attachments cannot exceed 25 MB.",
+};
+
 /** Validate a batch of newly picked files against existing attachments.
  *  Always preserves valid files and returns the first validation error, if any. */
 export function validateAddedAttachments(
   existing: readonly File[],
   incoming: readonly File[],
+  errors: AttachmentErrorMessages = DEFAULT_ATTACHMENT_ERRORS,
 ): { files: File[]; error: string | null } {
   const next = [...existing];
   let totalBytes = existing.reduce((sum, f) => sum + f.size, 0);
@@ -56,19 +72,19 @@ export function validateAddedAttachments(
   for (const file of incoming) {
     const ext = fileExtension(file.name);
     if (!ALLOWED_ATTACHMENT_EXTENSIONS.has(ext)) {
-      error ??= `"${file.name}" is not a supported file type. Allowed: PNG, JPEG, WebP, GIF, PDF, TXT, JSON, HAR, CSV, LOG, ZIP, DOC, DOCX, MP4.`;
+      error ??= errors.unsupportedType(file.name);
       continue;
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {
-      error ??= `"${file.name}" exceeds the 10 MB per-file limit.`;
+      error ??= errors.fileTooLarge(file.name);
       continue;
     }
     if (next.length >= MAX_ATTACHMENTS) {
-      error ??= `You can attach up to ${MAX_ATTACHMENTS} files.`;
+      error ??= errors.tooManyFiles(MAX_ATTACHMENTS);
       continue;
     }
     if (totalBytes + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-      error ??= "Total attachments cannot exceed 25 MB.";
+      error ??= errors.totalTooLarge();
       continue;
     }
     next.push(file);

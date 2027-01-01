@@ -260,12 +260,16 @@ ingest.post(
       project.widgetBrand == null
         ? null
         : widgetBrand(project, (await teamBenefits(c, project.teamId))?.branding ?? "powered-by");
+    const locale = project.widgetLocale && project.widgetLocale !== "en" ? project.widgetLocale : undefined;
+    const copy = project.widgetCopy && Object.keys(project.widgetCopy).length > 0 ? project.widgetCopy : undefined;
     const widgetLogoUrl = project.widgetLogoKey
       ? publicFileUrl(c.get("deps").options, project.widgetLogoKey)
       : undefined;
     return c.json<WidgetAccess>({
       ...widgetAccess(review, project.emailCapture, project.nameCapture),
       ...(brand !== null && { widgetBrand: brand }),
+      ...(locale && { widgetLocale: locale }),
+      ...(copy && { widgetCopy: copy }),
       ...(project.widgetTargeting && { targeting: project.widgetTargeting }),
       ...(project.widgetColor && { widgetColor: project.widgetColor }),
       ...(project.widgetLauncherStyle &&

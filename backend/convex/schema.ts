@@ -151,6 +151,27 @@ export default defineSchema({
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     widgetBrand: v.optional(nullable(v.string())),
+    widgetLocale: v.optional(
+      v.union(
+        v.literal("auto"),
+        v.literal("en"),
+        v.literal("es"),
+        v.literal("fr"),
+        v.literal("de"),
+        v.literal("pt"),
+        v.literal("ja"),
+        v.literal("nl"),
+        v.literal("it"),
+      ),
+    ),
+    widgetCopy: v.optional(
+      v.object({
+        panelTitle: v.optional(v.string()),
+        screenshotLabel: v.optional(v.string()),
+        submitLabel: v.optional(v.string()),
+        confirmationMessage: v.optional(v.string()),
+      }),
+    ),
     widgetColor: v.optional(nullable(v.string())),
     widgetLauncherStyle: v.optional(widgetLauncherStyle),
     widgetLauncherLabel: v.optional(nullable(v.string())),

@@ -24,6 +24,7 @@ const OPTIONS: Kinds = {
   trigger: "value",
   position: "value",
   theme: "value",
+  locale: "value",
   featureRequests: "flag",
   components: "value",
   privacy: "value",

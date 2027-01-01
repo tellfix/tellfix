@@ -11,6 +11,7 @@ import {
   type Mark,
 } from "@tellfix/core";
 import { NOTE_INPUT } from "../lib/note-placement.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 export interface MarkShapeProps {
@@ -115,6 +116,7 @@ export interface MarkTextInputProps {
 }
 
 export function MarkTextInput({ ref, at, color, onChange, onCommit, onCancel }: MarkTextInputProps) {
+  const words = useWidgetMessages();
   const internalRef = useRef<HTMLInputElement>(null);
   const setInputRef = useCallback(
     (node: HTMLInputElement | null) => {
@@ -138,7 +140,7 @@ export function MarkTextInput({ ref, at, color, onChange, onCommit, onCancel }: 
     <input
       ref={setInputRef}
       autoFocus
-      aria-label="Annotation note"
+      aria-label={words.noteLabel}
       value={at.value}
       onChange={(e) => onChange(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}
@@ -148,7 +150,7 @@ export function MarkTextInput({ ref, at, color, onChange, onCommit, onCancel }: 
           onCommit();
         }
       }}
-      placeholder="Type a note"
+      placeholder={words.notePlaceholder}
       className="absolute rounded-md bg-elevated font-bold shadow-3xl focus-ring placeholder:font-normal placeholder:text-muted"
       style={{
         left: at.x - NOTE_INPUT.padding,

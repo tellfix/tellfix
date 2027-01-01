@@ -5,6 +5,7 @@ import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { Pencil } from "./icons.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
@@ -63,6 +64,7 @@ export function Composer({
   onKeepEditing,
   onConfirmDiscard,
 }: ComposerProps) {
+  const m = useWidgetMessages();
   const [initialText] = useState(() =>
     draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
   );
@@ -104,8 +106,8 @@ export function Composer({
 
   const { announce } = useLiveAnnouncer();
   useEffect(
-    () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
-    [capturePending, announce],
+    () => (capturePending ? announce(m.grabbingScreenshotAnnounce, "polite") : undefined),
+    [capturePending, announce, m.grabbingScreenshotAnnounce],
   );
   const { pendingRef, retryButtonRef, editMarkupRef, handleRetryCapture } = useCaptureRetryFocus({
     capturePending,
@@ -126,8 +128,8 @@ export function Composer({
 
   return (
     <ComposerShell
-      title="Send feedback"
-      submitLabel="Send"
+      title={m.panelTitle}
+      submitLabel={m.submitLabel}
       position={position}
       caption={caption}
       emailMode={emailMode}
@@ -156,12 +158,12 @@ export function Composer({
           tabIndex={-1}
           className="mb-3 flex h-40 items-center justify-center rounded-lg bg-background focus-ring"
         >
-          <span className="text-xs text-muted">Grabbing the screenshot…</span>
+          <span className="text-xs text-muted">{m.grabbingScreenshot}</span>
         </div>
       ) : captureFailed ? (
         <CaptureFailedNotice
           className="mb-3"
-          message="Couldn't grab the screenshot - your note still gets through."
+          message={m.captureFailedBug}
           onRetry={handleRetryCapture}
           retryButtonRef={retryButtonRef}
         />
@@ -170,7 +172,7 @@ export function Composer({
           <div className="mb-3 overflow-hidden rounded-lg">
             <img
               src={screenshotUrl}
-              alt={sessionSource === "replay" ? "Replay preview" : "Recording preview"}
+              alt={sessionSource === "replay" ? m.replayPreviewAlt : m.recordingPreviewAlt}
               className="max-h-44 w-full bg-background object-contain"
             />
           </div>
@@ -180,7 +182,11 @@ export function Composer({
         </>
       ) : screenshotUrl ? (
         <div className="relative mb-3 overflow-hidden rounded-lg">
-          <img src={screenshotUrl} alt="Captured screenshot" className="max-h-44 w-full bg-background object-contain" />
+          <img
+            src={screenshotUrl}
+            alt={m.capturedScreenshotAlt}
+            className="max-h-44 w-full bg-background object-contain"
+          />
           {onEditMarkup && (
             <button
               ref={editMarkupRef}
@@ -188,7 +194,7 @@ export function Composer({
               onClick={onEditMarkup}
               className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
             >
-              <Pencil className="h-3 w-3" /> Edit markup
+              <Pencil className="h-3 w-3" /> {m.editMarkup}
             </button>
           )}
         </div>
@@ -220,21 +226,21 @@ export function Composer({
               maxLength={10000}
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
-              aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
+              aria-label={voiceDone ? m.additionalDetailsLabel : m.describeIssueLabel}
               {...block.field}
               onChange={(e) => handleTextChange(e.target.value)}
-              placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
+              placeholder={voiceDone ? m.anythingToAddPlaceholder : m.describeIssuePlaceholder}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}
       </div>
 
-      <ContentError block={block} message="Add a note or voice clip before sending." />
+      <ContentError block={block} message={m.bugContentRequired} />
 
       {!typing && (
         <CompactActionButton onClick={() => openTyping(true)} className="mt-2 text-default hover:text-emphasis">
-          <Pencil className="h-3 w-3" /> Prefer to type?
+          <Pencil className="h-3 w-3" /> {m.preferToType}
         </CompactActionButton>
       )}
 
@@ -251,11 +257,10 @@ export function Composer({
 
 /** What a recording or replay attached, in the panel's own words. */
 function SessionNote({ voice, source }: { voice?: boolean; source?: "recording" | "replay" }) {
+  const m = useWidgetMessages();
   return (
     <p className="mb-3 text-sm text-default">
-      {source === "replay"
-        ? "✓ Replay attached - it will replay in the dashboard."
-        : `✓ Session recorded${voice ? " with voice" : ""} - it will replay in the dashboard.`}
+      {source === "replay" ? m.replayAttached : voice ? m.sessionRecordedWithVoice : m.sessionRecorded}
     </p>
   );
 }

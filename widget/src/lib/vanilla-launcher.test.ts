@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { launcherMessages } from "./i18n/launcher-messages.ts";
 import { CORNER_KEY } from "./launcher-corner.ts";
 import type { Position } from "./position.ts";
 import { createVanillaLauncher, type VanillaLauncherHandle } from "./vanilla-launcher.ts";
@@ -73,6 +74,27 @@ describe("widget.js's own launcher", () => {
     expect(button().textContent).toBe("");
     expect(button().getAttribute("aria-label")).toBe("Report a bug");
     expect(container.querySelector("style[data-tellfix-brand-style]")).toBeNull();
+  });
+
+  it("speaks another language, down to its popover, and keeps a label the project wrote", () => {
+    launch();
+    handle!.setStatus({ kind: "error", onRetry: () => {}, onDismiss: () => {} });
+    handle!.setMessages(launcherMessages("fr"));
+    expect(button().getAttribute("aria-label")).toBe("Envoyer un retour");
+    const popover = container.querySelector("[data-tellfix-status]")!;
+    expect(popover.textContent).toBe("Impossible de charger le formulaire de retour.RéessayerFermer");
+
+    button().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(container.querySelector("[aria-live=polite]")?.textContent).toBe(
+      "Bouton de retour déplacé : En haut à droite",
+    );
+
+    // the project's own panel title names the button too, and its launcher label wins over both
+    handle!.setMessages(launcherMessages("fr", { panelTitle: "Un souci ?" }));
+    handle!.setBranding({ style: "pill" });
+    expect(button().textContent).toBe("Un souci ?");
+    handle!.setBranding({ style: "pill", label: "Aide" });
+    expect(button().textContent).toBe("Aide");
   });
 
   it("opens on a click, and on a press that moves less than the threshold", () => {

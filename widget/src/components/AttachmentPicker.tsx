@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 import { ATTACHMENT_ACCEPT, formatFileSize, MAX_ATTACHMENTS, validateAddedAttachments } from "../lib/attachments.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { FileText, Paperclip, X } from "./icons.tsx";
 
 interface AttachmentPickerProps {
@@ -10,13 +12,19 @@ interface AttachmentPickerProps {
 
 /** Inline file picker + removable file chips for bug and feature composers. */
 export function AttachmentPicker({ files, onChange, className = "mt-3" }: AttachmentPickerProps) {
+  const m = useWidgetMessages();
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const atLimit = files.length >= MAX_ATTACHMENTS;
 
   const handleFiles = (list: FileList | null) => {
     if (!list || list.length === 0) return;
-    const result = validateAddedAttachments(files, Array.from(list));
+    const result = validateAddedAttachments(files, Array.from(list), {
+      unsupportedType: (name) => formatMessage(m.attachmentUnsupportedType, { name }),
+      fileTooLarge: (name) => formatMessage(m.attachmentFileTooLarge, { name }),
+      tooManyFiles: (max) => formatMessage(m.attachmentTooManyFiles, { max }),
+      totalTooLarge: () => m.attachmentTotalTooLarge,
+    });
     setError(result.error);
     if (result.files.length !== files.length) {
       onChange(result.files);
@@ -36,7 +44,7 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
         type="file"
         multiple
         accept={ATTACHMENT_ACCEPT}
-        aria-label="Attach files"
+        aria-label={m.attachFiles}
         // The button below opens it: a second, unseen tab stop helps no one.
         tabIndex={-1}
         onChange={(e) => handleFiles(e.target.files)}
@@ -50,9 +58,9 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
           className="inline-flex min-h-7 pointer-coarse:min-h-[44px] items-center gap-1.5 rounded-lg border border-default bg-background px-2.5 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:text-muted disabled:hover:bg-background disabled:active:bg-background"
         >
           <Paperclip className="h-3.5 w-3.5 shrink-0" />
-          <span>Attach files</span>
+          <span>{m.attachFiles}</span>
         </button>
-        <span className="text-xs text-muted">Up to {MAX_ATTACHMENTS} files, 25 MB total</span>
+        <span className="text-xs text-muted">{formatMessage(m.attachFilesHint, { max: MAX_ATTACHMENTS })}</span>
       </div>
 
       {error && (
@@ -62,7 +70,7 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
       )}
 
       {files.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-1.5" aria-label="Attached files">
+        <ul className="mt-2 flex flex-col gap-1.5" aria-label={m.attachedFilesLabel}>
           {files.map((file, index) => (
             <li
               key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
@@ -77,7 +85,7 @@ export function AttachmentPicker({ files, onChange, className = "mt-3" }: Attach
               </div>
               <button
                 type="button"
-                aria-label={`Remove ${file.name}`}
+                aria-label={formatMessage(m.removeAttachment, { name: file.name })}
                 onClick={() => handleRemove(index)}
                 className="flex h-6 w-6 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] shrink-0 items-center justify-center rounded-md text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover"
               >

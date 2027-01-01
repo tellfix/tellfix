@@ -6,6 +6,8 @@ import type {
   ProjectKey,
   Region,
   WidgetAccess,
+  WidgetCopyOverrides,
+  WidgetLocaleSetting,
 } from "@tellfix/shared";
 import { forgetReviewToken, rememberHold, rememberedHold, takeReviewToken } from "./review.ts";
 import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
@@ -284,6 +286,8 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const widgetLocale = isWidgetLocaleSetting(answer.widgetLocale) ? answer.widgetLocale : undefined;
+    const widgetCopy = parseWidgetCopy(answer.widgetCopy);
     const targeting = parseWidgetTargeting(answer.targeting);
     const widgetColor =
       typeof answer.widgetColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(answer.widgetColor)
@@ -308,6 +312,8 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(widgetLocale && { widgetLocale }),
+      ...(widgetCopy && { widgetCopy }),
       ...(targeting && { targeting }),
       ...(widgetColor && { widgetColor }),
       ...(widgetLauncherStyle && { widgetLauncherStyle }),
@@ -317,6 +323,32 @@ async function askAccess(
   } catch {
     return null;
   }
+}
+
+const WIDGET_LOCALE_SETTINGS: ReadonlySet<string> = new Set(["auto", "en", "es", "fr", "de", "pt", "ja", "nl", "it"]);
+
+function isWidgetLocaleSetting(value: unknown): value is WidgetLocaleSetting {
+  return typeof value === "string" && WIDGET_LOCALE_SETTINGS.has(value);
+}
+
+const WIDGET_COPY_KEYS = ["panelTitle", "screenshotLabel", "submitLabel", "confirmationMessage"] as const;
+
+function parseWidgetCopy(value: unknown): WidgetCopyOverrides | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const out: WidgetCopyOverrides = {};
+  let hasAny = false;
+  for (const key of WIDGET_COPY_KEYS) {
+    const raw = record[key];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        out[key] = trimmed;
+        hasAny = true;
+      }
+    }
+  }
+  return hasAny ? out : undefined;
 }
 
 /** The backend turned the report away for now: too many came from this

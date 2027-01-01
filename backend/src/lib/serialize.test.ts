@@ -88,6 +88,8 @@ describe("toProject", () => {
       portalShowDeclined: false,
       portalAllowSubmissions: false,
       portalAllowComments: false,
+      widgetLocale: "en",
+      widgetCopy: {},
       widgetColor: null,
       widgetLauncherStyle: "circle",
       widgetLauncherLabel: null,

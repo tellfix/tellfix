@@ -1,4 +1,5 @@
 import type { PageComment, Tellfix } from "@tellfix/core";
+import { formatMessage, type WidgetMessages } from "./i18n/types.ts";
 
 /** A comment the user left on the page in this session, pinned to what it
  *  is about. */
@@ -6,9 +7,9 @@ import type { PageComment, Tellfix } from "@tellfix/core";
  *  gives it (`button "Save"`), without the tag, which means nothing to them.
  *  Null when it has no words; the outline shows what it is. The full name
  *  still goes in the report, for whoever fixes it. */
-export function visibleName(element: string | undefined): string | null {
+export function visibleName(element: string | undefined, words: Pick<WidgetMessages, "commentOn">): string | null {
   const said = element?.match(/"(.*)"$/)?.[1];
-  return said ? `On “${said}”` : null;
+  return said ? formatMessage(words.commentOn, { name: said }) : null;
 }
 
 export interface CommentPin {

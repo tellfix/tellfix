@@ -403,6 +403,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string |
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     widgetColor: row.widgetColor ?? null,
     widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
     widgetLauncherLabel: row.widgetLauncherLabel ?? null,

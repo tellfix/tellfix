@@ -1,4 +1,5 @@
 import { launcherCss } from "./launcher-css.ts";
+import { LAUNCHER_MESSAGES, type LauncherMessages } from "./i18n/launcher-messages.ts";
 import type { Position } from "./position.ts";
 
 // Dependency-free corner status popover used by `widget.js` while `widget-app.js`
@@ -6,13 +7,6 @@ import type { Position } from "./position.ts";
 // React fallback and works without Tailwind or React in `widget.js`.
 
 export const LOADING_DELAY_MS = 150;
-export const LOADING_TEXT = "Opening...";
-export const ERROR_TEXT = "Couldn't load feedback widget.";
-
-/** For a page that has already tried again. Some browsers remember that a
- *  module failed until the page is reloaded, so another try can't work. */
-export const RELOAD_TEXT = "Couldn't load feedback widget. Reload the page to try again.";
-
 /** Puts keyboard focus back once the error it was in is gone: on the launcher,
  *  or without one on `before`, what had focus when the error came up. */
 export function returnFocus(root: Node, before: Element | null): void {
@@ -35,6 +29,8 @@ interface VanillaStatusPopoverOptions {
 export interface VanillaStatusPopoverHandle {
   setStatus(status: LauncherStatus): void;
   setPosition(position: Position, aboveLauncher?: boolean): void;
+  /** The language to speak from now on; what is on screen changes with it. */
+  setMessages(messages: LauncherMessages): void;
   isShown(): boolean;
   destroy(): void;
 }
@@ -74,6 +70,7 @@ export function createVanillaStatusPopover({
   let loadingTimer: ReturnType<typeof setTimeout> | null = null;
   let focusedBefore: Element | null = null;
   let destroyed = false;
+  let messages = LAUNCHER_MESSAGES.en;
 
   const clearTimer = () => {
     if (loadingTimer !== null) {
@@ -116,7 +113,7 @@ export function createVanillaStatusPopover({
     const p = document.createElement("p");
     p.setAttribute("role", "status");
     p.setAttribute("aria-live", "polite");
-    p.textContent = LOADING_TEXT;
+    p.textContent = messages.opening;
     card.appendChild(p);
 
     popoverEl?.remove();
@@ -137,7 +134,7 @@ export function createVanillaStatusPopover({
     p.setAttribute("data-tellfix-status-error", "");
     p.appendChild(createErrorIcon());
     const text = document.createElement("span");
-    text.textContent = ERROR_TEXT;
+    text.textContent = messages.loadFailed;
     p.appendChild(text);
     card.appendChild(p);
 
@@ -147,13 +144,13 @@ export function createVanillaStatusPopover({
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
     retryBtn.setAttribute("data-tellfix-action", "retry");
-    retryBtn.textContent = "Try again";
+    retryBtn.textContent = messages.tryAgain;
     retryBtn.addEventListener("click", onRetry);
 
     const dismissBtn = document.createElement("button");
     dismissBtn.type = "button";
     dismissBtn.setAttribute("data-tellfix-action", "dismiss");
-    dismissBtn.textContent = "Dismiss";
+    dismissBtn.textContent = messages.dismiss;
     dismissBtn.addEventListener("click", onDismiss);
 
     card.addEventListener("keydown", (e) => {
@@ -200,6 +197,17 @@ export function createVanillaStatusPopover({
       position = nextPosition;
       if (nextAboveLauncher !== undefined) aboveLauncher = nextAboveLauncher;
       if (popoverEl) applyPosition(popoverEl);
+    },
+    setMessages(next) {
+      messages = next;
+      const say = (selector: string, text: string) => {
+        const el = popoverEl?.querySelector(selector);
+        if (el) el.textContent = text;
+      };
+      say('[role="status"]', next.opening);
+      say("[data-tellfix-status-error] span", next.loadFailed);
+      say('[data-tellfix-action="retry"]', next.tryAgain);
+      say('[data-tellfix-action="dismiss"]', next.dismiss);
     },
     isShown: () => popoverEl !== null && popoverEl.isConnected,
     destroy() {

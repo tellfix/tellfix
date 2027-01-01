@@ -1400,6 +1400,8 @@ function toProject(
     emailCapture: row.emailCapture ?? "off",
     nameCapture: row.nameCapture ?? false,
     widgetBrand: row.widgetBrand ?? null,
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     widgetColor: row.widgetColor ?? null,
     widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
     widgetLauncherLabel: row.widgetLauncherLabel ?? null,
