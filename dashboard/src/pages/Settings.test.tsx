@@ -1346,9 +1346,8 @@ describe("Settings lazy loading and chunk error recovery", () => {
     else expect(document.activeElement?.textContent).toContain("Connect Slack");
   });
 
-  it("keeps PortalSettingsEditor mounted and preserves focus when saving a portal slug", async () => {
-    const initial = makeProject({ portalEnabled: false, portalSlug: "acme-app" });
-    vi.spyOn(api, "updateProject").mockResolvedValue({ ...initial, portalSlug: "acme-roadmap" });
+  /** Settings with a project that takes its saves, as the project layout's does. */
+  async function mountLiveSettings(initial: Project): Promise<HTMLElement> {
     vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
@@ -1381,6 +1380,13 @@ describe("Settings lazy loading and chunk error recovery", () => {
 
     act(() => root.render(<Harness />));
     await flush();
+    return host;
+  }
+
+  it("keeps PortalSettingsEditor mounted and preserves focus when saving a portal slug", async () => {
+    const initial = makeProject({ portalEnabled: false, portalSlug: "acme-app" });
+    vi.spyOn(api, "updateProject").mockResolvedValue({ ...initial, portalSlug: "acme-roadmap" });
+    const host = await mountLiveSettings(initial);
 
     const slugInput = host.querySelector<HTMLInputElement>("#portal-slug-p1");
     expect(slugInput).not.toBeNull();
@@ -1398,5 +1404,29 @@ describe("Settings lazy loading and chunk error recovery", () => {
     expect(host.querySelector("#portal-slug-p1")).toBe(slugInput);
     expect(document.activeElement).toBe(saveSlugBtn);
     expect(saveSlugBtn?.textContent?.trim()).toBe("Saved");
+  });
+
+  it("keeps the focus on the portal switch when it is first turned on, which creates the slug", async () => {
+    const initial = makeProject({ portalEnabled: false, portalSlug: null });
+    const save = vi
+      .spyOn(api, "updateProject")
+      .mockResolvedValue({ ...initial, portalEnabled: true, portalSlug: "acme-web" });
+    const host = await mountLiveSettings(initial);
+
+    const portalSwitch = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
+      (el) =>
+        document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ===
+        "Enable public voting portal",
+    );
+    expect(portalSwitch?.getAttribute("aria-checked")).toBe("false");
+    portalSwitch?.focus();
+
+    await act(async () => portalSwitch?.click());
+    await flush();
+
+    expect(save).toHaveBeenCalledExactlyOnceWith("p1", { portalEnabled: true, portalSlug: "acme-web" });
+    expect(host.textContent).toContain("/p/acme-web/features");
+    expect(document.activeElement).toBe(portalSwitch);
+    expect(portalSwitch?.getAttribute("aria-checked")).toBe("true");
   });
 });
