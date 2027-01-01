@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   billingConfigured,
+  changeSubscriptionPlan,
   createCustomerPortalSession,
+  DodoRefusedError,
   missingProducts,
   planForProductId,
   USAGE_EVENT_NAME,
@@ -72,6 +74,48 @@ describe("createCustomerPortalSession", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("customer not found", { status: 404 })));
 
     await expect(createCustomerPortalSession(DODO, { customerId: "cus_missing" })).rejects.toThrow(/-> 404/);
+  });
+});
+
+describe("changeSubscriptionPlan", () => {
+  it("posts the target product id to Dodo's subscription change-plan endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await changeSubscriptionPlan(DODO, {
+      subscriptionId: "sub_abc/123",
+      productId: "pdt_team_a",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://test.dodopayments.com/subscriptions/sub_abc%2F123/change-plan",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          authorization: "Bearer dodo_test_key",
+          "content-type": "application/json",
+        }),
+      }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      product_id: "pdt_team_a",
+      quantity: 1,
+      proration_billing_mode: "prorated_immediately",
+      on_payment_failure: "prevent_change",
+    });
+  });
+
+  it("tells a refusal from a failure that may have gone through", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () => new Response("invalid product", { status: 422 })),
+    );
+
+    const change = { subscriptionId: "sub_1", productId: "pdt_bad" };
+    await expect(changeSubscriptionPlan(DODO, change)).rejects.toThrow(DodoRefusedError);
+    await expect(changeSubscriptionPlan(DODO, change)).rejects.toThrow(/-> 422/);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("oops", { status: 503 })));
+    await expect(changeSubscriptionPlan(DODO, change)).rejects.not.toThrow(DodoRefusedError);
   });
 });
 
