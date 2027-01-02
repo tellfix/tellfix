@@ -64,3 +64,26 @@ hand.
 - Provenance: every CI publish carries one (`--provenance`; trusted
   publishing from a public repository attests it anyway). It needs each
   package.json's `repository.url` to name this repository.
+
+# Releasing the self-hosted app
+
+A release of the app is a tag and a GitHub release, `self-hosted-v<version>`,
+on a commit of `main`. It is source only: people build it with `compose.yaml`
+([self-hosting](self-hosting.md#docker-with-postgres)). It has its own version,
+separate from the npm packages, the MCP server, the mobile SDKs and the
+WordPress plugin (whose `wordpress-v*` tags publish it). Pushing a
+`self-hosted-v*` tag starts no workflow, so it deploys and publishes nothing.
+
+1. Pick a commit on `main` whose CI run passed.
+2. On a clean clone of that exact commit, follow the Docker steps in
+   [self-hosting](self-hosting.md#docker-with-postgres) through to a report in
+   the inbox, with made-up data.
+3. Write notes that say what was tested, what it needs and its known limits.
+4. Once a maintainer approves, publish. Never move or reuse a published tag;
+   fix a bad release with a new version.
+
+   ```sh
+   gh release create self-hosted-v<version> --repo tellfix/tellfix \
+     --target <full commit SHA> --title "Tellfix self-hosted <version>" \
+     --notes-file <notes.md>
+   ```
